@@ -35,6 +35,7 @@
 | Side-by-Side Debug Package ID | `com.xnotes.md.debug` (`versionNameSuffix = "-md-debug"`) |
 | Side-by-Side Launcher Name | **`XNotes MD`** (`app/src/debug/res/values/strings.xml`) |
 | Built Debug APK Path | `d:\Antigravity\Xnotes-integration\xnotes-android\app\build\outputs\apk\debug\app-debug.apk` |
+| Auto-Release CI Workflow | `.github/workflows/build-apk-release.yml` (runs tests + builds APK + publishes GitHub Release on every push to `custom/main`, signed via `DEBUG_KEYSTORE_BASE64` secret matching `C:\Android\.android\debug.keystore`) |
 | Upstream Sync Script & Guide | `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md` |
 | Reference Markdown Webapp | `D:\Deepseek\Markdown` (`src/markdown.ts`, `src/htmlmd.ts`, `src/ink.ts`) |
 
