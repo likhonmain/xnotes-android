@@ -54,6 +54,9 @@ class FlowEditor(private val flow: TextFlow) {
         if (start.para == end.para && '\n' !in text) {
             val para = flow.paragraphs[start.para]
             val before = ParaSnapshot.of(para)
+            // [FORK:anchor] Track intra-paragraph character offset shifts undoably
+            val anchors = flow.anchorRegistry
+            val anchorsBefore = if (anchors != null && !anchors.isEmpty) anchors.snapshot() else null
             val insStyle = style ?: styleForInsert(para, start.offset)
             deleteWithin(para, start.offset, end.offset)
             insertWithin(para, start.offset, text, insStyle)
@@ -61,7 +64,15 @@ class FlowEditor(private val flow: TextFlow) {
             val caret = FlowPos(start.para, start.offset + text.length)
             if (before.matches(para)) return null to caret
             para.touch()
-            return FlowEditParagraph(para, before, ParaSnapshot.of(para)) to caret
+            val editCmd = FlowEditParagraph(para, before, ParaSnapshot.of(para))
+            val anchorCmd = if (anchors != null && anchorsBefore != null &&
+                com.xnotes.custom.anchor.AnchorEngine.onSingleParaEdit(anchors, para.uid, start.offset, end.offset, text.length)
+            ) {
+                com.xnotes.custom.anchor.AnchorSnapshotCommand(anchors, anchorsBefore, anchors.snapshot())
+            } else {
+                null
+            }
+            return (if (anchorCmd != null) CompositeCommand(listOf(editCmd, anchorCmd)) else editCmd) to caret
         }
 
         val cells = CellIndex(flow.paragraphs)
@@ -69,11 +80,16 @@ class FlowEditor(private val flow: TextFlow) {
             return TableEditor(flow).replaceSelection(FlowRange(start, end), text, style, cells)
         }
         val first = flow.paragraphs[start.para]
-        val props = if (adoptEndProps) flow.paragraphs[end.para] else first
+        val last = flow.paragraphs[end.para]
+        val props = if (adoptEndProps) last else first
         val insStyle = style ?: styleForInsert(first, start.offset)
         val head = copyRunsBefore(first, start.offset)
-        val tail = copyRunsAfter(flow.paragraphs[end.para], end.offset)
+        val tail = copyRunsAfter(last, end.offset)
         val lines = text.split('\n')
+        // [FORK:anchor] Preserve stable paragraph UID across Enter splits & Backspace merges
+        val anchors = flow.anchorRegistry
+        val anchorsBefore = if (anchors != null && !anchors.isEmpty) anchors.snapshot() else null
+        val pushedWholeParaDown = start.para == end.para && start.offset == 0 && head.isEmpty() && tail.isNotEmpty() && lines.size >= 2
         val newParas = lines.mapIndexedTo(mutableListOf()) { i, line ->
             val runs = mutableListOf<Run>()
             if (i == 0) runs += head
@@ -95,9 +111,31 @@ class FlowEditor(private val flow: TextFlow) {
                 quote = props.quote,
             ).also { normalize(it) }
         }
+        if (newParas.isNotEmpty()) {
+            if (pushedWholeParaDown) newParas.last().uid = first.uid else newParas.first().uid = first.uid
+        }
         val removed = flow.paragraphs.subList(start.para, end.para + 1).toList()
-        val cmd = FlowSplice(flow, start.para, removed, newParas).also { it.redo() }
+        val spliceCmd = FlowSplice(flow, start.para, removed, newParas).also { it.redo() }
         val caretOff = (if (lines.size == 1) start.offset else 0) + lines.last().length
+        val anchorCmd = if (anchors != null && anchorsBefore != null && newParas.isNotEmpty() &&
+            com.xnotes.custom.anchor.AnchorEngine.onMultiParaEdit(
+                anchors = anchors,
+                firstUid = first.uid,
+                lastUid = last.uid,
+                startOffset = start.offset,
+                endOffset = end.offset,
+                newFirstUid = newParas.first().uid,
+                newLastUid = newParas.last().uid,
+                tailStartOffset = caretOff,
+                hasTail = tail.isNotEmpty(),
+                pushedWholeParaDown = pushedWholeParaDown,
+            )
+        ) {
+            com.xnotes.custom.anchor.AnchorSnapshotCommand(anchors, anchorsBefore, anchors.snapshot())
+        } else {
+            null
+        }
+        val cmd: Command = if (anchorCmd != null) CompositeCommand(listOf(spliceCmd, anchorCmd)) else spliceCmd
         return cmd to FlowPos(start.para + lines.lastIndex, caretOff)
     }
 

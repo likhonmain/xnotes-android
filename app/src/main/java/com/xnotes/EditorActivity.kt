@@ -1706,6 +1706,15 @@ private fun EditorPane(
                             com.xnotes.ui.MarkupNotePeek(editor)
                             com.xnotes.ui.MarkupMenu(editor)
                             com.xnotes.ui.MarkupNoteDialog(editor)
+                            // [FORK:markdown] Raw Markdown source editor dialog
+                            if (editor.markdownSourceOpen) {
+                                com.xnotes.custom.markdown.MarkdownSourceDialog(
+                                    initialMarkdown = editor.markdownSourceInitial,
+                                    onCopy = { editor.copyMarkdownSource(it) },
+                                    onApply = { editor.applyMarkdownSource(it) },
+                                    onDismiss = { editor.dismissMarkdownSource() },
+                                )
+                            }
                             com.xnotes.ui.SlashMenu(editor)
                             com.xnotes.ui.EmojiMenu(editor)
                             com.xnotes.ui.FlowTableMenu(editor)

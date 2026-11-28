@@ -110,6 +110,9 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
         MenuCard(buildList<MenuGroup> {
             add { MenuSwitch(stringResource(R.string.markdown_shortcuts), editor.markdownInput) { editor.setMarkdownInputPref(it) } }
             add { MenuSwitch(stringResource(R.string.slash_commands), editor.slashCommands) { editor.setSlashCommandsPref(it) } }
+            // [FORK:markdown][FORK:anchor] Custom auto-paste & text-anchoring toggles
+            add { MenuSwitch(stringResource(R.string.auto_paste_markdown), editor.autoPasteMarkdown) { editor.setAutoPasteMarkdownPref(it) } }
+            add { MenuSwitch(stringResource(R.string.anchor_to_text), editor.anchorAnnotationsToText) { editor.setAnchorAnnotationsPref(it) } }
         })
     }
 }

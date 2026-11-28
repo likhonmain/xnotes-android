@@ -93,6 +93,10 @@ data class Preferences(
     val markdownInput: Boolean = true,
     /** Whether typing "/" at a word start opens the command menu. */
     val slashCommands: Boolean = true,
+    // [FORK:markdown] Automatically render Markdown/LaTeX when pasting via keyboard/IME
+    val autoPasteMarkdown: Boolean = true,
+    // [FORK:anchor] Automatically anchor pen strokes & images to nearby flowing text
+    val anchorAnnotationsToText: Boolean = true,
     /** Layouts the explorer header's switcher offers, in switcher order. */
     val switcherLayouts: List<ExplorerLayout> = ExplorerLayout.entries,
     val sidebarRecent: Boolean = true,
@@ -186,6 +190,9 @@ data class Preferences(
             lastCodeLanguage.takeIf { it.isNotEmpty() }?.let { put("last_code_language", it) }
             put("markdown_input", markdownInput)
             put("slash_commands", slashCommands)
+            // [FORK:markdown][FORK:anchor] Persist custom fork preferences
+            put("auto_paste_markdown", autoPasteMarkdown)
+            put("anchor_annotations_to_text", anchorAnnotationsToText)
         }
         .put("switcher_layouts", org.json.JSONArray().apply { switcherLayouts.forEach { put(it.id) } })
         .put("sidebar_recent", sidebarRecent)
@@ -310,6 +317,9 @@ data class Preferences(
                 lastCodeLanguage = o.optString("last_code_language").lowercase().trim(),
                 markdownInput = o.optBoolean("markdown_input", true),
                 slashCommands = o.optBoolean("slash_commands", true),
+                // [FORK:markdown][FORK:anchor] Load custom fork preferences
+                autoPasteMarkdown = o.optBoolean("auto_paste_markdown", true),
+                anchorAnnotationsToText = o.optBoolean("anchor_annotations_to_text", true),
                 switcherLayouts = o.optJSONArray("switcher_layouts")?.let { a ->
                     (0 until a.length()).mapNotNull { ExplorerLayout.fromId(a.optString(it)) }.distinct()
                 } ?: ExplorerLayout.entries,

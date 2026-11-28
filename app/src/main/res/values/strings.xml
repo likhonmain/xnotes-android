@@ -855,6 +855,20 @@
     <string name="paste_here">Paste here</string>
     <string name="paste_markdown">Paste as Markdown</string>
     <string name="paste_code">Paste as Code</string>
+    <!-- [FORK:markdown][FORK:anchor] Custom Markdown & text-anchoring UI strings -->
+    <string name="edit_text_here">Edit text here</string>
+    <string name="markdown_source">Markdown source</string>
+    <string name="markdown_source_title">Edit Markdown source</string>
+    <string name="markdown_source_hint">Paste or edit Markdown + LaTeX here…</string>
+    <string name="copy_markdown">Copy MD</string>
+    <string name="apply_markdown">Apply</string>
+    <string name="markdown_copied">Markdown copied</string>
+    <string name="auto_paste_markdown">Auto-paste Markdown</string>
+    <string name="anchor_to_text">Anchor ink &amp; images to text</string>
+    <string name="pin_to_text">Pin to text</string>
+    <string name="unpin_from_text">Unpin from text</string>
+    <string name="pinned_to_text">Pinned to text</string>
+    <string name="unpinned_from_text">Unpinned from text</string>
 
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>

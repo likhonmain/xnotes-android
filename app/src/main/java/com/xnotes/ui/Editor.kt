@@ -1119,6 +1119,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         requestRender = { onRender() },
     ).also { ctrl ->
         controller.flowText = ctrl
+        // [FORK:anchor] Auto-anchor placed/moved strokes, shapes & images to flowing text
+        controller.onItemsPlaced = { items, isMove -> onCanvasItemsPlaced(items, isMove) }
         controller.boxReveal = { para -> revealedMathIn(para) }
         controller.onBoxTyping = { typing ->
             boxTyping = typing
@@ -1169,6 +1171,16 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
         ctrl.onSlashEnter = { commitSlashMenu() }
         ctrl.onEmojiEnter = { commitEmojiMenu() }
+        // [FORK:markdown] Auto-render Markdown when pasted directly via Samsung Keyboard / Gboard clipboard strip
+        ctrl.onAutoMarkdownPaste = { range, raw ->
+            if (autoPasteMarkdown && ctrl.box == null && com.xnotes.custom.markdown.AiMarkdownNormalizer.looksLikeMarkdown(raw)) {
+                ctrl.setSelection(range, syncIme = false)
+                pasteMarkdownTextAtCaret(raw)
+                true
+            } else {
+                false
+            }
+        }
         ctrl.styleAt = { pos -> mathStyleAt(pos) }
         ctrl.onContextMenu = { viewport -> flowContextMenu = flowMenuAnchor(viewport) }
         ctrl.gated = { tableEditLive() }
@@ -1198,7 +1210,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private val flowInput = com.xnotes.canvas.FlowInput(view, flowText, { flowText.surface.flow })
         .also {
             view.flowInput = it
-            it.onPaste = { pastePlainAtCaret() }
+            // [FORK:markdown] Auto-render Markdown on keyboard/IME paste when enabled
+            it.onPaste = { pasteSmartAtCaret() }
             it.onBackspaceSpecial = { flowBackspaceSpecial() }
             it.onForwardDeleteSpecial = { flowForwardDeleteSpecial() }
         }
@@ -1605,21 +1618,51 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         flowText.replaceExternal(flowText.selection, text)
     }
 
-    /** Parse the clipboard's text as markdown and paste it at the caret's font size. */
+    // [FORK:markdown] Smart paste: auto-renders Markdown/LaTeX when autoPasteMarkdown is enabled
+    fun pasteSmartAtCaret() {
+        if (!flowText.active) return
+        val text = clipboardText() ?: return
+        if (autoPasteMarkdown && flowText.box == null && com.xnotes.custom.markdown.AiMarkdownNormalizer.looksLikeMarkdown(text)) {
+            pasteMarkdownAtCaret()
+        } else {
+            flowText.replaceExternal(flowText.selection, text)
+        }
+    }
+
+    // [FORK:markdown] 1-tap Paste as Markdown from the bottom text bar (auto-starts session if needed)
+    fun pasteMarkdownQuick() {
+        if (tool != Tool.TEXT) selectTool(Tool.TEXT)
+        if (!flowText.active) {
+            val end = state.document.flow.endPos()
+            flowText.startSession(FlowRange.caret(end))
+        }
+        pasteMarkdownAtCaret()
+    }
+
+    /** Parse the clipboard's text as markdown and paste it in the active font colour, face and size. */
     fun pasteMarkdownAtCaret() {
         if (flowText.box != null) return pastePlainAtCaret() // tables, code and quotes have no place in a box
         if (!flowText.active) return
         val text = clipboardText() ?: return
-        val caretSize = flowCaretStyle().sizePt
-        val paras = com.xnotes.core.text.MarkdownParser.parse(text, newTableDefaults.style, toolbarInk())
-        if (caretSize != null) {
-            for (p in paras) {
-                if (p.headingLevel > 0) continue // its level sizes it
-                for (run in p.runs) {
-                    if (run.style.sizePt == null) run.style = run.style.copy(sizePt = caretSize)
-                }
-            }
-        }
+        pasteMarkdownTextAtCaret(text)
+    }
+
+    // [FORK:markdown] Shared Markdown paste pipeline used by clipboard paste, 1-tap bar button, and IME auto-paste
+    private fun pasteMarkdownTextAtCaret(text: String) {
+        if (flowText.box != null || !flowText.active) return
+        // [FORK:markdown] Normalize AI Markdown/LaTeX quirks and honor active bottom-bar colour, font, and size
+        val normalized = com.xnotes.custom.markdown.AiMarkdownNormalizer.normalize(text)
+        val caretStyle = flowCaretStyle()
+        val pasteColor = preferredTextColor ?: caretStyle.color
+        val pasteFace = preferredTextFace ?: caretStyle.face
+        val caretSize = caretStyle.sizePt
+        val paras = com.xnotes.core.text.MarkdownParser.parse(normalized, newTableDefaults.style, toolbarInk())
+        com.xnotes.custom.markdown.AiMarkdownNormalizer.applyPasteStyle(
+            paras = paras,
+            color = pasteColor,
+            face = pasteFace,
+            sizePt = caretSize,
+        )
         // Pasted tables arrive with their text, so their columns can be fitted up front.
         val frame = publishedFlow?.frame
         val page = frame?.caretRect(flowText.selection.end)?.first ?: 0
@@ -1630,6 +1673,131 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             }
         }
         insertFlowParagraphs(paras)
+    }
+
+    // [FORK:markdown] Select all flowing text/Markdown in one tap (starts session if needed)
+    val flowIsEmpty: Boolean get() = state.document.flow.isEmpty
+
+    fun flowSelectAll() {
+        if (state.document.flow.isEmpty) return
+        if (tool != Tool.TEXT && flowText.box == null) selectTool(Tool.TEXT)
+        if (!flowText.active) {
+            flowText.startSession(FlowRange(FlowPos.START, state.document.flow.endPos()))
+        } else {
+            flowText.selectAll()
+        }
+        flowSelTick++
+        view.requestRender()
+    }
+
+    // [FORK:markdown] LongPressMenuHost: paste Markdown or edit flowing text from any tool
+    override val canPasteMarkdown: Boolean get() = clipboardHasText()
+
+    override val canEditFlowText: Boolean get() = !state.document.flow.isEmpty
+
+    override fun pasteMarkdownAt(content: Pt) {
+        if (tool != Tool.TEXT) selectTool(Tool.TEXT)
+        flowText.tapAt(content)
+        if (!flowText.active) flowText.startSession(FlowRange.caret(state.document.flow.endPos()))
+        pasteMarkdownAtCaret()
+    }
+
+    override fun editFlowTextAt(content: Pt) {
+        if (tool != Tool.TEXT) selectTool(Tool.TEXT)
+        flowText.tapAt(content)
+        if (!flowText.active) flowText.startSession(FlowRange.caret(state.document.flow.endPos()))
+        flowText.requestIme()
+    }
+
+    // [FORK:markdown] Obsidian-style Raw Markdown Source dialog actions
+    fun openMarkdownSource() {
+        flowText.flushBurst()
+        markdownSourceInitial = com.xnotes.custom.markdown.FlowToMarkdown.serialize(state.document.flow)
+        markdownSourceOpen = true
+    }
+
+    fun dismissMarkdownSource() {
+        markdownSourceOpen = false
+    }
+
+    fun copyMarkdownSource(markdown: String) {
+        val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            ?: return
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("xnotes markdown", markdown))
+        say(appContext.getString(R.string.markdown_copied))
+    }
+
+    fun applyMarkdownSource(markdown: String) {
+        markdownSourceOpen = false
+        val normalized = com.xnotes.custom.markdown.AiMarkdownNormalizer.normalize(markdown)
+        val paras = com.xnotes.core.text.MarkdownParser.parse(normalized, newTableDefaults.style, toolbarInk())
+        val pasteColor = preferredTextColor ?: flowCaretStyle().color
+        val pasteFace = preferredTextFace ?: flowCaretStyle().face
+        com.xnotes.custom.markdown.AiMarkdownNormalizer.applyPasteStyle(paras, pasteColor, pasteFace, null)
+        val frame = publishedFlow?.frame
+        frame?.pages?.firstOrNull()?.contentRect?.w?.let { width ->
+            val cells = CellIndex(paras)
+            for (b in cells.tables) {
+                b.table.widths = flowLayout.fitColumns(state.document.flow, b.grid(paras), b.table.style, width)
+            }
+        }
+        flowText.flushBurst()
+        val flow = state.document.flow
+        val cmd = FlowEditor(flow).replaceParagraphs(0, flow.paragraphs.size, paras)
+        flowText.commitEdit(cmd, flow.endPos())
+    }
+
+    // [FORK:anchor] Auto-anchor placed/moved canvas items + SelectionMenu Pin/Unpin controls
+    private fun onCanvasItemsPlaced(items: List<Pair<Int, CanvasItem>>, isMove: Boolean) {
+        if (items.isEmpty() || state.document.flow.isEmpty) return
+        val targets = if (anchorAnnotationsToText) {
+            items
+        } else if (isMove) {
+            items.filter { state.document.anchors.contains(it.second) }
+        } else {
+            emptyList()
+        }
+        if (targets.isEmpty()) return
+        com.xnotes.custom.anchor.AnchorEngine.bindItems(
+            doc = state.document,
+            frame = publishedFlow?.frame,
+            items = targets,
+            isMove = isMove,
+            tracker = anchorTracker,
+        )
+    }
+
+    override fun canToggleAnchorSelection(): Boolean =
+        !state.document.flow.isEmpty && controller.selectedPairs().any { it.second !is com.xnotes.core.model.ConnectorItem }
+
+    override fun isSelectionAnchored(): Boolean =
+        controller.selectedPairs().any { state.document.anchors.contains(it.second) }
+
+    override fun toggleAnchorSelection() {
+        val pairs = controller.selectedPairs().filter { it.second !is com.xnotes.core.model.ConnectorItem }
+        if (pairs.isEmpty()) return
+        val anchors = state.document.anchors
+        val before = anchors.snapshot()
+        val unpinning = pairs.any { anchors.contains(it.second) }
+        if (unpinning) {
+            for ((_, item) in pairs) anchors.remove(item)
+            say(appContext.getString(R.string.unpinned_from_text))
+        } else {
+            com.xnotes.custom.anchor.AnchorEngine.bindItems(
+                doc = state.document,
+                frame = publishedFlow?.frame,
+                items = pairs,
+                isMove = true,
+                forcePin = true,
+            )
+            say(appContext.getString(R.string.pinned_to_text))
+        }
+        val after = anchors.snapshot()
+        if (after != before) {
+            history.push(com.xnotes.custom.anchor.AnchorSnapshotCommand(anchors, before, after))
+            state.document.dirty = true
+            refreshContent()
+        }
     }
 
     /** Paste the clipboard's text as a code block, at the caret's font size. */
@@ -1735,6 +1903,18 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         deadKeys.clear()
         if (active) {
             flowInput.startSession()
+            // [FORK:markdown] Apply bottom-bar colour/font picked before tapping canvas
+            if (applyPreferredOnNextSession && flowText.box == null) {
+                applyPreferredOnNextSession = false
+                if (preferredTextColor != null || preferredTextFace != null) {
+                    val base = flowCaretStyle()
+                    flowText.pendingStyle = base.copy(
+                        color = preferredTextColor ?: base.color,
+                        face = preferredTextFace ?: base.face,
+                    )
+                    flowSelTick++
+                }
+            }
         } else {
             flowContextMenu = null
             flowInput.endSession()
@@ -2522,6 +2702,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi,
             firstPage = flowStart(doc), addedPage = PageBox(addedW, addedH),
         )
+        // [FORK:anchor] Synchronize all text-anchored strokes & images with the new flow layout
+        val anchorSync = com.xnotes.custom.anchor.AnchorEngine.syncToFrame(doc, frame)
+        if (anchorSync.pagesAdded) {
+            state.relayout()
+        }
         // What this frame actually shows, not what the caller meant it to: an edit
         // republishes before it moves the caret, so a frame can be laid out against
         // a caret the edit has already invalidated. Recording the intent instead
@@ -2534,6 +2719,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         if (editingTable != null || tableMenu != null) tableChromeTick++
         publishedPageList = doc.pages.toList()
         scheduleHighlight()
+        // Always invalidate pages whose anchored strokes/images moved (even during live typing!)
+        if (anchorSync.dirtyPages.isNotEmpty()) {
+            for (p in anchorSync.dirtyPages) {
+                if (index.containsKey(p)) state.invalidatePage(p)
+            }
+        }
         if (invalidate) {
             val stale = HashSet<Page>()
             oldFlow?.frame?.pagesWithLines()?.forEach { i -> oldPages.getOrNull(i)?.let(stale::add) }
@@ -2647,6 +2838,15 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         page.items.add(item)
         state.appendToCache(page, item)
         history.push(AddItem(page, item))
+        // [FORK:anchor] Auto-anchor inserted/pasted image to nearby flowing text
+        if (anchorAnnotationsToText && !state.document.flow.isEmpty) {
+            com.xnotes.custom.anchor.AnchorEngine.bindItems(
+                doc = state.document,
+                frame = publishedFlow?.frame,
+                items = listOf(index to item),
+                isMove = false,
+            )
+        }
         state.document.dirty = true
         refreshContent()
         view.requestRender()
@@ -3016,6 +3216,41 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             if (!on) editor.slashDismissed = null
         }
     }
+
+    // [FORK:markdown][FORK:anchor] Custom fork state & preferences
+    private val anchorTracker = com.xnotes.custom.anchor.AnchorEngine.ClusterTracker()
+
+    var autoPasteMarkdown by mutableStateOf(settings.prefs.autoPasteMarkdown)
+        private set
+
+    fun setAutoPasteMarkdownPref(on: Boolean) {
+        settings = settings.copy(prefs = settings.prefs.copy(autoPasteMarkdown = on))
+        settingsRepo.save(settings)
+        for (editor in listOfNotNull(this, sibling)) editor.autoPasteMarkdown = on
+    }
+
+    var anchorAnnotationsToText by mutableStateOf(settings.prefs.anchorAnnotationsToText)
+        private set
+
+    fun setAnchorAnnotationsPref(on: Boolean) {
+        settings = settings.copy(prefs = settings.prefs.copy(anchorAnnotationsToText = on))
+        settingsRepo.save(settings)
+        for (editor in listOfNotNull(this, sibling)) editor.anchorAnnotationsToText = on
+    }
+
+    var preferredTextColor by mutableStateOf<Rgba?>(null)
+        private set
+
+    var preferredTextFace by mutableStateOf<FontFace?>(null)
+        private set
+
+    private var applyPreferredOnNextSession = false
+
+    var markdownSourceOpen by mutableStateOf(false)
+        private set
+
+    var markdownSourceInitial by mutableStateOf("")
+        private set
 
     /** Set fullscreen and persist it as an explicit choice (used by the toolbar, F11, and the
      *  Preferences toggle); lightweight, no canvas refresh. */
@@ -3492,6 +3727,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             if (pages.size == 1) state.invalidateBackground(pages[0]) else state.invalidateAllBackgrounds()
         } else {
             state.invalidatePaper()
+        }
+        // [FORK:markdown] Re-evaluate paper-contrast default text colour when paper colour changes
+        if (prev.pageColor != next.pageColor && !state.document.flow.isEmpty) {
+            republishFlow(invalidate = true)
         }
         state.document.dirty = true
         refreshContent()
@@ -5146,8 +5385,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      */
     fun createMarkdownNoteFile(treeUri: String, parentDocId: String, rawName: String, markdown: String): String? {
         val doc = blankDocument().also { stampNewNoteDefaults(it) }
+        // [FORK:markdown] Normalize AI Markdown/LaTeX quirks on .md file import too
+        val normalized = com.xnotes.custom.markdown.AiMarkdownNormalizer.normalize(markdown)
         doc.flow.paragraphs.addAll(
-            com.xnotes.core.text.MarkdownParser.parse(markdown, newTableDefaults.style, toolbarInk()),
+            com.xnotes.core.text.MarkdownParser.parse(normalized, newTableDefaults.style, toolbarInk()),
         )
         val layout = themedFlowLayout(doc.flow)
         fun frame() = layout.layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
@@ -7511,6 +7752,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         controller.clearSelection()
         controller.resetGestureState() // drop the outgoing note's fling/elastic so it can't bleed in
         clearPageSelection()
+        // [FORK:markdown] Reset per-note preferred text colour/face when switching documents
+        preferredTextColor = null
+        preferredTextFace = null
+        applyPreferredOnNextSession = false
         state.document = doc
         rebuildPdfSource()
         adoptOpenPdf(doc) // outgoing note's PDF source is now closed; delete its temp file
@@ -8810,7 +9055,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             ctrl && e.keyCode == android.view.KeyEvent.KEYCODE_A -> flowText.selectAll()
             ctrl && e.keyCode == android.view.KeyEvent.KEYCODE_C -> flowCopySelection(cut = false)
             ctrl && e.keyCode == android.view.KeyEvent.KEYCODE_X -> flowCopySelection(cut = true)
-            ctrl && e.keyCode == android.view.KeyEvent.KEYCODE_V -> pastePlainAtCaret()
+            // [FORK:markdown] Ctrl+V smart-pastes Markdown when enabled; Ctrl+Shift+V forces plain paste
+            ctrl && shift && e.keyCode == android.view.KeyEvent.KEYCODE_V -> pastePlainAtCaret()
+            ctrl && e.keyCode == android.view.KeyEvent.KEYCODE_V -> pasteSmartAtCaret()
             ctrl && e.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT -> flowMoveWord(forward = false, extend = shift)
             ctrl && e.keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> flowMoveWord(forward = true, extend = shift)
             ctrl && e.keyCode == android.view.KeyEvent.KEYCODE_DEL -> flowDeleteWord(forward = false)
@@ -8918,11 +9165,16 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     fun flowDefaultSizePt(): Double = barFlow().defaultSizePt
     /**
-     * The flow's base text colour for the active paper: the near-white default on
-     * dark/OLED paper, a near-black on light paper (where near-white would vanish).
+     * The flow's base text colour for the active paper: checks the actual resolved paper
+     * colour so light/white pages in dark mode always get legible dark ink instead of white-on-white.
      */
-    private fun defaultTextColor(): Rgba =
-        if (palette.isDark) com.xnotes.core.text.TextFlow.DEFAULT_COLOR else Rgba(28, 28, 28, 255)
+    private fun defaultTextColor(): Rgba {
+        // [FORK:markdown] Resolve against actual page paper colour, not just UI dark theme
+        val doc = state.document
+        val page = doc.pages.getOrNull(state.currentPageIndex()) ?: doc.pages.firstOrNull()
+        val paper = page?.resolvedPageColor(doc, state.pageColorOverride) ?: state.palette.paper
+        return com.xnotes.custom.markdown.AiMarkdownNormalizer.contrastInkForPaper(paper)
+    }
 
     /** The effective base text colour: the flow's explicit default, else the theme auto colour. */
     fun flowDefaultColor(): Rgba = barFlow().defaultColor ?: defaultTextColor()
@@ -8962,6 +9214,35 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /** On a selected box these three change its base style, so headings and later typing follow. */
     fun flowSetCharColor(c: Rgba?) {
         styledBox()?.let { box -> return rebaseBox(box) { it.copy(color = c) } }
+        // [FORK:markdown] Remember chosen colour for Markdown paste even before tapping canvas,
+        // and update flow.defaultColor when the entire flow is selected (bullets/rules match!)
+        preferredTextColor = c
+        if (!flowText.active) {
+            applyPreferredOnNextSession = true
+            if (state.document.flow.isEmpty) {
+                state.document.flow.defaultColor = c
+                republishFlow(invalidate = true)
+            }
+            flowSelTick++
+            return
+        }
+        val sel = flowText.selection.normalized()
+        val coversAll = !sel.collapsed && sel.start == FlowPos.START && sel.end == liveFlow.endPos()
+        if (coversAll && liveFlow.defaultColor != c) {
+            val flow = liveFlow
+            val oldColor = flow.defaultColor
+            flow.defaultColor = c
+            flow.reshapeAll()
+            val defCmd = object : Command {
+                override fun undo() { flow.defaultColor = oldColor; flow.reshapeAll() }
+                override fun redo() { flow.defaultColor = c; flow.reshapeAll() }
+            }
+            flowText.flushBurst()
+            val charCmd = FlowEditor(flow).setCharStyle(sel) { it.copy(color = c) }
+            flowText.commitEdit(if (charCmd != null) CompositeCommand(listOf(defCmd, charCmd)) else defCmd, null)
+            flowSelTick++
+            return
+        }
         flowSetChar { it.copy(color = c) }
     }
 
@@ -8969,6 +9250,35 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     fun flowSetCharFace(f: FontFace?) {
         styledBox()?.let { box -> return if (f != null) rebaseBox(box) { it.copy(face = f) } else flowSetChar { it.copy(face = null) } }
+        // [FORK:markdown] Remember chosen font face for Markdown paste even before tapping canvas,
+        // and update flow.defaultFace when the entire flow is selected
+        preferredTextFace = f
+        if (!flowText.active) {
+            applyPreferredOnNextSession = true
+            if (state.document.flow.isEmpty && f != null) {
+                state.document.flow.defaultFace = f
+                republishFlow(invalidate = true)
+            }
+            flowSelTick++
+            return
+        }
+        val sel = flowText.selection.normalized()
+        val coversAll = !sel.collapsed && sel.start == FlowPos.START && sel.end == liveFlow.endPos()
+        if (coversAll && f != null && liveFlow.defaultFace != f) {
+            val flow = liveFlow
+            val oldFace = flow.defaultFace
+            flow.defaultFace = f
+            flow.reshapeAll()
+            val defCmd = object : Command {
+                override fun undo() { flow.defaultFace = oldFace; flow.reshapeAll() }
+                override fun redo() { flow.defaultFace = f; flow.reshapeAll() }
+            }
+            flowText.flushBurst()
+            val charCmd = FlowEditor(flow).setCharStyle(sel) { it.copy(face = f) }
+            flowText.commitEdit(if (charCmd != null) CompositeCommand(listOf(defCmd, charCmd)) else defCmd, null)
+            flowSelTick++
+            return
+        }
         flowSetChar { it.copy(face = f) }
     }
 

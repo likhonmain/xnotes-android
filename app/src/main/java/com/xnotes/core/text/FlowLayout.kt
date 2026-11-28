@@ -110,6 +110,8 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         val defaultsKey: Long,
         val bold: Boolean,
         val reveal: Int,
+        // [FORK:markdown] Width cap for display-math auto-fit (0 when not display-math capped)
+        val mathCapPx: Int,
         val shape: ParaShape,
         /** The last [pass] this shape was found current in. */
         var pass: Int,
@@ -138,11 +140,18 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         resolveFont(flow, para, (if (bold) style.copy(bold = true) else style).copy(math = false, code = false))
 
     /** [bold] forces bold on every run (a table's header row). */
-    private fun shapeOf(flow: TextFlow, para: Paragraph, bold: Boolean = false): ParaShape {
+    private fun shapeOf(flow: TextFlow, para: Paragraph, bold: Boolean = false, maxMathWidth: Double = Double.POSITIVE_INFINITY): ParaShape {
         val key = defaultsKey(flow)
-        val reveal = if (para.runs.any { it.style.math }) revealedMath(para) else -1
+        val hasMath = para.runs.any { it.style.math }
+        val reveal = if (hasMath) revealedMath(para) else -1
+        val mathCap = if (hasMath && maxMathWidth.isFinite() && para.runs.any { it.style.mathDisplay }) {
+            maxMathWidth.toInt().coerceAtLeast(1)
+        } else {
+            0
+        }
         shapes[para]?.let {
             if (it.rev == para.rev && it.defaultsKey == key && it.bold == bold && it.reveal == reveal &&
+                it.mathCapPx == mathCap &&
                 (it.pass == pass || stillPending(para, it.shape))
             ) {
                 it.pass = pass
@@ -160,7 +169,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         val runFonts = arrayOfNulls<FontSpec>(para.runs.size)
         var offset = 0
         for ((i, run) in para.runs.withIndex()) {
-            val font = resolveFont(flow, para, if (bold) run.style.copy(bold = true) else run.style)
+            var font = resolveFont(flow, para, if (bold) run.style.copy(bold = true) else run.style)
             // A formula is one box on the line: its whole advance rides on the first
             // character so the caret and the glyphs agree, and the rest measure zero.
             // Shown as source (revealed, or refused) it is its own text again. One
@@ -174,7 +183,25 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
                     else -> when (val size = ts.size(run.text, font.pointSize, run.style.mathDisplay)) {
                         is MathBox -> {
                             box = size
-                            MathShow.FORMULA
+                            var showState = MathShow.FORMULA
+                            // [FORK:markdown] Auto-scale wide display equations to fit inside the page column
+                            if (run.style.mathDisplay && mathCap > 0 && size.width > maxMathWidth) {
+                                val scaledPt = (font.pointSize * (maxMathWidth / size.width) * 0.98).coerceAtLeast(6.0)
+                                if (scaledPt < font.pointSize - 0.1) {
+                                    when (val scaled = ts.size(run.text, scaledPt, true)) {
+                                        is MathBox -> {
+                                            box = scaled
+                                            font = font.copy(pointSize = scaledPt)
+                                        }
+                                        MathSize.Pending -> {
+                                            pending.add(i)
+                                            showState = MathShow.PENDING
+                                        }
+                                        MathSize.Refused -> Unit
+                                    }
+                                }
+                            }
+                            showState
                         }
                         MathSize.Pending -> {
                             val em = measurer.metrics(proseFont(flow, para, run.style, bold)).height / LINE_PER_EM
@@ -224,7 +251,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
             mathBox,
             pending.toIntArray(),
         )
-        shapes[para] = ShapeEntry(para.rev, key, bold, reveal, shape, pass)
+        shapes[para] = ShapeEntry(para.rev, key, bold, reveal, mathCap, shape, pass)
         return shape
     }
 
@@ -254,7 +281,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         fromChar: Int = 0,
         bold: Boolean = false,
     ): List<BrokenLine> {
-        val shape = shapeOf(flow, para, bold)
+        val shape = shapeOf(flow, para, bold, maxMathWidth = availWidth)
         if (fromChar == 0) {
             breaks[para]?.let { if (it.shape === shape && it.width == availWidth) return it.lines }
         }
@@ -607,7 +634,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
                     }
                 }
                 val placed = placeLine(
-                    flow, para, paraIndex, shapeOf(flow, para), bl, rect, indentPx, avail, y,
+                    flow, para, paraIndex, shapeOf(flow, para, maxMathWidth = avail), bl, rect, indentPx, avail, y,
                     lastLineOfPara = li == lines.lastIndex,
                     firstLineOfPara = firstLine && bl.startChar == 0,
                     ordinal = ordinal,

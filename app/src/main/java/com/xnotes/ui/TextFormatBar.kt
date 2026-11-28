@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Icon
@@ -112,6 +113,16 @@ fun TextFormatBar(editor: Editor) {
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // [FORK:markdown] 1-tap Paste as Markdown & Select All right on the bottom text bar
+            if (!box) {
+                BarIcon(XnotesIcons.paste, stringResource(R.string.paste_markdown), enabled = editor.clipboardHasText()) {
+                    editor.pasteMarkdownQuick()
+                }
+                BarIcon(Icons.Filled.SelectAll, stringResource(R.string.select_all), enabled = !editor.flowIsEmpty) {
+                    editor.flowSelectAll()
+                }
+                BarDivider()
+            }
             BarIcon(Icons.Outlined.CheckBox, stringResource(R.string.checkbox_item), active = para?.list == ListKind.CHECK, enabled = !inCell) {
                 editor.flowToggleList(ListKind.CHECK)
             }
@@ -141,6 +152,10 @@ fun TextFormatBar(editor: Editor) {
             if (!box) {
                 BarIcon(Icons.Outlined.TableChart, stringResource(R.string.insert_table), enabled = editor.flowEditingActive && !inCell) {
                     tableDialog = true
+                }
+                // [FORK:markdown] Open Obsidian-style raw Markdown Source editor
+                BarIcon(XnotesIcons.file, stringResource(R.string.markdown_source), enabled = !inCell) {
+                    editor.openMarkdownSource()
                 }
             }
             BarDivider()
@@ -345,7 +360,8 @@ private fun BarDivider() {
 private fun FontColorButton(editor: Editor, current: Rgba?) {
     val palette = LocalPalette.current
     var open by remember { mutableStateOf(false) }
-    val shown = current ?: editor.flowDefaultColor()
+    // [FORK:markdown] Reflect user's chosen paste/typing color even before tapping the canvas
+    val shown = current ?: editor.preferredTextColor ?: editor.flowDefaultColor()
     Box {
         Tooltip(stringResource(R.string.text_colour)) {
             Box(
@@ -432,7 +448,8 @@ private fun swatchInk(c: Rgba): Color =
 private fun FontFaceButton(editor: Editor, current: FontFace?) {
     val palette = LocalPalette.current
     var open by remember { mutableStateOf(false) }
-    val shown = current ?: editor.flowDefaultFace()
+    // [FORK:markdown] Reflect user's chosen paste/typing font face even before tapping the canvas
+    val shown = current ?: editor.preferredTextFace ?: editor.flowDefaultFace()
     Box {
         Tooltip(stringResource(R.string.font)) {
             Row(

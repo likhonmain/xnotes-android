@@ -59,6 +59,12 @@ object FlowXml {
 
         val tables = CellIndex(flow.paragraphs).tables
         val quotes = quoteIds(flow.paragraphs)
+        // [FORK:anchor] Only emit xnotes:uid on paragraphs actually referenced by flow anchors,
+        // keeping unanchored notes 100% byte-identical to upstream XNotes.
+        val anchoredUids: Set<String> = flow.anchorRegistry
+            ?.entries()
+            ?.mapTo(HashSet()) { it.second.paraUid }
+            .orEmpty()
 
         append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         append("<office:document-content")
@@ -93,21 +99,21 @@ object FlowXml {
         while (i < paras.size) {
             val block = tables.getOrNull(nextTable)?.takeIf { it.first == i }
             if (block != null) {
-                appendTable(flow, block, paras, paraStyles, charStyles, quotes)
+                appendTable(flow, block, paras, paraStyles, charStyles, quotes, anchoredUids)
                 nextTable++
                 i = block.last + 1
                 continue
             }
             val kind = paras[i].list
             if (kind == ListKind.NONE) {
-                appendParagraph(flow, paras[i], paraStyles, charStyles, "   ", quotes)
+                appendParagraph(flow, paras[i], paraStyles, charStyles, "   ", quotes, anchoredUids)
                 i++
             } else {
                 append("   <text:list xnotes:list=\"${kind.id}\">\n")
                 while (i < paras.size && paras[i].list == kind) {
                     val start = paras[i].listStart
                     append(if (start == null) "    <text:list-item>\n" else "    <text:list-item text:start-value=\"$start\">\n")
-                    appendParagraph(flow, paras[i], paraStyles, charStyles, "     ", quotes)
+                    appendParagraph(flow, paras[i], paraStyles, charStyles, "     ", quotes, anchoredUids)
                     append("    </text:list-item>\n")
                     i++
                 }
@@ -194,6 +200,7 @@ object FlowXml {
         paraStyles: Map<ParaProps, String>,
         charStyles: Map<CharStyle, String>,
         quotes: Map<Paragraph, Int>,
+        anchoredUids: Set<String>,
     ) {
         val name = tableName(b)
         val st = b.table.style
@@ -218,7 +225,7 @@ object FlowXml {
                 append("     <table:table-cell office:value-type=\"string\">\n")
                 if (b.hasCell(r, c)) {
                     for (p in b.cellFirstPara(r, c)..b.cellLastPara(r, c)) {
-                        appendParagraph(flow, paras[p], paraStyles, charStyles, "      ", quotes)
+                        appendParagraph(flow, paras[p], paraStyles, charStyles, "      ", quotes, anchoredUids)
                     }
                 } else {
                     append("      <text:p></text:p>\n")
@@ -238,8 +245,11 @@ object FlowXml {
         charStyles: Map<CharStyle, String>,
         pad: String,
         quotes: Map<Paragraph, Int>,
+        anchoredUids: Set<String>,
     ) {
         append(pad).append("<text:p")
+        // [FORK:anchor] Persist stable paragraph UID only when anchored (ignored by stock XNotes)
+        if (para.uid in anchoredUids) append(" xnotes:uid=\"${escapeAttr(para.uid)}\"")
         paraStyles[ParaProps.of(para)]?.let { append(" text:style-name=\"$it\"") }
         if (para.list != ListKind.NONE) append(" xnotes:list=\"${para.list.id}\"")
         if (para.checked) append(" xnotes:checked=\"true\"")
@@ -441,8 +451,10 @@ object FlowXml {
                                 cellNode = cell.nextSibling
                             }
                             val h = styles.rowHeights[attr(child, "style-name")] ?: 0.0
+                            // [FORK:anchor] Preserve persisted xnotes:uid on first copy of each cell paragraph
+                            val seenUids = HashSet<String>()
                             repeat(repeats(child, "number-rows-repeated", MAX_REPEAT)) {
-                                rows.add(cells.map { c -> c.map { it.deepCopy() } })
+                                rows.add(cells.map { c -> c.map { it.deepCopy(preserveUid = seenUids.add(it.uid)) } })
                                 heights.add(h)
                             }
                         }
@@ -552,6 +564,8 @@ object FlowXml {
                 ?.takeIf { (it.localName ?: it.nodeName) == "list-item" }
                 ?.let { attr(it, "start-value")?.toIntOrNull() },
         )
+        // [FORK:anchor] Restore persistent paragraph UID when present
+        attr(p, "uid")?.takeIf { it.isNotEmpty() }?.let { para.uid = it }
         if (para.list != ListKind.ORDERED) para.listStart = null
         collectRuns(p, CharStyle.DEFAULT, charStyles, para.runs)
         // The size written on a heading's text is for older readers; the level sizes it here.

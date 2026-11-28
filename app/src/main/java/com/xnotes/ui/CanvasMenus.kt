@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.GridOff
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Icon
@@ -177,6 +178,11 @@ interface SelectionMenuHost : SwatchHost {
 
     /** Put that picture in crop mode, the frame standing over it. */
     fun startCrop()
+
+    // [FORK:anchor] Optional pin/unpin controls for text-anchored ink & images
+    fun canToggleAnchorSelection(): Boolean = false
+    fun isSelectionAnchored(): Boolean = false
+    fun toggleAnchorSelection() {}
 }
 
 /**
@@ -296,6 +302,17 @@ fun SelectionMenu(
                     }
                     if (host.canUngroupSelection()) {
                         MenuItem(stringResource(R.string.ungroup), XnotesIcons.ungroup) { overflowOpen = false; host.ungroupSelection() }
+                    }
+                    // [FORK:anchor] Pin or unpin selected strokes/images relative to flowing text
+                    if (host.canToggleAnchorSelection()) {
+                        val pinned = host.isSelectionAnchored()
+                        MenuItem(
+                            stringResource(if (pinned) R.string.unpin_from_text else R.string.pin_to_text),
+                            if (pinned) XnotesIcons.unlink else XnotesIcons.link,
+                        ) {
+                            overflowOpen = false
+                            host.toggleAnchorSelection()
+                        }
                     }
                     MenuItem(stringResource(R.string.lock), XnotesIcons.lock) { overflowOpen = false; host.lockSelection() }
                     MenuDivider()
@@ -589,6 +606,12 @@ interface LongPressMenuHost {
 
     /** Release [item], so it can be selected again. */
     fun unlockItem(item: com.xnotes.core.model.CanvasItem)
+
+    // [FORK:markdown] Paste Markdown or jump into editing flowing text from any tool
+    val canPasteMarkdown: Boolean get() = false
+    val canEditFlowText: Boolean get() = false
+    fun pasteMarkdownAt(content: com.xnotes.core.geometry.Pt) {}
+    fun editFlowTextAt(content: com.xnotes.core.geometry.Pt) {}
 }
 
 /**
@@ -616,6 +639,13 @@ fun LongPressMenu(host: LongPressMenuHost, onInsertImageAt: (com.xnotes.core.geo
             if (host.clipboardHasImage) {
                 MenuItem(stringResource(R.string.paste_image), XnotesIcons.image) { host.pasteClipboardImageAt(target.content); host.dismissContextMenu() }
             }
+            // [FORK:markdown] Allow pasting Markdown and editing text from any active tool
+            if (host.canPasteMarkdown) {
+                MenuItem(stringResource(R.string.paste_markdown), XnotesIcons.paste) { host.pasteMarkdownAt(target.content); host.dismissContextMenu() }
+            }
+            if (host.canEditFlowText) {
+                MenuItem(stringResource(R.string.edit_text_here), XnotesIcons.edit) { host.editFlowTextAt(target.content); host.dismissContextMenu() }
+            }
             MenuItem(stringResource(R.string.insert_image_ellipsis), XnotesIcons.plus) { onInsertImageAt(target.content); host.dismissContextMenu() }
         }
     }
@@ -638,7 +668,7 @@ fun FlowEditMenu(editor: Editor) {
     var pasteOpen by remember { mutableStateOf(false) }
 
     val barHeightPx = with(density) { 48.dp.toPx() }
-    val barWidthPx = with(density) { (4 * 46 + 8).dp.toPx() }
+    val barWidthPx = with(density) { (5 * 46 + 8).dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
     // When pushed below the selection, also clear the teardrop handles hanging there.
     val handleClearance = with(density) { (2 * com.xnotes.canvas.TextHandles.RADIUS_DP).dp.toPx() }
@@ -684,6 +714,10 @@ fun FlowEditMenu(editor: Editor) {
             }
             ActionIcon(XnotesIcons.trash, stringResource(R.string.delete), enabled = hasSelection, shortcut = Keys.DELETE) {
                 editor.flowDeleteSelection(); editor.dismissFlowContextMenu()
+            }
+            // [FORK:markdown] Select all flowing text / Markdown in one tap
+            ActionIcon(Icons.Filled.SelectAll, stringResource(R.string.select_all), enabled = !editor.flowIsEmpty) {
+                editor.flowSelectAll()
             }
         }
     }

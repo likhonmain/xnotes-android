@@ -130,6 +130,9 @@ class FlowTextController(
     /** Claims Enter while the slash menu is open, so the host commits its top entry. */
     var onSlashEnter: () -> Boolean = { false }
 
+    // [FORK:markdown] Intercepts IME/clipboard multi-char pastes (e.g. Samsung Keyboard clipboard strip) to render Markdown
+    var onAutoMarkdownPaste: ((FlowRange, String) -> Boolean)? = null
+
     /**
      * An applied edit waiting to be folded into the next commit, so a two-part change
      * is one undo step. The slash menu uses it: deleting the query and running the
@@ -181,6 +184,8 @@ class FlowTextController(
     // one coalesced typing burst: a single paragraph edited since the last flush
     private var burstPara: Paragraph? = null
     private var burstBefore: ParaSnapshot? = null
+    // [FORK:anchor] Undo snapshot of anchor offsets across a coalesced typing burst
+    private var burstAnchorsBefore: Map<com.xnotes.core.model.CanvasItem, com.xnotes.custom.anchor.FlowAnchor>? = null
     private val burstExtras = mutableListOf<Command>()
 
     // press/drag gesture state: a short drag pans the document (handed back to the
@@ -486,6 +491,13 @@ class FlowTextController(
         }
         val flow = surface.flow
         val para = flow.paragraphs.getOrNull(r.start.para)
+        // [FORK:markdown] Auto-render Markdown when IME/keyboard pastes a Markdown chunk directly via commitText
+        if (text.length >= 6 && ('\n' in text || "$$" in text || "\\[" in text || "\\(" in text || "**" in text)) {
+            if (onAutoMarkdownPaste?.invoke(r, text) == true) {
+                mirrorStale = true
+                return selection.end
+            }
+        }
         if (text == "\n" && r.collapsed) {
             if (slash && onSlashEnter()) return selection.end
             if (markdownInput && onEmojiEnter()) return selection.end
@@ -500,6 +512,8 @@ class FlowTextController(
                 flushBurst()
                 burstPara = para
                 burstBefore = ParaSnapshot.of(para)
+                // [FORK:anchor] Capture anchor offsets before burst starts
+                burstAnchorsBefore = flow.anchorRegistry?.takeIf { !it.isEmpty }?.snapshot()
             }
             val (_, caret) = FlowEditor(flow).replaceRange(r, text, effStyle)
             surface.changed(active)
@@ -598,8 +612,10 @@ class FlowTextController(
         handler.removeCallbacks(idleFlush)
         val para = burstPara ?: return
         val before = burstBefore
+        val anchorsBefore = burstAnchorsBefore
         burstPara = null
         burstBefore = null
+        burstAnchorsBefore = null
         val extras = burstExtras.toList()
         burstExtras.clear()
         val edit = if (before != null && !before.matches(para)) {
@@ -607,7 +623,15 @@ class FlowTextController(
         } else {
             null
         }
-        val cmds = listOfNotNull(edit) + extras
+        // [FORK:anchor] Include anchor offset changes in the burst undo step
+        val reg = surface.flow.anchorRegistry
+        val anchorCmd = if (reg != null && anchorsBefore != null) {
+            val after = reg.snapshot()
+            if (after != anchorsBefore) com.xnotes.custom.anchor.AnchorSnapshotCommand(reg, anchorsBefore, after) else null
+        } else {
+            null
+        }
+        val cmds = listOfNotNull(edit, anchorCmd) + extras
         when {
             cmds.isEmpty() -> return
             cmds.size == 1 -> history.push(surface.record(cmds[0]))

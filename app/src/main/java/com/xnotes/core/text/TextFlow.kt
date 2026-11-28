@@ -117,6 +117,8 @@ class Paragraph(
     var listStart: Int? = null,
     /** The quote or callout this paragraph sits in; code lines, rules and cells never do. */
     var quote: FlowQuote? = null,
+    // [FORK:anchor] Persistent stable paragraph ID for flow-anchored ink & images
+    var uid: String = com.xnotes.custom.anchor.AnchorRegistry.newUid(),
 ) {
     /** Bumped on any content or style mutation; layout caches key on it. */
     var rev: Int = 0
@@ -140,10 +142,11 @@ class Paragraph(
             table == null && headingLevel == 0 && !rule && !breakBefore && listStart == null && quote == null
 
     /** A copy sharing [table] and [quote]; [TextFlow.deepCopy] remaps tables onto copies. */
-    fun deepCopy(): Paragraph =
+    fun deepCopy(preserveUid: Boolean = false): Paragraph =
         Paragraph(
             runs.mapTo(mutableListOf()) { it.deepCopy() }, align, indent, list, checked, codeLang, table, cellStart, headingLevel,
             rule = rule, breakBefore = breakBefore, breakToPage = breakToPage, listStart = listStart, quote = quote,
+            uid = if (preserveUid) uid else com.xnotes.custom.anchor.AnchorRegistry.newUid(),
         ).also { it.rev = rev }
 
     companion object {
@@ -222,6 +225,9 @@ class TextFlow {
     var rev: Int = 0
         internal set
 
+    // [FORK:anchor] Optional link to the owning Document's AnchorRegistry so FlowEditor tracks offsets/splits
+    var anchorRegistry: com.xnotes.custom.anchor.AnchorRegistry? = null
+
     internal fun touch() {
         rev++
     }
@@ -267,7 +273,7 @@ class TextFlow {
         val copy = TextFlow()
         val tables = java.util.IdentityHashMap<FlowTable, FlowTable>()
         paragraphs.mapTo(copy.paragraphs) { p ->
-            p.deepCopy().also { c -> c.table = p.table?.let { t -> tables.getOrPut(t) { t.copy() } } }
+            p.deepCopy(preserveUid = true).also { c -> c.table = p.table?.let { t -> tables.getOrPut(t) { t.copy() } } }
         }
         copy.margins = margins
         copy.defaultFace = defaultFace

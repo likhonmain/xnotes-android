@@ -183,6 +183,12 @@ class InteractionController(
     /** The inline-flow caret controller; TEXT-tool gestures route here (installed by the Editor). */
     var flowText: FlowTextController? = null
 
+    // [FORK:anchor] Notified whenever strokes, shapes, or images are placed or moved so anchors bind/update.
+    var onItemsPlaced: ((items: List<Pair<Int, CanvasItem>>, isMove: Boolean) -> Unit)? = null
+
+    /** Currently selected items paired with their page indices. */
+    fun selectedPairs(): List<Pair<Int, CanvasItem>> = selection.map { it.pageIndex to it.item }
+
     /** Host hook for tap-to-open PDF links. A finger tap landed on page [pageIndex] at [pageLocal]
      *  (page-local content px). Returns true if it hit a known link and was handled, so the tap is
      *  consumed (skipping the selection-dismiss / fling). The host parses link rects lazily off the
@@ -1506,6 +1512,8 @@ class InteractionController(
         // antialiased edges over each other. It goes into the cache once the pad has let go.
         if (frontInk?.hold(stroke, page) != true) state.appendToCache(page, stroke)
         state.document.dirty = true
+        // [FORK:anchor] Auto-anchor newly committed stroke to nearby flowing text
+        onItemsPlaced?.invoke(listOf(pageIndex to stroke), false)
         return AddItem(page, stroke)
     }
 
@@ -1626,6 +1634,8 @@ class InteractionController(
         state.appendToCache(page, shape)
         history.push(AddItem(page, shape))
         state.document.dirty = true
+        // [FORK:anchor] Auto-anchor recognized shape to nearby flowing text
+        onItemsPlaced?.invoke(listOf(pageIndex to shape), false)
         // The stroke was never added to the page, so clearing liveStroke makes the live ink preview
         // vanish the instant it snaps; the eventual pen-up in endDraw then commits nothing.
         liveStroke = null
@@ -2311,6 +2321,8 @@ class InteractionController(
             val cmds = listOfNotNull(move, looseCmd, joined, transfer)
             history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
             state.document.dirty = true
+            // [FORK:anchor] Re-bind moved selection to text at its new drop position
+            onItemsPlaced?.invoke(selection.map { it.pageIndex to it.item }, true)
             // Moved items stay lifted (drawn live in the overlay), so the ink cache — which
             // already excludes them — needs no repair; it is repainted at their final spot
             // when the selection is later cleared.
@@ -2381,6 +2393,8 @@ class InteractionController(
                 changed = true
                 history.push(ResizeItem(item, old, new))
                 state.document.dirty = true
+                // [FORK:anchor] Keep resized item's anchor offset aligned with new geometry
+                (item as? CanvasItem)?.let { onItemsPlaced?.invoke(listOf(resizePageIndex to it), true) }
                 // The resized item stays lifted (overlay-drawn); the ink cache it was already
                 // lifted out of needs no repair — it is repainted at its new size on deselect.
                 onContentChanged()
@@ -2627,6 +2641,8 @@ class InteractionController(
                 val cmds = listOfNotNull(tx, joined, transfer)
                 history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
                 state.document.dirty = true
+                // [FORK:anchor] Re-bind transformed selection at its final position
+                onItemsPlaced?.invoke(selection.map { it.pageIndex to it.item }, true)
                 // Members stay lifted (overlay-drawn); the ink cache they were lifted out of needs
                 // no repair — it is repainted at their new geometry on deselect.
                 onContentChanged()
@@ -2687,6 +2703,8 @@ class InteractionController(
             state.appendToCache(page, shape)
             history.push(AddItem(page, shape))
             state.document.dirty = true
+            // [FORK:anchor] Auto-anchor newly drawn shape to nearby flowing text
+            onItemsPlaced?.invoke(listOf(pi to shape), false)
             onContentChanged()
             // A new shape stays selected, so it can be resized, turned or reshaped straight away.
             setSelection(listOf(Selected(pi, shape)))
@@ -2967,6 +2985,8 @@ class InteractionController(
             state.appendToCache(page, shape)
             history.push(AddItem(page, shape))
             state.document.dirty = true
+            // [FORK:anchor] Auto-anchor newly drawn shape to nearby flowing text
+            onItemsPlaced?.invoke(listOf(pi to shape), false)
             onContentChanged()
             setSelection(listOf(Selected(pi, shape)))
             refreshSelectionMenu()
@@ -4218,6 +4238,8 @@ class InteractionController(
         page.items.addAll(clones)
         history.push(AddItems(page, clones))
         state.document.dirty = true
+        // [FORK:anchor] Auto-anchor pasted/duplicated items to nearby flowing text
+        onItemsPlaced?.invoke(clones.map { pageIndex to it }, false)
         // The clones are immediately selected (lifted) below; setSelection repairs their
         // region in place, so no separate page rebuild is needed here.
         setSelection(clones.map { Selected(pageIndex, it) })

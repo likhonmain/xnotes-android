@@ -221,6 +221,10 @@ class DocumentCodec(
         if (doc.pages.any { it.markups.isNotEmpty() }) {
             zos.putDeflated(MarkupsXfdf.ENTRY_NAME, MarkupsXfdf.write(doc.pages) { geometryOf(doc, doc.pages[it]) })
         }
+        // [FORK:anchor] Optional sidecar ZIP entry for flow-anchored ink & images (ignored by stock XNotes).
+        if (!doc.anchors.isEmpty) {
+            zos.putDeflated(com.xnotes.custom.anchor.AnchorCodec.ENTRY_NAME, com.xnotes.custom.anchor.AnchorCodec.write(doc))
+        }
         // The manifest streams straight into the deflater: a dense note's JSON is never
         // materialized as an org.json DOM, a String, or a byte[] (three copies per save).
         zos.putNextEntry(ZipEntry("manifest.json").apply { method = ZipEntry.DEFLATED })
@@ -790,6 +794,8 @@ class DocumentCodec(
         var manifest: ParsedManifest? = null
         var flowBytes: ByteArray? = null
         var markupBytes: ByteArray? = null
+        // [FORK:anchor] Optional flow-anchor sidecar bytes
+        var anchorBytes: ByteArray? = null
         val templates = HashMap<String, String>()
         val packages = HashMap<String, File>()
         val imageFiles = HashMap<String, File>()
@@ -855,6 +861,9 @@ class DocumentCodec(
                         flowBytes = zis.readBytes()
                     } else if (name == MarkupsXfdf.ENTRY_NAME) {
                         markupBytes = readAtMost(zis, MarkupsXfdf.MAX_BYTES)
+                    } else if (name == com.xnotes.custom.anchor.AnchorCodec.ENTRY_NAME) {
+                        // [FORK:anchor] Read optional flow-anchor sidecar
+                        anchorBytes = readAtMost(zis, com.xnotes.custom.anchor.AnchorCodec.MAX_BYTES)
                     } else if (name.startsWith(TEMPLATE_DIR) && name.endsWith(TEMPLATE_EXT)) {
                         val key = name.substring(TEMPLATE_DIR.length, name.length - TEMPLATE_EXT.length)
                         val bytes = readAtMost(zis, TemplateReader.MAX_BYTES)
@@ -917,6 +926,8 @@ class DocumentCodec(
         for ((name, f) in audioFiles) if (name !in used) f.delete()
         // Every page's items are in, so connectors can glue to whatever their ends name.
         for (glue in m.pageGlue) glue.resolve()
+        // [FORK:anchor] Restore flow-anchored strokes & images once all items are materialized
+        anchorBytes?.let { com.xnotes.custom.anchor.AnchorCodec.readInto(doc, it) }
 
         // Ink written before pen-up sample reduction shipped (writer < 43, or no writer field at
         // all) carries far more samples than the ribbon needs; compact it once at load. In-memory

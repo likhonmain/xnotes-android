@@ -53,6 +53,13 @@ class Document(
     /** The size of each page added from now on, or null to give it the size of the page before it. */
     var newPageSize: PageSizeChoice? = null,
 ) {
+    // [FORK:anchor] Persistent flow-anchored strokes & images sidecar registry
+    val anchors: com.xnotes.custom.anchor.AnchorRegistry = com.xnotes.custom.anchor.AnchorRegistry()
+
+    init {
+        flow.anchorRegistry = anchors
+    }
+
     /** Transient: set by the codec when legacy ink was compacted at load (debug overlay readout). */
     var compactedOnLoad = false
 
