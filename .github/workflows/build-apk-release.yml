@@ -17,8 +17,6 @@ jobs:
   build-and-release:
     name: Build APK & Publish Release
     runs-on: ubuntu-latest
-    env:
-      ANDROID_USER_HOME: ${{ runner.temp }}/android-home
 
     steps:
       - name: Checkout repository
@@ -49,6 +47,8 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          ANDROID_USER_HOME="$RUNNER_TEMP/android-home"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
           mkdir -p "$ANDROID_USER_HOME" "$HOME/.android"
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
