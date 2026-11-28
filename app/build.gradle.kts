@@ -71,8 +71,9 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            // [FORK:identity] Side-by-side install alongside official XNotes
+            applicationIdSuffix = ".md.debug"
+            versionNameSuffix = "-md-debug"
         }
         release {
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
