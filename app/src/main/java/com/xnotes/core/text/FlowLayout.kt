@@ -80,6 +80,10 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
     /** A callout's title, installed by the host so it can be translated. */
     var calloutLabel: (CalloutKind) -> String = { it.title }
 
+    // [FORK:anchor] Inline push-text block reservations (blockId, heightPx) placed right after a paragraph
+    data class InlineBlockSpec(val blockId: Long, val heightPx: Double)
+    var inlineBlocksAfter: (Paragraph) -> List<InlineBlockSpec> = { emptyList() }
+
     // --- per-paragraph measurement (cached) ---
 
     /** Advances and per-run fonts/metrics for one paragraph at given flow defaults. */
@@ -533,9 +537,37 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         val pageTables = List(pageBoxes.size) { mutableListOf<TableFrag>() }
         val pageBreaks = List(pageBoxes.size) { mutableListOf<BreakMark>() }
         val pageCallouts = List(pageBoxes.size) { mutableListOf<CalloutTitle>() }
+        // [FORK:anchor] Collect reserved vertical slots for inline push-text images
+        val inlineSlots = mutableListOf<InlineBlockSlot>()
         var quoteId = -1
         var page = firstPage.coerceIn(0, pageBoxes.lastIndex)
         var y = contentRects[page].top
+        fun placeInlineBlocks(afterPara: Paragraph) {
+            val specs = inlineBlocksAfter(afterPara)
+            if (specs.isEmpty()) return
+            for (spec in specs) {
+                if (spec.heightPx <= 0.0) continue
+                var slotRect = contentRects.getOrElse(page) { spare }
+                val totalH = spec.heightPx + 2.0 * INLINE_BLOCK_PAD_PX
+                if (y + totalH > slotRect.bottom + EPS && y > slotRect.top + EPS) {
+                    page++
+                    slotRect = contentRects.getOrElse(page) { spare }
+                    y = slotRect.top
+                }
+                inlineSlots.add(
+                    InlineBlockSlot(
+                        paraUid = afterPara.uid,
+                        blockId = spec.blockId,
+                        page = page,
+                        top = y + INLINE_BLOCK_PAD_PX,
+                        height = spec.heightPx,
+                        left = slotRect.left,
+                        width = slotRect.w,
+                    ),
+                )
+                y += totalH
+            }
+        }
         var ordinal = 0
         // Numbering counts per indent level, so a nested list or a paragraph continuing an
         // item does not restart the list it sits in; anything at a level ends the lists at
@@ -551,6 +583,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
                 layoutTable(flow, block, contentRects, spare, cur, pageLines, pageTables)
                 page = cur.page
                 y = cur.y
+                placeInlineBlocks(flow.paragraphs[block.last])
                 ordinal = 0
                 counters.fill(0)
                 skipTo = block.last + 1
@@ -645,12 +678,17 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
                 firstLine = false
                 li++
             }
+            // [FORK:anchor] Reserve vertical block space for any inline push-text images anchored after this paragraph
+            placeInlineBlocks(para)
         }
         val extra = (page - (pageBoxes.size - 1)).coerceAtLeast(0)
         val pages = pageBoxes.indices.map {
             PageFlow(contentRects[it], pageLines[it], pageTables[it], pageBreaks[it], pageCallouts[it])
         }
-        return FlowFrame(pages, flow.rev, extra, defColor, codeBackground(), cells, firstPage.coerceIn(0, pageBoxes.lastIndex))
+        return FlowFrame(
+            pages, flow.rev, extra, defColor, codeBackground(), cells,
+            firstPage.coerceIn(0, pageBoxes.lastIndex), inlineSlots,
+        )
     }
 
     /** How far [para]'s text stands in from the column: its quote's bar, its indent and its marker. */
@@ -1081,6 +1119,8 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         val DEFAULT_RULE = Rgba(128, 128, 128, 255)
 
         private const val EPS = 0.01
+        // [FORK:anchor] Top & bottom breathing room around inline push-text images (content px)
+        const val INLINE_BLOCK_PAD_PX = 12.0
 
         /** The wand hands out the spare width in steps of about this fraction of it. */
         private const val FIT_STEPS = 200.0

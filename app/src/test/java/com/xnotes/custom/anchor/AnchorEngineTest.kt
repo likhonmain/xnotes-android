@@ -56,7 +56,9 @@ class AnchorEngineTest {
     }
 
     private fun layoutDoc(doc: Document): com.xnotes.core.text.FlowFrame {
-        val layout = FlowLayout(measurer)
+        val layout = FlowLayout(measurer).apply {
+            inlineBlocksAfter = { para -> AnchorEngine.inlineBlocksFor(doc, para) }
+        }
         var frame = layout.layout(doc.flow, doc.pages.map { PageBox(it.width, it.height) }, doc.dpi)
         while (frame.extraPagesNeeded > 0) {
             repeat(frame.extraPagesNeeded) {
@@ -309,5 +311,140 @@ class AnchorEngineTest {
         FlowXml.readInto(reloaded.flow, xml)
 
         assertEquals(expectedUids, reloaded.flow.paragraphs.filter { it.table != null }.map { it.uid })
+    }
+
+    @Test
+    fun inlineBlockImagePushesTextAboveAndBelowAndMovesAcrossPagesWithOverlayStrokeAndUndo() {
+        val doc = Document.blankPixels(count = 8, width = 800.0, height = 560.0, dpi = 150)
+        for (i in 0 until 80) {
+            doc.flow.paragraphs.add(Paragraph(mutableListOf(Run("Line $i of study notes.", CharStyle.DEFAULT))))
+        }
+        val frame0 = layoutDoc(doc)
+        val anchorIdx = 58
+        val (pageBefore, lineAbove0) = frame0.placedLineFor(FlowPos(anchorIdx, 0))!!
+        val (_, lineBelow0) = frame0.placedLineFor(FlowPos(anchorIdx + 1, 0))!!
+        assertTrue(pageBefore >= 4)
+
+        // Place an INLINE_BLOCK (push-text) image directly after paragraph 58
+        val image = dummyImage(Rect(200.0, lineAbove0.bottom, 220.0, 120.0))
+        doc.pages[pageBefore].items.add(image)
+        AnchorEngine.bindInlineImage(doc, frame0, pageBefore, image, doc.flow.paragraphs[anchorIdx].uid, centerInColumn = true)
+
+        // Reflow and sync image into its reserved slot
+        val frame1 = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frame1)
+        val imgPage1 = doc.pages.indexOfFirst { image in it.items }
+        val (abovePage1, lineAbove1) = frame1.placedLineFor(FlowPos(anchorIdx, 0))!!
+        val (belowPage1, lineBelow1) = frame1.placedLineFor(FlowPos(anchorIdx + 1, 0))!!
+
+        // Verify zero text overlap: text below must sit strictly below image bottom (or on a later page)
+        assertTrue(
+            "Next paragraph must be pushed cleanly below inline image",
+            belowPage1 > imgPage1 || lineBelow1.top >= image.rect.bottom + FlowLayout.INLINE_BLOCK_PAD_PX - 0.5,
+        )
+        if (imgPage1 == abovePage1) {
+            assertTrue("Image must sit cleanly below preceding paragraph", image.rect.top >= lineAbove1.bottom + FlowLayout.INLINE_BLOCK_PAD_PX - 0.5)
+        }
+
+        // Draw an S Pen arrow/circle ON TOP of the inline image
+        val overlay = circleStrokeAround(image.rect.centerX, image.rect.centerY, 14.0)
+        doc.pages[imgPage1].items.add(overlay)
+        AnchorEngine.bindItems(doc, frame1, listOf(imgPage1 to overlay), isMove = false)
+        assertEquals(AnchorKind.INLINE_BLOCK, doc.anchors[overlay]!!.kind)
+        assertEquals(doc.anchors[image]!!.clusterId, doc.anchors[overlay]!!.clusterId)
+        val dxBefore = AnchorEngine.itemOrigin(overlay).x - image.rect.left
+        val dyBefore = AnchorEngine.itemOrigin(overlay).y - image.rect.top
+        val imgOriginBefore = AnchorEngine.itemOrigin(image)
+
+        // Press Enter 18 times back on Page 2 (paragraph 15) to push everything across page boundaries!
+        val (enterCmd, _) = FlowEditor(doc.flow).replaceRange(FlowRange.caret(FlowPos(15, 0)), "\n".repeat(18))
+        val frame2 = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frame2)
+        val imgPage2 = doc.pages.indexOfFirst { image in it.items }
+        val overlayPage2 = doc.pages.indexOfFirst { overlay in it.items }
+        assertTrue("Inline image must migrate to a later page", imgPage2 > imgPage1)
+        assertEquals("Overlay stroke on inline image must migrate to the exact same page", imgPage2, overlayPage2)
+        assertEquals(dxBefore, AnchorEngine.itemOrigin(overlay).x - image.rect.left, 0.05)
+        assertEquals(dyBefore, AnchorEngine.itemOrigin(overlay).y - image.rect.top, 0.05)
+
+        // Verify paragraph below still sits strictly below the migrated inline image
+        val newBelowIdx = doc.flow.paragraphs.indexOfFirst { it.plainText() == "Line ${anchorIdx + 1} of study notes." }
+        val (belowPage2, lineBelow2) = frame2.placedLineFor(FlowPos(newBelowIdx, 0))!!
+        assertTrue(belowPage2 > imgPage2 || lineBelow2.top >= image.rect.bottom + FlowLayout.INLINE_BLOCK_PAD_PX - 0.5)
+
+        // Undo returns image & overlay stroke to exact pre-Enter page & coordinates!
+        enterCmd!!.undo()
+        val frameUndo = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frameUndo)
+        assertEquals(imgPage1, doc.pages.indexOfFirst { image in it.items })
+        assertEquals(imgPage1, doc.pages.indexOfFirst { overlay in it.items })
+        assertEquals(imgOriginBefore.x, AnchorEngine.itemOrigin(image).x, 0.05)
+        assertEquals(imgOriginBefore.y, AnchorEngine.itemOrigin(image).y, 0.05)
+        assertEquals(dxBefore, AnchorEngine.itemOrigin(overlay).x - image.rect.left, 0.05)
+        assertEquals(dyBefore, AnchorEngine.itemOrigin(overlay).y - image.rect.top, 0.05)
+    }
+
+    @Test
+    fun inlineBlockImageResizeAndDeleteDynamicallyReflowText() {
+        val doc = Document.blankPixels(count = 2, width = 800.0, height = 1000.0, dpi = 150)
+        doc.flow.paragraphs.add(Paragraph(mutableListOf(Run("Paragraph above image", CharStyle.DEFAULT))))
+        doc.flow.paragraphs.add(Paragraph(mutableListOf(Run("Paragraph below image", CharStyle.DEFAULT))))
+        val frameBase = layoutDoc(doc)
+        val belowTopBase = frameBase.placedLineFor(FlowPos(1, 0))!!.second.top
+        val stampBase = AnchorEngine.inlineBlocksStamp(doc)
+
+        // Insert 100px tall inline image between para 0 and para 1
+        val image = dummyImage(Rect(200.0, 100.0, 200.0, 100.0))
+        doc.pages[0].items.add(image)
+        AnchorEngine.bindInlineImage(doc, frameBase, 0, image, doc.flow.paragraphs[0].uid)
+        val stampSmall = AnchorEngine.inlineBlocksStamp(doc)
+        assertTrue(stampSmall != stampBase)
+
+        val frameSmall = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frameSmall)
+        val belowTopSmall = frameSmall.placedLineFor(FlowPos(1, 0))!!.second.top
+        assertEquals(belowTopBase + 100.0 + 2.0 * FlowLayout.INLINE_BLOCK_PAD_PX, belowTopSmall, 0.5)
+
+        // Resize image from 100px -> 240px tall
+        image.rect = Rect(image.rect.x, image.rect.y, image.rect.w, 240.0)
+        val stampTall = AnchorEngine.inlineBlocksStamp(doc)
+        assertTrue(stampTall != stampSmall)
+        val frameTall = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frameTall)
+        val belowTopTall = frameTall.placedLineFor(FlowPos(1, 0))!!.second.top
+        assertEquals(belowTopSmall + 140.0, belowTopTall, 0.5)
+
+        // Delete image -> gap collapses cleanly back to baseline!
+        doc.pages[0].items.remove(image)
+        assertEquals(stampBase, AnchorEngine.inlineBlocksStamp(doc))
+        val frameDeleted = layoutDoc(doc)
+        assertEquals(belowTopBase, frameDeleted.placedLineFor(FlowPos(1, 0))!!.second.top, 0.5)
+    }
+
+    @Test
+    fun inlineBlockImagePersistsThroughFlowXmlAndAnchorCodecRoundTrip() {
+        val doc = Document.blank(count = 1, size = PageSize.A4, orientation = Orientation.PORTRAIT)
+        val p0 = Paragraph(mutableListOf(Run("Before figure", CharStyle.DEFAULT)))
+        val p1 = Paragraph(mutableListOf(Run("After figure", CharStyle.DEFAULT)))
+        doc.flow.paragraphs.addAll(listOf(p0, p1))
+        val image = dummyImage(Rect(180.0, 220.0, 240.0, 140.0))
+        val stroke = circleStrokeAround(250.0, 260.0, 10.0)
+        doc.pages[0].items.addAll(listOf(image, stroke))
+        doc.anchors[image] = FlowAnchor(AnchorKind.INLINE_BLOCK, p0.uid, 0, 45.0, 0.0, clusterId = 77L)
+        doc.anchors[stroke] = FlowAnchor(AnchorKind.INLINE_BLOCK, p0.uid, 0, 60.0, 30.0, clusterId = 77L)
+
+        val xml = FlowXml.write(doc.flow)
+        val anchors = AnchorCodec.write(doc)
+
+        val loaded = Document.blank(count = 1, size = PageSize.A4, orientation = Orientation.PORTRAIT)
+        FlowXml.readInto(loaded.flow, xml)
+        val loadedImg = dummyImage(Rect(180.0, 220.0, 240.0, 140.0))
+        val loadedStroke = circleStrokeAround(250.0, 260.0, 10.0)
+        loaded.pages[0].items.addAll(listOf(loadedImg, loadedStroke))
+        AnchorCodec.readInto(loaded, anchors)
+
+        assertEquals(AnchorKind.INLINE_BLOCK, loaded.anchors[loadedImg]!!.kind)
+        assertEquals(doc.anchors[image], loaded.anchors[loadedImg])
+        assertEquals(doc.anchors[stroke], loaded.anchors[loadedStroke])
     }
 }

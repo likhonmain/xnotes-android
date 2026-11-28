@@ -515,7 +515,16 @@ private fun EditorScreen(
         val pending = pendingInsert; pendingInsert = null
         if (uri != null && pending != null) {
             runCatching {
-                resolver.openInputStream(uri)?.use { s -> pending.editor.insertImageAt(s.readBytes(), pending.at) }
+                resolver.openInputStream(uri)?.use { s ->
+                    val bytes = s.readBytes()
+                    // [FORK:anchor] Route to push-text (inline reflow) or overlay image insertion
+                    when {
+                        pending.inline && pending.atCaret -> pending.editor.insertImageInlineAtCaret(bytes)
+                        pending.inline -> pending.editor.insertImageInlineAt(bytes, pending.at)
+                        pending.atCaret -> pending.editor.insertImageOverlayAtCaret(bytes)
+                        else -> pending.editor.insertImageAt(bytes, pending.at)
+                    }
+                }
             }.onFailure { editor.message = context.getString(R.string.err_read_image) }
         }
     }
@@ -1127,6 +1136,15 @@ private fun EditorScreen(
                     pendingInsert = PendingInsert(pane, at)
                     insertImageLauncher.launch(arrayOf("image/*"))
                 },
+                // [FORK:anchor] Launch image picker for inline push-text or caret-anchored insertion
+                onInsertImageInline = { pane, at ->
+                    pendingInsert = PendingInsert(pane, at, inline = true)
+                    insertImageLauncher.launch(arrayOf("image/*"))
+                },
+                onInsertImageAtCaret = { pane, inline ->
+                    pendingInsert = PendingInsert(pane, null, inline = inline, atCaret = true)
+                    insertImageLauncher.launch(arrayOf("image/*"))
+                },
                 onInsertCanvasImage = { pane, at ->
                     pendingCanvasInsert = PendingInsert(pane, at)
                     insertCanvasImageLauncher.launch(arrayOf("image/*"))
@@ -1342,7 +1360,13 @@ private fun EditorScreen(
 private class GuardRequest(val editor: Editor, val action: () -> Unit)
 
 /** A picked image on its way into [editor], at [at] when a long-press chose the spot. */
-private class PendingInsert(val editor: Editor, val at: com.xnotes.core.geometry.Pt?)
+private class PendingInsert(
+    val editor: Editor,
+    val at: com.xnotes.core.geometry.Pt?,
+    // [FORK:anchor] Inline push-text reflow and caret targeting flags
+    val inline: Boolean = false,
+    val atCaret: Boolean = false,
+)
 
 /** Side-panel pages of [editor] waiting on a SAF "Save as" destination. */
 private class PendingPages(val editor: Editor, val pages: List<Int>)
@@ -1405,6 +1429,9 @@ private class PaneActions(
     /** Close just this pane, leaving the other one to fill the window. */
     val onClosePane: (Editor) -> Unit,
     val onInsertImage: (Editor, com.xnotes.core.geometry.Pt?) -> Unit,
+    // [FORK:anchor] Inline push-text & caret image picker callbacks
+    val onInsertImageInline: (Editor, com.xnotes.core.geometry.Pt?) -> Unit = { _, _ -> },
+    val onInsertImageAtCaret: (Editor, Boolean) -> Unit = { _, _ -> },
     val onInsertCanvasImage: (Editor, com.xnotes.core.geometry.Pt?) -> Unit,
     /** Take a photo with the camera app and place it like an inserted picture, on the canvas when [Editor.canvasOpen]. */
     val onTakePhoto: (Editor) -> Unit,
@@ -1700,8 +1727,16 @@ private fun EditorPane(
                             com.xnotes.ui.CropOverlay(editor)
                             com.xnotes.ui.ScreenshotMenu(editor, onShare = actions.onShareImage)
                             com.xnotes.ui.TextStyleBar(editor)
-                            com.xnotes.ui.LongPressMenu(editor, onInsertImageAt = { c -> actions.onInsertImage(editor, c) })
-                            com.xnotes.ui.FlowEditMenu(editor)
+                            com.xnotes.ui.LongPressMenu(
+                                editor,
+                                onInsertImageAt = { c -> actions.onInsertImage(editor, c) },
+                                onInsertImageInlineAt = { c -> actions.onInsertImageInline(editor, c) },
+                            )
+                            com.xnotes.ui.FlowEditMenu(
+                                editor,
+                                onInsertImageInlineAtCaret = { actions.onInsertImageAtCaret(editor, true) },
+                                onInsertImageOverlayAtCaret = { actions.onInsertImageAtCaret(editor, false) },
+                            )
                             com.xnotes.ui.PdfSelectionMenu(editor)
                             com.xnotes.ui.MarkupNotePeek(editor)
                             com.xnotes.ui.MarkupMenu(editor)

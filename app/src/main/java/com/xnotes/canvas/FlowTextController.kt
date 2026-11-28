@@ -243,6 +243,34 @@ class FlowTextController(
 
     // --- gestures (routed by the InteractionController while the TEXT tool is armed) ---
 
+    // [FORK:markdown] Finger-in-Lasso hit-test helpers: detect selection handles or existing Markdown/text
+    fun hitsSelectionHandle(viewport: Pt): Boolean =
+        active && !selection.collapsed && grabHandle(viewport) != null
+
+    fun hitsExistingText(content: Pt): Boolean {
+        val f = surface.frame ?: return false
+        if (f.isEmpty) return false
+        val (pi, local) = surface.localAt(content) ?: return false
+        val page = f.pages.getOrNull(pi) ?: return false
+        if (page.tables.any {
+                local.x >= it.left - 12.0 && local.x <= it.right + 12.0 &&
+                    local.y >= it.top - 8.0 && local.y <= it.bottom + 8.0
+            }
+        ) {
+            return true
+        }
+        val padY = 12.0
+        for (line in page.lines) {
+            if (local.y < line.top - padY || local.y > line.bottom + padY) continue
+            val m = line.marker
+            if (m != null && m.rect.outset(16.0).contains(local)) return true
+            val leftX = if (line.xs.isNotEmpty()) minOf(line.xs.first(), page.contentRect.left) else page.contentRect.left
+            val rightX = if (line.xs.isNotEmpty()) maxOf(line.xs.last(), page.contentRect.right) else page.contentRect.right
+            if (local.x >= leftX - 16.0 && local.x <= rightX + 16.0) return true
+        }
+        return false
+    }
+
     fun pressAt(content: Pt, viewport: Pt) {
         pressViewport = viewport
         pressContent = content

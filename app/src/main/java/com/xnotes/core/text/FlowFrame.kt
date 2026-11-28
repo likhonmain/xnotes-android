@@ -215,6 +215,17 @@ sealed class FlowHit {
     object BeyondEnd : FlowHit()
 }
 
+// [FORK:anchor] Reserved block slot laid out directly after a paragraph for an inline (push-text) image.
+data class InlineBlockSlot(
+    val paraUid: String,
+    val blockId: Long,
+    val page: Int,
+    val top: Double,
+    val height: Double,
+    val left: Double,
+    val width: Double,
+)
+
 /**
  * An immutable snapshot of the fully laid-out flow. Painters on any thread read
  * only this (never the live model); queries answer caret/hit geometry from it.
@@ -231,8 +242,15 @@ class FlowFrame(
     val cells: CellIndex = CellIndex(emptyList()),
     /** The page the flow starts on: past a note's cover. */
     val firstPage: Int = 0,
+    // [FORK:anchor] Inline push-text image slots placed by FlowLayout
+    val inlineSlots: List<InlineBlockSlot> = emptyList(),
 ) {
     private val byPara = HashMap<Int, MutableList<Pair<Int, PlacedLine>>>()
+
+    // [FORK:anchor] Look up the laid-out vertical slot for an inline-block image (or overlay stroke on it)
+    fun inlineSlotFor(paraUid: String, blockId: Long): InlineBlockSlot? =
+        inlineSlots.firstOrNull { it.paraUid == paraUid && it.blockId == blockId }
+            ?: inlineSlots.firstOrNull { it.paraUid == paraUid }
 
     /** Every page slice of each table (by [TableBlock.ordinal]), page index attached. */
     val tableFrags: List<List<Pair<Int, TableFrag>>> = List(cells.tables.size) { t ->
@@ -305,6 +323,13 @@ class FlowFrame(
                 mix(row.bottom.toRawBits())
             }
             for (x in t.colXs) mix(x.toRawBits())
+        }
+        // [FORK:anchor] Include inline image slots on this page so layout shifts always invalidate caches
+        for (slot in inlineSlots) {
+            if (slot.page != pageIndex) continue
+            mix(slot.blockId)
+            mix(slot.top.toRawBits())
+            mix(slot.height.toRawBits())
         }
         return h
     }

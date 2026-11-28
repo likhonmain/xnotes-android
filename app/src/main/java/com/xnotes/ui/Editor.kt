@@ -1589,6 +1589,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     fun clipboardHasText(): Boolean = com.xnotes.platform.SystemClipboard.hasText(appContext)
 
+    // [FORK:anchor] Expose clipboard image presence to FlowEditMenu
+    fun clipboardHasImage(): Boolean = com.xnotes.platform.SystemClipboard.hasImage(appContext)
+
     /** Viewport bounds the flow-editing action bar anchors to, or null when closed. */
     var flowContextMenu by mutableStateOf<Rect?>(null)
         private set
@@ -1629,9 +1632,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
     }
 
-    // [FORK:markdown] 1-tap Paste as Markdown from the bottom text bar (auto-starts session if needed)
+    // [FORK:markdown] 1-tap Paste as Markdown from the bottom text bar (auto-starts session, keeps Lasso active)
     fun pasteMarkdownQuick() {
-        if (tool != Tool.TEXT) selectTool(Tool.TEXT)
+        if (tool != Tool.TEXT && tool != Tool.LASSO) selectTool(Tool.TEXT)
         if (!flowText.active) {
             val end = state.document.flow.endPos()
             flowText.startSession(FlowRange.caret(end))
@@ -1680,7 +1683,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     fun flowSelectAll() {
         if (state.document.flow.isEmpty) return
-        if (tool != Tool.TEXT && flowText.box == null) selectTool(Tool.TEXT)
+        if (tool != Tool.TEXT && tool != Tool.LASSO && flowText.box == null) selectTool(Tool.TEXT)
         if (!flowText.active) {
             flowText.startSession(FlowRange(FlowPos.START, state.document.flow.endPos()))
         } else {
@@ -1690,20 +1693,20 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         view.requestRender()
     }
 
-    // [FORK:markdown] LongPressMenuHost: paste Markdown or edit flowing text from any tool
+    // [FORK:markdown] LongPressMenuHost: paste Markdown or edit flowing text from any tool (keeps Lasso active)
     override val canPasteMarkdown: Boolean get() = clipboardHasText()
 
     override val canEditFlowText: Boolean get() = !state.document.flow.isEmpty
 
     override fun pasteMarkdownAt(content: Pt) {
-        if (tool != Tool.TEXT) selectTool(Tool.TEXT)
+        if (tool != Tool.TEXT && tool != Tool.LASSO) selectTool(Tool.TEXT)
         flowText.tapAt(content)
         if (!flowText.active) flowText.startSession(FlowRange.caret(state.document.flow.endPos()))
         pasteMarkdownAtCaret()
     }
 
     override fun editFlowTextAt(content: Pt) {
-        if (tool != Tool.TEXT) selectTool(Tool.TEXT)
+        if (tool != Tool.TEXT && tool != Tool.LASSO) selectTool(Tool.TEXT)
         flowText.tapAt(content)
         if (!flowText.active) flowText.startSession(FlowRange.caret(state.document.flow.endPos()))
         flowText.requestIme()
@@ -1978,6 +1981,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         onViewSettingsChanged(com.xnotes.canvas.ViewSettings(), viewSettings)
         view.onKey = { e -> e.action == android.view.KeyEvent.ACTION_DOWN && handleKeyDown(e) }
         controller.clipboardHasImage = { com.xnotes.platform.SystemClipboard.hasImage(appContext) }
+        // [FORK:markdown] Expose text clipboard presence so empty-canvas long-press opens Paste as Markdown
+        controller.clipboardHasText = { clipboardHasText() }
         controller.onMarkupTap = { at, withLink -> tapMarkup(at, withLink) }
         controller.onTap = { at -> tapClosesNotePeek(at) }
         controller.onBareTap = { onCanvasTap?.invoke() }
@@ -2376,6 +2381,49 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     override fun pasteClipboardImageAt(content: com.xnotes.core.geometry.Pt) = pasteClipboardImage(content)
 
+    // [FORK:anchor] Dual image paste/insert: push-text (inline reflow) vs overlay (floating)
+    override val supportsInlineImage: Boolean get() = true
+
+    override fun pasteClipboardImageInlineAt(content: com.xnotes.core.geometry.Pt) {
+        autosaveScope.launch {
+            val bytes = withContext(Dispatchers.IO) { com.xnotes.platform.SystemClipboard.imageBytes(appContext) }
+            if (bytes != null) insertImageInlineAt(bytes, content) else message = appContext.getString(R.string.err_clipboard_no_image)
+        }
+    }
+
+    fun pasteClipboardImageInlineAtCaret() {
+        val caret = flowText.selection.normalized().end
+        autosaveScope.launch {
+            val bytes = withContext(Dispatchers.IO) { com.xnotes.platform.SystemClipboard.imageBytes(appContext) }
+            if (bytes != null) insertImageInlineAt(bytes, null, caret) else message = appContext.getString(R.string.err_clipboard_no_image)
+        }
+    }
+
+    fun pasteClipboardImageOverlayAtCaret() {
+        val at = caretContentPoint()
+        autosaveScope.launch {
+            val bytes = withContext(Dispatchers.IO) { com.xnotes.platform.SystemClipboard.imageBytes(appContext) }
+            if (bytes != null) insertImageAt(bytes, at) else message = appContext.getString(R.string.err_clipboard_no_image)
+        }
+    }
+
+    fun insertImageInlineAtCaret(bytes: ByteArray) {
+        val caret = if (flowText.active && flowText.box == null) flowText.selection.normalized().end else null
+        insertImageInlineAt(bytes, null, caret)
+    }
+
+    fun insertImageOverlayAtCaret(bytes: ByteArray) {
+        insertImageAt(bytes, caretContentPoint())
+    }
+
+    private fun caretContentPoint(): com.xnotes.core.geometry.Pt? {
+        if (!flowText.active || flowText.box != null) return null
+        val frame = publishedFlow?.frame ?: return null
+        val (pg, rect) = frame.caretRect(flowText.selection.normalized().end) ?: return null
+        if (state.pageRects.getOrNull(pg) == null) return null
+        return state.fromPageSpace(pg, Pt(rect.left, rect.centerY))
+    }
+
     /** Insert the clipboard's image at [at] (the current page when null), read off the main thread. */
     private fun pasteClipboardImage(at: com.xnotes.core.geometry.Pt?) {
         autosaveScope.launch {
@@ -2619,6 +2667,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         flowLayout.pageBreakLabel = appContext.getString(R.string.page_break)
         val callouts = com.xnotes.core.text.CalloutKind.entries.associateWith { appContext.getString(calloutLabelRes(it)) }
         flowLayout.calloutLabel = { callouts.getValue(it) }
+        // [FORK:anchor] Feed inline push-text image block heights into FlowLayout
+        flowLayout.inlineBlocksAfter = { para ->
+            com.xnotes.custom.anchor.AnchorEngine.inlineBlocksFor(state.document, para)
+        }
     }
 
     /**
@@ -2685,6 +2737,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val flow = state.document.flow
         var s = flow.rev.toLong()
         for (p in flow.paragraphs) s = s * 31 + p.rev
+        // [FORK:anchor] Include inline push-text image state so resize/move/delete/undo always reflows
+        s = s * 31 + com.xnotes.custom.anchor.AnchorEngine.inlineBlocksStamp(state.document)
         return s
     }
 
@@ -2852,6 +2906,141 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         view.requestRender()
     }
 
+    // [FORK:anchor] Word-style inline image insertion: reserves FlowLayout block space so Markdown shifts above & below,
+    // stays permanently anchored across edits/reflow/page crossings, and undoes cleanly in one atomic step.
+    fun insertImageInlineAt(
+        bytes: ByteArray,
+        atContent: com.xnotes.core.geometry.Pt?,
+        atCaret: FlowPos? = null,
+    ) {
+        val file = runCatching {
+            java.io.File.createTempFile("img", null, imageDir).apply { writeBytes(bytes) }
+        }.getOrNull()
+        val size = file?.let { imageCodec.probeFile(it.path) }
+        if (file == null || size == null || size.width <= 0 || size.height <= 0) {
+            file?.delete()
+            message = appContext.getString(R.string.err_read_image)
+            return
+        }
+        val doc = state.document
+        val flow = doc.flow
+        flowText.flushBurst()
+
+        // Resolve target flow position (explicit caret, else hit-test at long-press content point, else active caret/end).
+        val resolvedPos: FlowPos? = when {
+            atCaret != null -> atCaret
+            atContent != null -> {
+                val frame = publishedFlow?.frame
+                val pagePt = state.pagePointAt(atContent)
+                if (frame != null && pagePt != null) {
+                    when (val hit = frame.hitTest(pagePt.first, pagePt.second)) {
+                        is com.xnotes.core.text.FlowHit.Caret -> hit.pos
+                        is com.xnotes.core.text.FlowHit.Checkbox -> FlowPos(hit.paraIndex, 0)
+                        com.xnotes.core.text.FlowHit.BeyondEnd -> flow.endPos()
+                    }
+                } else {
+                    flow.endPos()
+                }
+            }
+            flowText.active && flowText.box == null -> flowText.selection.normalized().end
+            else -> flow.endPos()
+        }
+
+        val anchorsBefore = doc.anchors.snapshot()
+        val cmds = mutableListOf<Command>()
+        val ed = FlowEditor(flow)
+        val targetPara: Paragraph
+
+        if (flow.paragraphs.isEmpty()) {
+            val topPara = Paragraph()
+            val belowPara = Paragraph()
+            cmds.add(ed.insertParagraphs(0, listOf(topPara, belowPara)))
+            targetPara = topPara
+        } else {
+            val rawPos = resolvedPos ?: flow.endPos()
+            val pIdx = rawPos.para.coerceIn(0, flow.paragraphs.lastIndex)
+            val p = flow.paragraphs[pIdx]
+            val off = rawPos.offset.coerceIn(0, p.length)
+            val cells = CellIndex(flow.paragraphs)
+            val tableBlock = cells.blockAt(pIdx)
+            targetPara = when {
+                tableBlock != null -> flow.paragraphs[tableBlock.last]
+                off == 0 && pIdx > 0 && flow.paragraphs[pIdx - 1].table == null -> flow.paragraphs[pIdx - 1]
+                off == 0 && pIdx == 0 && p.length > 0 -> {
+                    val spacer = Paragraph()
+                    cmds.add(ed.insertParagraphs(0, listOf(spacer)))
+                    spacer
+                }
+                off in 1 until p.length -> {
+                    val (splitCmd, _) = ed.replaceRange(FlowRange.caret(FlowPos(pIdx, off)), "\n")
+                    splitCmd?.let(cmds::add)
+                    flow.paragraphs[pIdx]
+                }
+                else -> {
+                    if (pIdx == flow.paragraphs.lastIndex) {
+                        cmds.add(ed.insertParagraphs(flow.paragraphs.size, listOf(Paragraph())))
+                    }
+                    p
+                }
+            }
+        }
+
+        // Determine column box for clean sizing that fits nicely inside the page margins.
+        val pageIndex = (atContent?.let { state.pageIndexAtContent(it) } ?: state.currentPageIndex())
+            .coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[pageIndex]
+        val pxPerMm = doc.dpi / 25.4
+        val ml = flow.margins.leftMm * pxPerMm
+        val mt = flow.margins.topMm * pxPerMm
+        val mr = flow.margins.rightMm * pxPerMm
+        val mb = flow.margins.bottomMm * pxPerMm
+        val fallbackRect = Rect(ml, mt, (page.sourceWidth - ml - mr).coerceAtLeast(80.0), (page.sourceHeight - mt - mb).coerceAtLeast(80.0))
+        val contentRect = publishedFlow?.frame?.pages?.getOrNull(pageIndex)?.contentRect ?: fallbackRect
+        val turn = com.xnotes.platform.ImageDecoder.exifTurn(file.path)
+        val (iw, ih) = if (turn % 180 != 0) size.height to size.width else size.width to size.height
+        val maxW = minOf(contentRect.w, page.width * 0.85).coerceAtLeast(80.0)
+        val maxH = minOf(contentRect.h * 0.65, page.height * 0.60).coerceAtLeast(80.0)
+        val scale = minOf(1.0, maxW / iw, maxH / ih)
+        val w = iw * scale
+        val h = ih * scale
+        val initRect = Rect(contentRect.left + ((contentRect.w - w) / 2.0).coerceAtLeast(0.0), contentRect.top, w, h)
+        val item = ImageItem(ImageData(file, size.width, size.height), initRect, orientation = turn)
+
+        page.items.add(item)
+        com.xnotes.custom.anchor.AnchorEngine.bindInlineImage(
+            doc = doc,
+            frame = publishedFlow?.frame,
+            pageIdx = pageIndex,
+            item = item,
+            paraUid = targetPara.uid,
+            centerInColumn = true,
+        )
+
+        // Lay out flow with the new inline gap, append overflow pages if pushing text created extra pages,
+        // and let AnchorEngine snap the image onto its exact InlineBlockSlot.
+        republishFlow(invalidate = true)
+        val extraNeeded = publishedFlow?.frame?.extraPagesNeeded ?: 0
+        if (extraNeeded > 0) {
+            repeat(extraNeeded) {
+                val (pw, ph) = doc.blankPageSize(doc.pages.lastOrNull())
+                cmds.add(com.xnotes.core.history.AddPageAuto(doc, Page(pw, ph), doc.pages.size).also { it.redo() })
+            }
+            state.relayout()
+            republishFlow(invalidate = true)
+        }
+
+        val finalPage = doc.pages.firstOrNull { pg -> pg.items.any { it === item } } ?: page
+        cmds.add(AddItem(finalPage, item))
+        val anchorsAfter = doc.anchors.snapshot()
+        if (anchorsAfter != anchorsBefore) {
+            cmds.add(com.xnotes.custom.anchor.AnchorSnapshotCommand(doc.anchors, anchorsBefore, anchorsAfter))
+        }
+        history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
+        doc.dirty = true
+        refreshContent()
+        view.requestRender()
+    }
+
     /**
      * Attach the audio file at [uri] as a pill where the view is, on the canvas when one is open.
      * The file is copied and checked off the main thread, and its waveform is read after it lands.
@@ -2961,7 +3150,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * layout, so [flow]'s code blocks are parsed synchronously here — cheap (blocks are
      * small) and safe off-thread (the highlighter is stateless per call).
      */
-    private fun themedFlowLayout(flow: com.xnotes.core.text.TextFlow): FlowLayout {
+    private fun themedFlowLayout(flow: com.xnotes.core.text.TextFlow, doc: Document? = null): FlowLayout {
         val layout = FlowLayout(textMeasurer, com.xnotes.platform.MathRendering.Blocking)
         val theme = activeCodeTheme()
         layout.codeBackground = { theme.background }
@@ -2970,6 +3159,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         layout.accentColor = { accent }
         val rule = tableRuleColor()
         layout.ruleColor = { rule }
+        // [FORK:anchor] Preserve inline push-text image gaps in PDF exports too
+        if (doc != null) {
+            layout.inlineBlocksAfter = { para -> com.xnotes.custom.anchor.AnchorEngine.inlineBlocksFor(doc, para) }
+        }
         val hl = highlighter ?: return layout
         val spans = HashMap<Paragraph, List<com.xnotes.core.text.CodeSpan>>()
         var i = 0
@@ -3007,7 +3200,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      */
     private fun flowExportHooks(doc: Document): com.xnotes.platform.PdfExporter.FlowExport {
         if (doc.flow.isEmpty) return com.xnotes.platform.PdfExporter.FlowExport.NONE
-        val frame = themedFlowLayout(doc.flow)
+        val frame = themedFlowLayout(doc.flow, doc)
             .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
         val index = HashMap<Page, Int>(doc.pages.size * 2)
         doc.pages.forEachIndexed { i, p -> index[p] = i }

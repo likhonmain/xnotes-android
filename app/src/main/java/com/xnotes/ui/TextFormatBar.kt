@@ -92,7 +92,8 @@ fun TextFormatBar(editor: Editor) {
     editor.contentVersion
     // A text box gets the same strip, less what a box does not hold.
     val box = editor.boxBar
-    if ((editor.tool != Tool.TEXT && !box) || editor.editingField != null) return
+    // [FORK:markdown] Also show the format bar while editing Markdown via finger in Lasso mode
+    if ((editor.tool != Tool.TEXT && !editor.flowEditingActive && !box) || editor.editingField != null) return
     val palette = LocalPalette.current
     val style = editor.flowCaretStyle()
     val para = editor.flowCaretParagraph()
@@ -157,6 +158,8 @@ fun TextFormatBar(editor: Editor) {
                 BarIcon(XnotesIcons.file, stringResource(R.string.markdown_source), enabled = !inCell) {
                     editor.openMarkdownSource()
                 }
+                // [FORK:markdown] 1-tap Margins popover directly on the bottom text bar
+                MarginsBarButton(editor)
             }
             BarDivider()
             BarIcon(alignIcon(para?.align ?: ParaAlign.LEFT), stringResource(R.string.alignment), active = para != null && para.align != ParaAlign.LEFT) {
@@ -498,6 +501,133 @@ private fun SizeStepper(size: Double, onDelta: (Double) -> Unit) {
         Tooltip(stringResource(R.string.larger)) {
             Box(Modifier.size(36.dp).clip(CircleShape).clickable { onDelta(1.0) }, contentAlignment = Alignment.Center) {
                 Icon(XnotesIcons.plus, stringResource(R.string.larger), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+// [FORK:markdown] Compact 1-tap Margins popover on the bottom TextFormatBar (uniform + per-side + presets)
+@Composable
+private fun MarginsBarButton(editor: Editor) {
+    val palette = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    val cfg = editor.flowConfigValue()
+    val m = cfg.margins
+    val isUniform = m.leftMm == m.rightMm && m.leftMm == m.topMm && m.leftMm == m.bottomMm
+    val label = if (isUniform) "${m.leftMm.roundToInt()}mm" else "${m.leftMm.roundToInt()}/${m.topMm.roundToInt()}"
+    Box {
+        Tooltip(stringResource(R.string.margins_button)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable { open = true }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    label,
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            var uniform by remember(open) {
+                mutableStateOf(m.leftMm == m.rightMm && m.leftMm == m.topMm && m.leftMm == m.bottomMm)
+            }
+            fun setMargins(next: com.xnotes.core.text.FlowMargins) {
+                editor.setFlowConfig(editor.flowConfigValue().copy(margins = next))
+            }
+            Column(
+                modifier = Modifier.width(248.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.margins_mm),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    PanelChip(
+                        text = stringResource(if (uniform) R.string.margins_all_sides else R.string.material_custom),
+                        onClick = {
+                            uniform = !uniform
+                            if (uniform) {
+                                val cur = editor.flowConfigValue().margins
+                                val avg = ((cur.leftMm + cur.rightMm + cur.topMm + cur.bottomMm) / 4.0)
+                                    .roundToInt().toDouble()
+                                    .coerceIn(com.xnotes.core.text.FlowMargins.MIN_MM, com.xnotes.core.text.FlowMargins.MAX_MM)
+                                setMargins(com.xnotes.core.text.FlowMargins(avg, avg, avg, avg))
+                            }
+                        },
+                    )
+                }
+                val live = editor.flowConfigValue().margins
+                if (uniform) {
+                    SpinField(
+                        live.leftMm,
+                        com.xnotes.core.text.FlowMargins.MIN_MM,
+                        com.xnotes.core.text.FlowMargins.MAX_MM,
+                        Modifier.fillMaxWidth(),
+                    ) { v -> setMargins(com.xnotes.core.text.FlowMargins(v, v, v, v)) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (preset in listOf(5, 10, 15, 20, 30)) {
+                            val v = preset.toDouble()
+                            PanelChip("${preset}") {
+                                setMargins(com.xnotes.core.text.FlowMargins(v, v, v, v))
+                            }
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.edge_left), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                            SpinField(live.leftMm, com.xnotes.core.text.FlowMargins.MIN_MM, com.xnotes.core.text.FlowMargins.MAX_MM, Modifier.fillMaxWidth()) {
+                                setMargins(live.copy(leftMm = it))
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.edge_right), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                            SpinField(live.rightMm, com.xnotes.core.text.FlowMargins.MIN_MM, com.xnotes.core.text.FlowMargins.MAX_MM, Modifier.fillMaxWidth()) {
+                                setMargins(live.copy(rightMm = it))
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.edge_top), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                            SpinField(live.topMm, com.xnotes.core.text.FlowMargins.MIN_MM, com.xnotes.core.text.FlowMargins.MAX_MM, Modifier.fillMaxWidth()) {
+                                setMargins(live.copy(topMm = it))
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.edge_bottom), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                            SpinField(live.bottomMm, com.xnotes.core.text.FlowMargins.MIN_MM, com.xnotes.core.text.FlowMargins.MAX_MM, Modifier.fillMaxWidth()) {
+                                setMargins(live.copy(bottomMm = it))
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    PanelChip(stringResource(R.string.default_for_new_notes)) {
+                        editor.saveNewNoteFlow(editor.flowConfigValue())
+                        open = false
+                    }
+                }
             }
         }
     }

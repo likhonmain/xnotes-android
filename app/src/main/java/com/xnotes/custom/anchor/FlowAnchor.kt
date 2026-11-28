@@ -10,7 +10,10 @@ enum class AnchorKind(val id: String) {
     CHAR("char"),
 
     /** Bound to a paragraph line vertically; follows Y across lines & pages while keeping X margin position. */
-    PARA("para");
+    PARA("para"),
+
+    /** Reserves vertical block space immediately after [FlowAnchor.paraUid] so text flows above & below. */
+    INLINE_BLOCK("inline");
 
     companion object {
         fun fromId(id: String?): AnchorKind = entries.firstOrNull { it.id == id } ?: PARA

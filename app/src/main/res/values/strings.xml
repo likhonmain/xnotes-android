@@ -869,6 +869,13 @@
     <string name="unpin_from_text">Unpin from text</string>
     <string name="pinned_to_text">Pinned to text</string>
     <string name="unpinned_from_text">Unpinned from text</string>
+    <string name="margins_button">Margins</string>
+    <string name="margins_uniform">All sides (uniform)</string>
+    <string name="margins_all_sides">All sides</string>
+    <string name="paste_image_push">Paste image (push text)</string>
+    <string name="paste_image_overlay">Paste image (overlay)</string>
+    <string name="insert_image_push">Insert image (push text)…</string>
+    <string name="insert_image_overlay">Insert image (overlay)…</string>
 
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>

@@ -612,6 +612,10 @@ interface LongPressMenuHost {
     val canEditFlowText: Boolean get() = false
     fun pasteMarkdownAt(content: com.xnotes.core.geometry.Pt) {}
     fun editFlowTextAt(content: com.xnotes.core.geometry.Pt) {}
+
+    // [FORK:anchor] Dual image paste mode: push text (inline reflow) vs overlay (floating)
+    val supportsInlineImage: Boolean get() = false
+    fun pasteClipboardImageInlineAt(content: com.xnotes.core.geometry.Pt) {}
 }
 
 /**
@@ -620,7 +624,11 @@ interface LongPressMenuHost {
  * nothing else can be done with one and there is no other way back.
  */
 @Composable
-fun LongPressMenu(host: LongPressMenuHost, onInsertImageAt: (com.xnotes.core.geometry.Pt) -> Unit) {
+fun LongPressMenu(
+    host: LongPressMenuHost,
+    onInsertImageAt: (com.xnotes.core.geometry.Pt) -> Unit,
+    onInsertImageInlineAt: ((com.xnotes.core.geometry.Pt) -> Unit)? = null,
+) {
     val target = host.contextMenu ?: return
     val density = LocalDensity.current
     val xDp = with(density) { target.viewportX.toFloat().toDp() }
@@ -637,7 +645,17 @@ fun LongPressMenu(host: LongPressMenuHost, onInsertImageAt: (com.xnotes.core.geo
                 MenuItem(stringResource(R.string.paste_here), XnotesIcons.paste) { host.pasteItemsAt(target.content); host.dismissContextMenu() }
             }
             if (host.clipboardHasImage) {
-                MenuItem(stringResource(R.string.paste_image), XnotesIcons.image) { host.pasteClipboardImageAt(target.content); host.dismissContextMenu() }
+                if (host.supportsInlineImage) {
+                    // [FORK:anchor] Offer both Push-text (inline reflow) and Overlay image pasting
+                    MenuItem(stringResource(R.string.paste_image_push), XnotesIcons.image) {
+                        host.pasteClipboardImageInlineAt(target.content); host.dismissContextMenu()
+                    }
+                    MenuItem(stringResource(R.string.paste_image_overlay), XnotesIcons.image) {
+                        host.pasteClipboardImageAt(target.content); host.dismissContextMenu()
+                    }
+                } else {
+                    MenuItem(stringResource(R.string.paste_image), XnotesIcons.image) { host.pasteClipboardImageAt(target.content); host.dismissContextMenu() }
+                }
             }
             // [FORK:markdown] Allow pasting Markdown and editing text from any active tool
             if (host.canPasteMarkdown) {
@@ -646,7 +664,12 @@ fun LongPressMenu(host: LongPressMenuHost, onInsertImageAt: (com.xnotes.core.geo
             if (host.canEditFlowText) {
                 MenuItem(stringResource(R.string.edit_text_here), XnotesIcons.edit) { host.editFlowTextAt(target.content); host.dismissContextMenu() }
             }
-            MenuItem(stringResource(R.string.insert_image_ellipsis), XnotesIcons.plus) { onInsertImageAt(target.content); host.dismissContextMenu() }
+            if (host.supportsInlineImage && onInsertImageInlineAt != null) {
+                MenuItem(stringResource(R.string.insert_image_push), XnotesIcons.plus) { onInsertImageInlineAt(target.content); host.dismissContextMenu() }
+                MenuItem(stringResource(R.string.insert_image_overlay), XnotesIcons.plus) { onInsertImageAt(target.content); host.dismissContextMenu() }
+            } else {
+                MenuItem(stringResource(R.string.insert_image_ellipsis), XnotesIcons.plus) { onInsertImageAt(target.content); host.dismissContextMenu() }
+            }
         }
     }
 }
@@ -659,11 +682,17 @@ fun LongPressMenu(host: LongPressMenuHost, onInsertImageAt: (com.xnotes.core.geo
  * paste icon expands the explicit paste modes (no auto-detection anywhere).
  */
 @Composable
-fun FlowEditMenu(editor: Editor) {
+fun FlowEditMenu(
+    editor: Editor,
+    onInsertImageInlineAtCaret: (() -> Unit)? = null,
+    onInsertImageOverlayAtCaret: (() -> Unit)? = null,
+) {
     val rect = editor.flowContextMenu ?: return
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val hasClip = editor.clipboardHasText()
+    val hasImgClip = editor.clipboardHasImage()
+    val canImage = !editor.boxBar && (hasImgClip || onInsertImageInlineAtCaret != null)
     val hasSelection = editor.flowHasSelection
     var pasteOpen by remember { mutableStateOf(false) }
 
@@ -695,21 +724,44 @@ fun FlowEditMenu(editor: Editor) {
                 editor.flowCopy(); editor.dismissFlowContextMenu()
             }
             Box {
-                ActionIcon(XnotesIcons.paste, stringResource(R.string.paste), enabled = hasClip) { pasteOpen = true }
+                ActionIcon(XnotesIcons.paste, stringResource(R.string.paste), enabled = hasClip || canImage) { pasteOpen = true }
                 DropdownMenu(
                     expanded = pasteOpen,
                     onDismissRequest = { pasteOpen = false },
                     properties = PopupProperties(focusable = false),
                 ) {
-                    MenuItem(stringResource(R.string.paste), onClick = {
-                        pasteOpen = false; editor.pastePlainAtCaret(); editor.dismissFlowContextMenu()
-                    })
-                    MenuItem(stringResource(R.string.paste_markdown), onClick = {
-                        pasteOpen = false; editor.pasteMarkdownAtCaret(); editor.dismissFlowContextMenu()
-                    })
-                    MenuItem(stringResource(R.string.paste_code), onClick = {
-                        pasteOpen = false; editor.pasteAsCodeAtCaret(); editor.dismissFlowContextMenu()
-                    })
+                    if (hasClip) {
+                        MenuItem(stringResource(R.string.paste), onClick = {
+                            pasteOpen = false; editor.pastePlainAtCaret(); editor.dismissFlowContextMenu()
+                        })
+                        MenuItem(stringResource(R.string.paste_markdown), onClick = {
+                            pasteOpen = false; editor.pasteMarkdownAtCaret(); editor.dismissFlowContextMenu()
+                        })
+                        MenuItem(stringResource(R.string.paste_code), onClick = {
+                            pasteOpen = false; editor.pasteAsCodeAtCaret(); editor.dismissFlowContextMenu()
+                        })
+                    }
+                    // [FORK:anchor] Dual image paste & insert modes (push text vs overlay) directly in Text & Lasso flow menus
+                    if (hasImgClip && !editor.boxBar) {
+                        if (hasClip) MenuDivider()
+                        MenuItem(stringResource(R.string.paste_image_push), XnotesIcons.image) {
+                            pasteOpen = false; editor.pasteClipboardImageInlineAtCaret(); editor.dismissFlowContextMenu()
+                        }
+                        MenuItem(stringResource(R.string.paste_image_overlay), XnotesIcons.image) {
+                            pasteOpen = false; editor.pasteClipboardImageOverlayAtCaret(); editor.dismissFlowContextMenu()
+                        }
+                    }
+                    if (!editor.boxBar && onInsertImageInlineAtCaret != null) {
+                        if (hasClip || hasImgClip) MenuDivider()
+                        MenuItem(stringResource(R.string.insert_image_push), XnotesIcons.plus) {
+                            pasteOpen = false; onInsertImageInlineAtCaret(); editor.dismissFlowContextMenu()
+                        }
+                        if (onInsertImageOverlayAtCaret != null) {
+                            MenuItem(stringResource(R.string.insert_image_overlay), XnotesIcons.plus) {
+                                pasteOpen = false; onInsertImageOverlayAtCaret(); editor.dismissFlowContextMenu()
+                            }
+                        }
+                    }
                 }
             }
             ActionIcon(XnotesIcons.trash, stringResource(R.string.delete), enabled = hasSelection, shortcut = Keys.DELETE) {

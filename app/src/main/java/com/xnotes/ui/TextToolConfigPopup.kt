@@ -84,16 +84,57 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
             }
         })
         PanelCard(padding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 14.dp)) {
-            PanelCaption(stringResource(R.string.margins_mm))
+            // [FORK:markdown] Uniform ("All sides") toggle + quick presets + per-side margin controls
             val m = config.margins
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MarginField(stringResource(R.string.edge_left), m.leftMm, Modifier.weight(1f)) { apply(config.copy(margins = m.copy(leftMm = it))) }
-                MarginField(stringResource(R.string.edge_right), m.rightMm, Modifier.weight(1f)) { apply(config.copy(margins = m.copy(rightMm = it))) }
+            var uniform by remember {
+                mutableStateOf(m.leftMm == m.rightMm && m.leftMm == m.topMm && m.leftMm == m.bottomMm)
             }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MarginField(stringResource(R.string.edge_top), m.topMm, Modifier.weight(1f)) { apply(config.copy(margins = m.copy(topMm = it))) }
-                MarginField(stringResource(R.string.edge_bottom), m.bottomMm, Modifier.weight(1f)) { apply(config.copy(margins = m.copy(bottomMm = it))) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PanelCaption(stringResource(R.string.margins_mm))
+                PanelChip(
+                    text = stringResource(if (uniform) R.string.margins_all_sides else R.string.material_custom),
+                    onClick = {
+                        val nextUniform = !uniform
+                        uniform = nextUniform
+                        if (nextUniform) {
+                            val avg = ((m.leftMm + m.rightMm + m.topMm + m.bottomMm) / 4.0).roundToInt().toDouble()
+                                .coerceIn(FlowMargins.MIN_MM, FlowMargins.MAX_MM)
+                            apply(config.copy(margins = FlowMargins(avg, avg, avg, avg)))
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            if (uniform) {
+                MarginField(stringResource(R.string.margins_uniform), m.leftMm, Modifier.fillMaxWidth()) { v ->
+                    apply(config.copy(margins = FlowMargins(v, v, v, v)))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (preset in listOf(5, 10, 15, 20, 30)) {
+                        val v = preset.toDouble()
+                        PanelChip("${preset}mm") {
+                            apply(config.copy(margins = FlowMargins(v, v, v, v)))
+                        }
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MarginField(stringResource(R.string.edge_left), m.leftMm, Modifier.weight(1f)) { apply(config.copy(margins = m.copy(leftMm = it))) }
+                    MarginField(stringResource(R.string.edge_right), m.rightMm, Modifier.weight(1f)) { apply(config.copy(margins = m.copy(rightMm = it))) }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MarginField(stringResource(R.string.edge_top), m.topMm, Modifier.weight(1f)) { apply(config.copy(margins = m.copy(topMm = it))) }
+                    MarginField(stringResource(R.string.edge_bottom), m.bottomMm, Modifier.weight(1f)) { apply(config.copy(margins = m.copy(bottomMm = it))) }
+                }
             }
         }
         if (showNewNoteRow && config != editor.factoryFlow) {

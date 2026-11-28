@@ -11,6 +11,7 @@ import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.text.FlowFrame
+import com.xnotes.core.text.FlowLayout
 import com.xnotes.core.text.FlowPos
 import com.xnotes.core.text.Paragraph
 import com.xnotes.core.text.PlacedLine
@@ -69,7 +70,22 @@ object AnchorEngine {
         frame: FlowFrame,
         anchor: FlowAnchor,
         uidToIdx: Map<String, Int>? = null,
+        item: CanvasItem? = null,
+        doc: Document? = null,
     ): Pair<Int, Pt>? {
+        if (anchor.kind == AnchorKind.INLINE_BLOCK) {
+            val slot = frame.inlineSlotFor(anchor.paraUid, anchor.clusterId)
+            if (slot != null) {
+                if (item != null && item !is ImageItem && doc != null) {
+                    val hostAnchor = doc.anchors.entries().firstOrNull { (k, v) ->
+                        k is ImageItem && v.kind == AnchorKind.INLINE_BLOCK && v.clusterId == anchor.clusterId
+                    }?.second
+                    val hostLeft = slot.left + (hostAnchor?.offsetX ?: 0.0)
+                    return slot.page to Pt(hostLeft, slot.top)
+                }
+                return slot.page to Pt(slot.left, slot.top)
+            }
+        }
         val paraIdx = uidToIdx?.get(anchor.paraUid)
             ?: flow.paragraphs.indexOfFirst { it.uid == anchor.paraUid }
         if (paraIdx < 0 || paraIdx >= flow.paragraphs.size) return null
@@ -80,8 +96,79 @@ object AnchorEngine {
         val ref = when (anchor.kind) {
             AnchorKind.CHAR -> Pt(line.caretX(off), line.baseline)
             AnchorKind.PARA -> Pt(pageFlow.contentRect.left, line.top)
+            AnchorKind.INLINE_BLOCK -> Pt(pageFlow.contentRect.left, line.bottom)
         }
         return pageIdx to ref
+    }
+
+    /** Returns live inline push-text block specs (blockId, heightPx) anchored directly after [para]. */
+    fun inlineBlocksFor(doc: Document, para: Paragraph): List<FlowLayout.InlineBlockSpec> {
+        if (doc.anchors.isEmpty) return emptyList()
+        val matches = ArrayList<Pair<Long, Double>>()
+        for ((item, anchor) in doc.anchors.entries()) {
+            if (item is ImageItem && anchor.kind == AnchorKind.INLINE_BLOCK && anchor.paraUid == para.uid) {
+                if (doc.pages.any { p -> p.items.any { it === item } }) {
+                    matches.add(anchor.clusterId to item.rect.h)
+                }
+            }
+        }
+        if (matches.isEmpty()) return emptyList()
+        matches.sortBy { it.first }
+        return matches.map { FlowLayout.InlineBlockSpec(it.first, it.second) }
+    }
+
+    /** Fingerprint of all live inline push-text images so add/delete/resize/move/undo always reflows. */
+    fun inlineBlocksStamp(doc: Document): Long {
+        if (doc.anchors.isEmpty) return 0L
+        var h = 17L
+        val entries = ArrayList<Triple<String, Long, Double>>()
+        for ((item, anchor) in doc.anchors.entries()) {
+            if (item is ImageItem && anchor.kind == AnchorKind.INLINE_BLOCK) {
+                if (doc.pages.any { p -> p.items.any { it === item } }) {
+                    entries.add(Triple(anchor.paraUid, anchor.clusterId, item.rect.h))
+                }
+            }
+        }
+        if (entries.isEmpty()) return 0L
+        entries.sortWith(compareBy<Triple<String, Long, Double>> { it.first }.thenBy { it.second })
+        for ((uid, id, height) in entries) {
+            h = h * 31L + uid.hashCode()
+            h = h * 31L + id
+            h = h * 31L + height.toRawBits()
+        }
+        return h
+    }
+
+    /** Binds [item] as a Word-style inline push-text block right below [paraUid]. */
+    fun bindInlineImage(
+        doc: Document,
+        frame: FlowFrame?,
+        pageIdx: Int,
+        item: ImageItem,
+        paraUid: String,
+        centerInColumn: Boolean = true,
+    ): FlowAnchor {
+        val blockId = clusterCounter.getAndIncrement()
+        val contentRect = frame?.pages?.getOrNull(pageIdx)?.contentRect
+        val offsetX = if (contentRect != null) {
+            if (centerInColumn) {
+                ((contentRect.w - item.rect.w) / 2.0).coerceAtLeast(0.0)
+            } else {
+                (item.rect.left - contentRect.left).coerceIn(0.0, (contentRect.w - item.rect.w).coerceAtLeast(0.0))
+            }
+        } else {
+            0.0
+        }
+        val anchor = FlowAnchor(
+            kind = AnchorKind.INLINE_BLOCK,
+            paraUid = paraUid,
+            charOffset = 0,
+            offsetX = offsetX,
+            offsetY = 0.0,
+            clusterId = blockId,
+        )
+        doc.anchors[item] = anchor
+        return anchor
     }
 
     /**
@@ -126,9 +213,23 @@ object AnchorEngine {
             if (anchor != null) {
                 doc.anchors[item] = anchor
                 boundCount++
+                // If an INLINE_BLOCK image was moved to a different paragraph, carry any overlay strokes with it.
+                if (isMove && item is ImageItem && existing?.kind == AnchorKind.INLINE_BLOCK &&
+                    anchor.kind == AnchorKind.INLINE_BLOCK && existing.paraUid != anchor.paraUid
+                ) {
+                    doc.anchors.transformAll { other, otherAnchor ->
+                        if (other !== item && otherAnchor.kind == AnchorKind.INLINE_BLOCK &&
+                            otherAnchor.clusterId == anchor.clusterId
+                        ) {
+                            otherAnchor.copy(paraUid = anchor.paraUid)
+                        } else {
+                            otherAnchor
+                        }
+                    }
+                }
                 if (sharedGroupAnchor == null) {
                     sharedGroupAnchor = anchor
-                    sharedGroupRef = resolveRefPoint(doc.flow, frame, anchor, uidToIdx)
+                    sharedGroupRef = resolveRefPoint(doc.flow, frame, anchor, uidToIdx, item, doc)
                 }
                 if (!isMove && item is Stroke && tracker != null) {
                     tracker.lastTimeMs = nowMs
@@ -160,6 +261,37 @@ object AnchorEngine {
         val origin = itemOrigin(item)
         val bounds = item.bounds()
 
+        // 0. Moving or resizing an existing INLINE_BLOCK image: preserve INLINE_BLOCK & clusterId!
+        val existing = doc.anchors[item]
+        if (isMove && item is ImageItem && existing != null && existing.kind == AnchorKind.INLINE_BLOCK) {
+            val pageFlow0 = frame.pages.getOrNull(pageIdx)
+            val contentRect0 = pageFlow0?.contentRect
+            val oldSlot = frame.inlineSlotFor(existing.paraUid, existing.clusterId)
+            val newOffsetX = if (contentRect0 != null) {
+                (origin.x - contentRect0.left).coerceIn(0.0, (contentRect0.w - item.rect.w).coerceAtLeast(0.0))
+            } else {
+                existing.offsetX
+            }
+            // Pure resize or horizontal slide on same page: keep exact same paragraph anchor.
+            if (oldSlot != null && oldSlot.page == pageIdx && abs(origin.y - oldSlot.top) <= 36.0) {
+                return existing.copy(offsetX = newOffsetX, offsetY = 0.0)
+            }
+            // Vertical drag to a new spot: bind below the paragraph above the drop center.
+            val lines0 = pageFlow0?.lines.orEmpty()
+            val targetLine = if (lines0.isNotEmpty()) {
+                lines0.lastOrNull { it.top <= bounds.center.y } ?: lines0.first()
+            } else {
+                nearestLineAcrossPages(frame, pageIdx)?.second
+            }
+            val targetPara = targetLine?.let { doc.flow.paragraphs.getOrNull(it.paraIndex) }
+            return existing.copy(
+                paraUid = targetPara?.uid ?: existing.paraUid,
+                charOffset = 0,
+                offsetX = newOffsetX,
+                offsetY = 0.0,
+            )
+        }
+
         // 1. Moving multiple strokes together: keep them locked to the same anchor.
         if (sharedAnchor != null && sharedRef != null && sharedRef.first == pageIdx) {
             return sharedAnchor.copy(
@@ -176,10 +308,16 @@ object AnchorEngine {
                 val hostImage = page.items.lastOrNull { other ->
                     other !== item && other is ImageItem && doc.anchors.contains(other) &&
                         other.bounds().outset(16.0).intersects(bounds)
-                }
+                } as? ImageItem
                 if (hostImage != null) {
                     val imgAnchor = doc.anchors[hostImage]!!
-                    val imgRef = resolveRefPoint(doc.flow, frame, imgAnchor, uidToIdx)
+                    if (imgAnchor.kind == AnchorKind.INLINE_BLOCK) {
+                        return imgAnchor.copy(
+                            offsetX = origin.x - hostImage.rect.left,
+                            offsetY = origin.y - hostImage.rect.top,
+                        )
+                    }
+                    val imgRef = resolveRefPoint(doc.flow, frame, imgAnchor, uidToIdx, hostImage, doc)
                     if (imgRef != null && imgRef.first == pageIdx) {
                         return imgAnchor.copy(
                             offsetX = origin.x - imgRef.second.x,
@@ -199,7 +337,7 @@ object AnchorEngine {
                 nowMs - tracker.lastTimeMs in 0..CLUSTER_TIME_MS &&
                 rectDistance(prevBounds, bounds) <= CLUSTER_DIST_PX
             ) {
-                val ref = resolveRefPoint(doc.flow, frame, prevAnchor, uidToIdx)
+                val ref = resolveRefPoint(doc.flow, frame, prevAnchor, uidToIdx, item, doc)
                 if (ref != null && ref.first == pageIdx) {
                     val cid = if (prevAnchor.clusterId != 0L) prevAnchor.clusterId else clusterCounter.getAndIncrement()
                     return prevAnchor.copy(
@@ -346,7 +484,7 @@ object AnchorEngine {
         val delta = insertLen - (to - from)
         if (delta == 0 && from == to) return false
         return anchors.transformAll { _, a ->
-            if (a.paraUid != paraUid) {
+            if (a.paraUid != paraUid || a.kind == AnchorKind.INLINE_BLOCK) {
                 a
             } else {
                 val nextOff = when {
@@ -387,7 +525,18 @@ object AnchorEngine {
         if (anchors.isEmpty) return false
         val samePara = firstUid == lastUid
         return anchors.transformAll { _, a ->
-            when {
+            if (a.kind == AnchorKind.INLINE_BLOCK) {
+                when {
+                    samePara && a.paraUid == firstUid -> when {
+                        pushedWholeParaDown -> a.copy(paraUid = newLastUid)
+                        hasTail && newFirstUid != newLastUid -> a.copy(paraUid = newLastUid)
+                        else -> a.copy(paraUid = newFirstUid)
+                    }
+                    !samePara && a.paraUid == lastUid -> a.copy(paraUid = newLastUid)
+                    !samePara && a.paraUid == firstUid -> a.copy(paraUid = newFirstUid)
+                    else -> a
+                }
+            } else when {
                 samePara && a.paraUid == firstUid -> {
                     if (pushedWholeParaDown) {
                         // Whole paragraph moved down into newLastUid (which kept firstUid).
@@ -445,7 +594,7 @@ object AnchorEngine {
             val page = doc.pages[pageIdx]
             for (item in page.items) {
                 val anchor = doc.anchors[item] ?: continue
-                val (targetPageIdx, refPt) = resolveRefPoint(doc.flow, frame, anchor, uidToIdx) ?: continue
+                val (targetPageIdx, refPt) = resolveRefPoint(doc.flow, frame, anchor, uidToIdx, item, doc) ?: continue
                 val targetX = refPt.x + anchor.offsetX
                 val targetY = refPt.y + anchor.offsetY
                 val cur = itemOrigin(item)

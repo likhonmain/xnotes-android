@@ -180,6 +180,9 @@ class InteractionController(
     /** Whether the system clipboard currently holds an image (provided by the host). */
     var clipboardHasImage: () -> Boolean = { false }
 
+    // [FORK:markdown] Whether the system clipboard currently holds text/Markdown (provided by the host).
+    var clipboardHasText: () -> Boolean = { false }
+
     /** The inline-flow caret controller; TEXT-tool gestures route here (installed by the Editor). */
     var flowText: FlowTextController? = null
 
@@ -855,6 +858,10 @@ class InteractionController(
         //  - a finger pans unless finger-draw is enabled;
         //  - otherwise the armed tool.
         val buttonHeld = stylusButtons.heldFor(e) && !readOnly
+        // [FORK:markdown] Touching down with S Pen in Lasso mode cleanly exits finger Markdown editing
+        if (drawingIsStylus && tool == Tool.LASSO && !readOnly && flowText?.active == true) {
+            flowText?.endSession()
+        }
         val effectiveTool: Tool = when {
             readOnly -> Tool.PAN
             toolType == MotionEvent.TOOL_TYPE_ERASER -> Tool.ERASER
@@ -871,6 +878,10 @@ class InteractionController(
             // Likewise a frozen capture: a finger on a handle or inside it adjusts it.
             toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool == Tool.SCREENSHOT &&
                 fingerHitsCapture(content) -> Tool.SCREENSHOT
+            // [FORK:markdown] Finger in Lasso mode: tap/long-press on Markdown text edits Markdown just like Text mode,
+            // while finger drags scroll smoothly and S Pen continues lassoing drawings untouched.
+            toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool == Tool.LASSO && !hasSelection &&
+                flowText?.let { ft -> ft.hitsSelectionHandle(Pt(vx, vy)) || ft.hitsExistingText(content) } == true -> Tool.TEXT
             // A finger otherwise pans instead of drawing/selecting/shaping/erasing (text stays usable by finger).
             toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool.fingerPansWhenOff -> Tool.PAN
             else -> tool
@@ -1181,12 +1192,15 @@ class InteractionController(
                     // A tap ends a PDF text selection and does nothing else.
                     val textCleared = tap && pdfText?.selection != null
                     if (textCleared) pdfText?.clear()
+                    // [FORK:markdown] Finger tap outside Markdown while editing in Lasso mode cleanly closes the caret/IME
+                    val flowClosed = !textCleared && tap && tool == Tool.LASSO && flowText?.active == true
+                    if (flowClosed) flowText?.endSession()
                     // A finger tap (no drag) that didn't just halt a glide, landing off the current
                     // selection, dismisses it — the finger's counterpart to the stylus's empty-tap clear.
-                    val linkHandled = !textCleared && tap && state.overscrollY <= 0.0 && tryLinkTap(content)
-                    if (tap && !putAway && !textCleared && !linkHandled && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
+                    val linkHandled = !textCleared && !flowClosed && tap && state.overscrollY <= 0.0 && tryLinkTap(content)
+                    if (tap && !putAway && !textCleared && !flowClosed && !linkHandled && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
                     when {
-                        textCleared || linkHandled -> Unit
+                        textCleared || flowClosed || linkHandled -> Unit
                         state.overscrollY > 0.0 -> releaseOverscroll()
                         tap && hasSelection && selectionChromeBox()?.contains(content) != true -> clearSelection()
                         !state.verticalScroll -> endPanPaginated()
@@ -3724,8 +3738,11 @@ class InteractionController(
         // A locked item cannot be picked up, so a held finger offers to release it instead. That is
         // the only way back: it is out of reach of the band, the lasso and every tap.
         longPressLocked = hit?.takeIf { it.locked && !readOnly }
+        // [FORK:markdown] In Lasso mode with finger-draw off, finger never grabs/moves drawings on long-press;
+        // instead it opens the paste/insert menu cleanly while S Pen owns lassoing drawings.
+        val fingerIgnoresDrawingsInLasso = tool == Tool.LASSO && isFinger && !fingerDraws
         longPressCandidate =
-            if (grabEligible && hit != null && !hit.locked) Selected(pageIndex!!, hit) else null
+            if (grabEligible && !fingerIgnoresDrawingsInLasso && hit != null && !hit.locked) Selected(pageIndex!!, hit) else null
         // An item on top wins; a free pointer on the bare PDF selects its text. Read-only, nothing
         // can be picked up, so the text under ink is selected too.
         val text = pdfText
@@ -3734,8 +3751,9 @@ class InteractionController(
             text.prefetch(pageIndex)
         }
         // Arm to grab an item, to unlock one, to select text, or (on empty space) to open the paste
-        // menu when there is content to paste.
-        val showEmptyMenu = !readOnly && hit == null && (hasClipboardItems() || clipboardHasImage())
+        // menu when there is content to paste (including Markdown text) or in Lasso mode.
+        val showEmptyMenu = !readOnly && (hit == null || (fingerIgnoresDrawingsInLasso && longPressLocked == null)) &&
+            (hasClipboardItems() || clipboardHasImage() || clipboardHasText() || tool == Tool.LASSO)
         if (longPressCandidate == null && longPressLocked == null && longPressTextPage < 0 && !showEmptyMenu) return
         val r = Runnable { triggerLongPress() }
         longPressRunnable = r
@@ -3786,7 +3804,9 @@ class InteractionController(
             val start = longPressStart
             val content = longPressContent
             pdfText?.longPress(textPage, state.toPageSpace(textPage, content)) {
-                if (!readOnly && (hasClipboardItems() || clipboardHasImage())) onContextMenu(start, content, null)
+                if (!readOnly && (hasClipboardItems() || clipboardHasImage() || clipboardHasText() || tool == Tool.LASSO)) {
+                    onContextMenu(start, content, null)
+                }
             }
         } else {
             // Empty space, or a locked item: open the context menu at the press point.
