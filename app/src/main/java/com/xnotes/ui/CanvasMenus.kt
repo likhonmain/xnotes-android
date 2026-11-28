@@ -613,9 +613,10 @@ interface LongPressMenuHost {
     fun pasteMarkdownAt(content: com.xnotes.core.geometry.Pt) {}
     fun editFlowTextAt(content: com.xnotes.core.geometry.Pt) {}
 
-    // [FORK:anchor] Dual image paste mode: push text (inline reflow) vs overlay (floating)
+    // [FORK:anchor] Dual image paste mode: push text (inline reflow) vs overlay (floating), plus writing spaces
     val supportsInlineImage: Boolean get() = false
     fun pasteClipboardImageInlineAt(content: com.xnotes.core.geometry.Pt) {}
+    fun insertWritingSpaceAt(content: com.xnotes.core.geometry.Pt) {}
 }
 
 /**
@@ -670,6 +671,12 @@ fun LongPressMenu(
             } else {
                 MenuItem(stringResource(R.string.insert_image_ellipsis), XnotesIcons.plus) { onInsertImageAt(target.content); host.dismissContextMenu() }
             }
+            if (host.supportsInlineImage) {
+                MenuDivider()
+                MenuItem(stringResource(R.string.insert_writing_space), XnotesIcons.insertSpace) {
+                    host.insertWritingSpaceAt(target.content); host.dismissContextMenu()
+                }
+            }
         }
     }
 }
@@ -697,7 +704,7 @@ fun FlowEditMenu(
     var pasteOpen by remember { mutableStateOf(false) }
 
     val barHeightPx = with(density) { 48.dp.toPx() }
-    val barWidthPx = with(density) { (5 * 46 + 8).dp.toPx() }
+    val barWidthPx = with(density) { (6 * 46 + 8).dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
     // When pushed below the selection, also clear the teardrop handles hanging there.
     val handleClearance = with(density) { (2 * com.xnotes.canvas.TextHandles.RADIUS_DP).dp.toPx() }
@@ -723,8 +730,12 @@ fun FlowEditMenu(
             ActionIcon(XnotesIcons.copy, stringResource(R.string.copy), enabled = hasSelection, shortcut = Keys.COPY) {
                 editor.flowCopy(); editor.dismissFlowContextMenu()
             }
+            // [FORK:markdown] Copy selection as Markdown (preserving $LaTeX$, bold, code, links)
+            ActionIcon(XnotesIcons.file, stringResource(R.string.copy_as_markdown), enabled = hasSelection) {
+                editor.flowCopyAsMarkdown(); editor.dismissFlowContextMenu()
+            }
             Box {
-                ActionIcon(XnotesIcons.paste, stringResource(R.string.paste), enabled = hasClip || canImage) { pasteOpen = true }
+                ActionIcon(XnotesIcons.paste, stringResource(R.string.paste), enabled = hasClip || canImage || !editor.boxBar) { pasteOpen = true }
                 DropdownMenu(
                     expanded = pasteOpen,
                     onDismissRequest = { pasteOpen = false },
@@ -760,6 +771,13 @@ fun FlowEditMenu(
                             MenuItem(stringResource(R.string.insert_image_overlay), XnotesIcons.plus) {
                                 pasteOpen = false; onInsertImageOverlayAtCaret(); editor.dismissFlowContextMenu()
                             }
+                        }
+                    }
+                    // [FORK:anchor] 1-tap anchored writing space between Markdown paragraphs
+                    if (!editor.boxBar) {
+                        if (hasClip || hasImgClip || onInsertImageInlineAtCaret != null) MenuDivider()
+                        MenuItem(stringResource(R.string.insert_writing_space), XnotesIcons.insertSpace) {
+                            pasteOpen = false; editor.insertWritingSpaceAtCaret(); editor.dismissFlowContextMenu()
                         }
                     }
                 }

@@ -38,15 +38,26 @@ data class FlowAnchor(
 )
 
 /**
- * Document-owned identity map of [CanvasItem] -> [FlowAnchor].
+ * A resizable blank handwriting space inserted between Markdown paragraphs.
+ * Reserves vertical block room in `FlowLayout` and locks any S Pen strokes drawn inside it.
+ */
+data class FlowSpacer(
+    val id: Long,
+    val paraUid: String,
+    val heightPx: Double,
+)
+
+/**
+ * Document-owned identity map of [CanvasItem] -> [FlowAnchor], plus anchored writing spacers.
  *
  * Keeping anchors in a sidecar registry instead of mutating every [CanvasItem] subclass
  * keeps upstream merge conflicts near zero and preserves 100% `.xnote` compatibility.
  */
 class AnchorRegistry {
     private val map = IdentityHashMap<CanvasItem, FlowAnchor>()
+    val spacers: MutableList<FlowSpacer> = mutableListOf()
 
-    val isEmpty: Boolean get() = map.isEmpty()
+    val isEmpty: Boolean get() = map.isEmpty() && spacers.isEmpty()
     val size: Int get() = map.size
 
     operator fun get(item: CanvasItem): FlowAnchor? = map[item]
@@ -61,7 +72,10 @@ class AnchorRegistry {
 
     fun entries(): List<Pair<CanvasItem, FlowAnchor>> = map.entries.map { it.key to it.value }
 
-    fun clear() = map.clear()
+    fun clear() {
+        map.clear()
+        spacers.clear()
+    }
 
     /** Shallow identity snapshot used for undoable anchor updates. */
     fun snapshot(): IdentityHashMap<CanvasItem, FlowAnchor> = IdentityHashMap(map)
@@ -70,6 +84,13 @@ class AnchorRegistry {
     fun restore(snap: Map<CanvasItem, FlowAnchor>) {
         map.clear()
         map.putAll(snap)
+    }
+
+    fun snapshotSpacers(): List<FlowSpacer> = spacers.toList()
+
+    fun restoreSpacers(snap: List<FlowSpacer>) {
+        spacers.clear()
+        spacers.addAll(snap)
     }
 
     /** Rewrite all matching anchors in place; returns true if anything changed. */

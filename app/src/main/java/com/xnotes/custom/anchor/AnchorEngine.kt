@@ -34,7 +34,28 @@ object AnchorEngine {
     private const val CLUSTER_TIME_MS = 2500L
     private const val CLUSTER_DIST_PX = 140.0
 
+    const val DEFAULT_SPACER_HEIGHT_PX = 240.0
+    const val MIN_SPACER_HEIGHT_PX = 60.0
+    const val MAX_SPACER_HEIGHT_PX = 1400.0
+
     private val clusterCounter = AtomicLong(1L)
+
+    /** Ensures future inline block/cluster IDs never collide with IDs deserialized from disk. */
+    fun ensureClusterCounterAbove(id: Long) {
+        if (id <= 0L) return
+        while (true) {
+            val cur = clusterCounter.get()
+            if (cur > id) return
+            if (clusterCounter.compareAndSet(cur, id + 1L)) return
+        }
+    }
+
+    /** Creates a new anchored blank handwriting space directly below [paraUid]. */
+    fun newSpacer(paraUid: String, heightPx: Double = DEFAULT_SPACER_HEIGHT_PX): FlowSpacer = FlowSpacer(
+        id = clusterCounter.getAndIncrement(),
+        paraUid = paraUid,
+        heightPx = heightPx.coerceIn(MIN_SPACER_HEIGHT_PX, MAX_SPACER_HEIGHT_PX),
+    )
 
     /** Per-document handwriting cluster tracker (keeps consecutive strokes on one shared anchor). */
     class ClusterTracker {
@@ -76,7 +97,7 @@ object AnchorEngine {
         if (anchor.kind == AnchorKind.INLINE_BLOCK) {
             val slot = frame.inlineSlotFor(anchor.paraUid, anchor.clusterId)
             if (slot != null) {
-                if (item != null && item !is ImageItem && doc != null) {
+                if (!slot.isSpacer && item != null && item !is ImageItem && doc != null) {
                     val hostAnchor = doc.anchors.entries().firstOrNull { (k, v) ->
                         k is ImageItem && v.kind == AnchorKind.INLINE_BLOCK && v.clusterId == anchor.clusterId
                     }?.second
@@ -101,40 +122,48 @@ object AnchorEngine {
         return pageIdx to ref
     }
 
-    /** Returns live inline push-text block specs (blockId, heightPx) anchored directly after [para]. */
+    /** Returns live inline push-text block specs (images + writing spaces) anchored directly after [para]. */
     fun inlineBlocksFor(doc: Document, para: Paragraph): List<FlowLayout.InlineBlockSpec> {
         if (doc.anchors.isEmpty) return emptyList()
-        val matches = ArrayList<Pair<Long, Double>>()
+        val matches = ArrayList<FlowLayout.InlineBlockSpec>()
         for ((item, anchor) in doc.anchors.entries()) {
             if (item is ImageItem && anchor.kind == AnchorKind.INLINE_BLOCK && anchor.paraUid == para.uid) {
                 if (doc.pages.any { p -> p.items.any { it === item } }) {
-                    matches.add(anchor.clusterId to item.rect.h)
+                    matches.add(FlowLayout.InlineBlockSpec(anchor.clusterId, item.rect.h, isSpacer = false))
                 }
+            }
+        }
+        for (sp in doc.anchors.spacers) {
+            if (sp.paraUid == para.uid) {
+                matches.add(FlowLayout.InlineBlockSpec(sp.id, sp.heightPx, isSpacer = true))
             }
         }
         if (matches.isEmpty()) return emptyList()
-        matches.sortBy { it.first }
-        return matches.map { FlowLayout.InlineBlockSpec(it.first, it.second) }
+        matches.sortBy { it.blockId }
+        return matches
     }
 
-    /** Fingerprint of all live inline push-text images so add/delete/resize/move/undo always reflows. */
+    /** Fingerprint of all live inline push-text images & writing spaces so add/delete/resize/move/undo always reflows. */
     fun inlineBlocksStamp(doc: Document): Long {
         if (doc.anchors.isEmpty) return 0L
         var h = 17L
-        val entries = ArrayList<Triple<String, Long, Double>>()
+        val entries = ArrayList<Triple<String, Long, Long>>()
         for ((item, anchor) in doc.anchors.entries()) {
             if (item is ImageItem && anchor.kind == AnchorKind.INLINE_BLOCK) {
                 if (doc.pages.any { p -> p.items.any { it === item } }) {
-                    entries.add(Triple(anchor.paraUid, anchor.clusterId, item.rect.h))
+                    entries.add(Triple(anchor.paraUid, anchor.clusterId, item.rect.h.toRawBits()))
                 }
             }
         }
+        for (sp in doc.anchors.spacers) {
+            entries.add(Triple(sp.paraUid, sp.id, sp.heightPx.toRawBits() xor 0x5A5A5A5AL))
+        }
         if (entries.isEmpty()) return 0L
-        entries.sortWith(compareBy<Triple<String, Long, Double>> { it.first }.thenBy { it.second })
-        for ((uid, id, height) in entries) {
+        entries.sortWith(compareBy<Triple<String, Long, Long>> { it.first }.thenBy { it.second })
+        for ((uid, id, bits) in entries) {
             h = h * 31L + uid.hashCode()
             h = h * 31L + id
-            h = h * 31L + height.toRawBits()
+            h = h * 31L + bits
         }
         return h
     }
@@ -325,6 +354,27 @@ object AnchorEngine {
                         )
                     }
                 }
+            }
+        }
+
+        // 2b. Drawing or dropping a stroke/shape inside an anchored writing space: lock it to that spacer
+        //     so handwritten derivations move & cross pages together with the writing space!
+        if (item !is ImageItem) {
+            val hostSpacer = frame.inlineSlots.firstOrNull { slot ->
+                slot.isSpacer && slot.page == pageIdx &&
+                    bounds.right >= slot.left - TEXT_COL_PAD &&
+                    bounds.left <= slot.left + slot.width + TEXT_COL_PAD &&
+                    bounds.center.y in (slot.top - 12.0)..(slot.top + slot.height + 12.0)
+            }
+            if (hostSpacer != null) {
+                return FlowAnchor(
+                    kind = AnchorKind.INLINE_BLOCK,
+                    paraUid = hostSpacer.paraUid,
+                    charOffset = 0,
+                    offsetX = origin.x - hostSpacer.left,
+                    offsetY = origin.y - hostSpacer.top,
+                    clusterId = hostSpacer.blockId,
+                )
             }
         }
 
@@ -524,7 +574,7 @@ object AnchorEngine {
     ): Boolean {
         if (anchors.isEmpty) return false
         val samePara = firstUid == lastUid
-        return anchors.transformAll { _, a ->
+        val itemsChanged = anchors.transformAll { _, a ->
             if (a.kind == AnchorKind.INLINE_BLOCK) {
                 when {
                     samePara && a.paraUid == firstUid -> when {
@@ -565,6 +615,25 @@ object AnchorEngine {
                 else -> a
             }
         }
+        var spacersChanged = false
+        for (i in anchors.spacers.indices) {
+            val s = anchors.spacers[i]
+            val nextUid = when {
+                samePara && s.paraUid == firstUid -> when {
+                    pushedWholeParaDown -> newLastUid
+                    hasTail && newFirstUid != newLastUid -> newLastUid
+                    else -> newFirstUid
+                }
+                !samePara && s.paraUid == lastUid -> newLastUid
+                !samePara && s.paraUid == firstUid -> newFirstUid
+                else -> s.paraUid
+            }
+            if (nextUid != s.paraUid) {
+                anchors.spacers[i] = s.copy(paraUid = nextUid)
+                spacersChanged = true
+            }
+        }
+        return itemsChanged || spacersChanged
     }
 
     // --- Reflow synchronization ---

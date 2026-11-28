@@ -221,6 +221,11 @@ class TextFlow {
     /** The face code paragraphs and inline code render in. */
     var monoFace: FontFace = FontFace.MONO
 
+    // [FORK:markdown] Study typography: line spacing multiplier (1.0..2.5) and optional heading/equation tint
+    var lineSpacing: Double = DEFAULT_LINE_SPACING
+    var headingColor: Rgba? = null
+    var mathColor: Rgba? = null
+
     /** Bumped when the paragraph list itself changes (insert/remove/reorder). */
     var rev: Int = 0
         internal set
@@ -280,12 +285,18 @@ class TextFlow {
         copy.defaultSizePt = defaultSizePt
         copy.defaultColor = defaultColor
         copy.monoFace = monoFace
+        copy.lineSpacing = lineSpacing
+        copy.headingColor = headingColor
+        copy.mathColor = mathColor
         copy.rev = rev
         return copy
     }
 
     companion object {
         const val DEFAULT_SIZE_PT = 12.0
+        const val DEFAULT_LINE_SPACING = 1.0
+        const val MIN_LINE_SPACING = 1.0
+        const val MAX_LINE_SPACING = 2.5
 
         /** Matches TextItem's historical default so text is visible on the default paper. */
         val DEFAULT_COLOR = Rgba(236, 236, 236, 255)
@@ -303,6 +314,10 @@ data class FlowDefaults(
     val sizePt: Double = TextFlow.DEFAULT_SIZE_PT,
     val color: Rgba? = null,
     val margins: FlowMargins = FlowMargins(),
+    // [FORK:markdown] Study typography defaults (all optional/defaulted for 100% upstream compatibility)
+    val lineSpacing: Double = TextFlow.DEFAULT_LINE_SPACING,
+    val headingColor: Rgba? = null,
+    val mathColor: Rgba? = null,
 ) {
     /** All the file format's built-ins, which a note need not record (not a device's factory). */
     val isEmpty: Boolean get() = this == FlowDefaults()
@@ -313,11 +328,17 @@ data class FlowDefaults(
         flow.defaultSizePt = sizePt
         flow.defaultColor = color
         flow.margins = margins
+        flow.lineSpacing = lineSpacing.coerceIn(TextFlow.MIN_LINE_SPACING, TextFlow.MAX_LINE_SPACING)
+        flow.headingColor = headingColor
+        flow.mathColor = mathColor
     }
 
     companion object {
         fun of(flow: TextFlow): FlowDefaults =
-            FlowDefaults(flow.defaultFace, flow.monoFace, flow.defaultSizePt, flow.defaultColor, flow.margins)
+            FlowDefaults(
+                flow.defaultFace, flow.monoFace, flow.defaultSizePt, flow.defaultColor, flow.margins,
+                flow.lineSpacing, flow.headingColor, flow.mathColor,
+            )
 
         /**
          * The factory text size for a screen whose shorter side is [shortSideDp]. A

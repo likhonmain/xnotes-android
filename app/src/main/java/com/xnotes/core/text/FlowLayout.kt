@@ -80,8 +80,8 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
     /** A callout's title, installed by the host so it can be translated. */
     var calloutLabel: (CalloutKind) -> String = { it.title }
 
-    // [FORK:anchor] Inline push-text block reservations (blockId, heightPx) placed right after a paragraph
-    data class InlineBlockSpec(val blockId: Long, val heightPx: Double)
+    // [FORK:anchor] Inline push-text block reservations (blockId, heightPx, isSpacer) placed right after a paragraph
+    data class InlineBlockSpec(val blockId: Long, val heightPx: Double, val isSpacer: Boolean = false)
     var inlineBlocksAfter: (Paragraph) -> List<InlineBlockSpec> = { emptyList() }
 
     // --- per-paragraph measurement (cached) ---
@@ -133,7 +133,8 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
     private fun defaultsKey(flow: TextFlow): Long =
         (flow.defaultFace.id.hashCode().toLong() shl 32) xor
             (flow.monoFace.id.hashCode().toLong() shl 16) xor
-            flow.defaultSizePt.toRawBits()
+            flow.defaultSizePt.toRawBits() xor
+            flow.lineSpacing.toRawBits()
 
     /**
      * The font a math run would take if it were prose: the same size, in the face
@@ -563,6 +564,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
                         height = spec.heightPx,
                         left = slotRect.left,
                         width = slotRect.w,
+                        isSpacer = spec.isSpacer,
                     ),
                 )
                 y += totalH
@@ -674,7 +676,9 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
                     quoteId = if (quote != null) quoteId else -1,
                 )
                 pageLines.getOrNull(page)?.add(placed)
-                y += bl.height
+                // [FORK:markdown] Apply user line spacing to prose/headings/lists (keep code blocks compact)
+                val lineMult = if (para.codeLang != null || para.rule) 1.0 else flow.lineSpacing.coerceIn(TextFlow.MIN_LINE_SPACING, TextFlow.MAX_LINE_SPACING)
+                y += bl.height * lineMult
                 firstLine = false
                 li++
             }
@@ -688,6 +692,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         return FlowFrame(
             pages, flow.rev, extra, defColor, codeBackground(), cells,
             firstPage.coerceIn(0, pageBoxes.lastIndex), inlineSlots,
+            headingColor = flow.headingColor, mathColor = flow.mathColor,
         )
     }
 
@@ -993,6 +998,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
             quoteId = quoteId,
             quoteBar = contentRect.left,
             callout = para.quote?.kind,
+            isHeading = para.headingLevel > 0,
         )
     }
 

@@ -361,6 +361,10 @@ data class Settings(
             .put("margin_top_mm", d.margins.topMm)
             .put("margin_right_mm", d.margins.rightMm)
             .put("margin_bottom_mm", d.margins.bottomMm)
+            // [FORK:markdown] Persist custom study typography defaults
+            .apply { if (d.lineSpacing != com.xnotes.core.text.TextFlow.DEFAULT_LINE_SPACING) put("line_spacing", d.lineSpacing) }
+            .apply { d.headingColor?.let { put("heading_color", rgbaArr(it)) } }
+            .apply { d.mathColor?.let { put("math_color", rgbaArr(it)) } }
 
         private fun flowDefaults(o: JSONObject): FlowDefaults {
             val d = FlowDefaults()
@@ -375,6 +379,10 @@ data class Settings(
                     rightMm = o.optDouble("margin_right_mm", FlowMargins.DEFAULT_MM),
                     bottomMm = o.optDouble("margin_bottom_mm", FlowMargins.DEFAULT_MM),
                 ),
+                lineSpacing = o.optDouble("line_spacing", com.xnotes.core.text.TextFlow.DEFAULT_LINE_SPACING)
+                    .coerceIn(com.xnotes.core.text.TextFlow.MIN_LINE_SPACING, com.xnotes.core.text.TextFlow.MAX_LINE_SPACING),
+                headingColor = rgba(o.optJSONArray("heading_color")),
+                mathColor = rgba(o.optJSONArray("math_color")),
             )
         }
 

@@ -82,6 +82,47 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
                     }
                 }
             }
+            // [FORK:markdown] Study typography controls: heading tint, equation tint, and line spacing
+            add {
+                MenuRow(stringResource(R.string.heading_colour)) {
+                    ColorOrNone(stringResource(R.string.auto), config.headingColor, editor.flowDefaultColor(), onChange = { apply(config.copy(headingColor = it)) }) { d, p ->
+                        ColorPickerPopup(config.headingColor ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                    }
+                }
+            }
+            add {
+                MenuRow(stringResource(R.string.math_colour)) {
+                    ColorOrNone(stringResource(R.string.auto), config.mathColor, editor.flowDefaultColor(), onChange = { apply(config.copy(mathColor = it)) }) { d, p ->
+                        ColorPickerPopup(config.mathColor ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                    }
+                }
+            }
+            add {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.line_spacing), color = LocalPalette.current.text.toComposeColor(), fontSize = 13.sp)
+                        Text(
+                            "%.2f×".format(config.lineSpacing).replace(".00", ".0"),
+                            color = LocalPalette.current.textDim.toComposeColor(),
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (sp in listOf(1.0, 1.25, 1.5, 1.75, 2.0)) {
+                            val lbl = if (sp == sp.roundToInt().toDouble()) "${sp.roundToInt()}×" else "${sp}×"
+                            PanelChip(lbl, selected = kotlin.math.abs(config.lineSpacing - sp) < 0.01) { apply(config.copy(lineSpacing = sp)) }
+                        }
+                    }
+                }
+            }
         })
         PanelCard(padding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 14.dp)) {
             // [FORK:markdown] Uniform ("All sides") toggle + quick presets + per-side margin controls
@@ -120,7 +161,7 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
                 ) {
                     for (preset in listOf(5, 10, 15, 20, 30)) {
                         val v = preset.toDouble()
-                        PanelChip("${preset}mm") {
+                        PanelChip("${preset}mm", selected = kotlin.math.abs(m.leftMm - v) < 0.05) {
                             apply(config.copy(margins = FlowMargins(v, v, v, v)))
                         }
                     }

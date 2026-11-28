@@ -99,6 +99,8 @@ class PlacedLine(
     val quoteBar: Double = 0.0,
     /** The callout's kind, null for a plain quote. */
     val callout: CalloutKind? = null,
+    // [FORK:markdown] Marks heading lines so FlowPainter can apply optional headingColor
+    val isHeading: Boolean = false,
 ) {
     val height: Double get() = bottom - top
 
@@ -215,7 +217,7 @@ sealed class FlowHit {
     object BeyondEnd : FlowHit()
 }
 
-// [FORK:anchor] Reserved block slot laid out directly after a paragraph for an inline (push-text) image.
+// [FORK:anchor] Reserved block slot laid out directly after a paragraph for an inline image or writing space.
 data class InlineBlockSlot(
     val paraUid: String,
     val blockId: Long,
@@ -224,6 +226,7 @@ data class InlineBlockSlot(
     val height: Double,
     val left: Double,
     val width: Double,
+    val isSpacer: Boolean = false,
 )
 
 /**
@@ -242,8 +245,11 @@ class FlowFrame(
     val cells: CellIndex = CellIndex(emptyList()),
     /** The page the flow starts on: past a note's cover. */
     val firstPage: Int = 0,
-    // [FORK:anchor] Inline push-text image slots placed by FlowLayout
+    // [FORK:anchor] Inline push-text image & writing-space slots placed by FlowLayout
     val inlineSlots: List<InlineBlockSlot> = emptyList(),
+    // [FORK:markdown] Optional distinct heading & equation tints
+    val headingColor: Rgba? = null,
+    val mathColor: Rgba? = null,
 ) {
     private val byPara = HashMap<Int, MutableList<Pair<Int, PlacedLine>>>()
 
@@ -331,6 +337,9 @@ class FlowFrame(
             mix(slot.top.toRawBits())
             mix(slot.height.toRawBits())
         }
+        // [FORK:markdown] Include optional heading/math tint in page signature
+        headingColor?.let { mix((it.r.toLong() shl 16) or (it.g.toLong() shl 8) or it.b.toLong()) }
+        mathColor?.let { mix(((it.r.toLong() shl 16) or (it.g.toLong() shl 8) or it.b.toLong()) xor 0x5A5A5AL) }
         return h
     }
 

@@ -11,7 +11,16 @@ class AnchorSnapshotCommand(
     private val registry: AnchorRegistry,
     private val before: Map<CanvasItem, FlowAnchor>,
     private val after: Map<CanvasItem, FlowAnchor>,
+    private val beforeSpacers: List<FlowSpacer>? = null,
+    private val afterSpacers: List<FlowSpacer>? = null,
 ) : Command {
-    override fun undo() = registry.restore(before)
-    override fun redo() = registry.restore(after)
+    override fun undo() {
+        registry.restore(before)
+        beforeSpacers?.let(registry::restoreSpacers)
+    }
+
+    override fun redo() {
+        registry.restore(after)
+        afterSpacers?.let(registry::restoreSpacers)
+    }
 }

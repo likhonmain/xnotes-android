@@ -37,6 +37,12 @@ object FlowPainter {
         val page = frame.pages.getOrNull(pageIndex) ?: return
         if (chrome) {
             for (b in page.breaks) if (b.y >= region.top - b.font.pointSize && b.y <= region.bottom + b.font.pointSize) paintBreak(r, frame, b)
+            // [FORK:anchor] Paint subtle dashed borders, resize pill, and remove button for anchored writing spaces (screen only)
+            for (slot in frame.inlineSlots) {
+                if (!slot.isSpacer || slot.page != pageIndex) continue
+                if (slot.top + slot.height < region.top - 24.0 || slot.top > region.bottom + 24.0) continue
+                paintWritingSpacerChrome(r, frame, slot)
+            }
         }
         val tag = r.writesText && marks
         if (tag) r.beginMark(Mark.Decoration)
@@ -64,7 +70,7 @@ object FlowPainter {
         for (line in page.lines) {
             if (line.mathStarts.isEmpty() || line.bottom < region.top || line.top > region.bottom) continue
             for (seg in line.segs) {
-                if (seg.math) drawFormula(r, line, seg, inkOf(seg.style, frame))
+                if (seg.math) drawFormula(r, line, seg, inkOf(seg.style, frame, line.isHeading))
             }
         }
     }
@@ -133,6 +139,35 @@ object FlowPainter {
         dashes(b.left, b.labelX - BREAK_LABEL_PAD)
         dashes(b.labelX + b.labelW + BREAK_LABEL_PAD, b.right)
         r.drawTextRun(b.label, b.labelX, b.baseline, b.font, color)
+    }
+
+    // [FORK:anchor] Subtle screen-only writing space chrome: faint dashed top/bottom bounds, centered resize pill, and right-edge × button
+    private fun paintWritingSpacerChrome(r: Renderer, frame: FlowFrame, slot: InlineBlockSlot) {
+        val lineCol = frame.defaultColor.withAlpha(64)
+        val pillCol = frame.defaultColor.withAlpha(115)
+        val left = slot.left
+        val right = slot.left + slot.width
+        val top = slot.top
+        val bottom = slot.top + slot.height
+        fun dashLine(y: Double) {
+            var x = left
+            while (x < right) {
+                r.fillRect(Rect(x, y - 0.75, minOf(10.0, right - x), 1.5), lineCol)
+                x += 18.0
+            }
+        }
+        dashLine(top)
+        dashLine(bottom)
+        // Centered bottom resize grip pill
+        val cx = (left + right) / 2.0
+        r.fillRect(Rect(cx - 26.0, bottom - 3.5, 52.0, 7.0), pillCol)
+        // Right-edge subtle remove button (×)
+        val delX = right - 14.0
+        val delY = bottom
+        r.fillCircle(Pt(delX, delY), 9.0, frame.defaultColor.withAlpha(36))
+        val crossPen = com.xnotes.core.pal.Pen(frame.defaultColor.withAlpha(150), 1.6, cosmetic = true)
+        r.strokePolyline(listOf(Pt(delX - 3.5, delY - 3.5), Pt(delX + 3.5, delY + 3.5)), crossPen)
+        r.strokePolyline(listOf(Pt(delX - 3.5, delY + 3.5), Pt(delX + 3.5, delY - 3.5)), crossPen)
     }
 
     /** [seg]'s formula, or a stand-in while it is pending or the backend is still setting it. */
@@ -258,7 +293,7 @@ object FlowPainter {
         // after it: a reader copies in content order, so trailing them all behind would scramble it.
         var next = line.startChar
         for (seg in line.segs) {
-            val color = inkOf(seg.style, frame)
+            val color = inkOf(seg.style, frame, line.isHeading)
             if (writes) {
                 for (k in next until seg.start) {
                     if (tag) r.beginMark(Mark.FlowText(para, k, k + 1))
@@ -305,7 +340,7 @@ object FlowPainter {
         val descent = line.bottom - line.baseline
         val thickness = (line.height / 14.0).coerceAtLeast(1.0)
         for (deco in line.decos) {
-            val color = inkOf(deco.style, frame)
+            val color = inkOf(deco.style, frame, line.isHeading)
             if (deco.style.underline || deco.style.link != null) {
                 r.fillRect(Rect(deco.x0, line.baseline + descent * 0.35, deco.x1 - deco.x0, thickness), color)
             }
@@ -361,9 +396,14 @@ object FlowPainter {
         if (r.writesText) r.drawTextRun(" ", m.rect.right - FlowLayout.MARKER_GAP, line.baseline, m.font, color)
     }
 
-    /** What [style]'s text draws in: its own colour, else a link's, else the flow's. */
-    private fun inkOf(style: CharStyle, frame: FlowFrame): Rgba =
-        style.color ?: if (style.link != null) LINK_COLOR else frame.defaultColor
+    /** What [style]'s text draws in: its own colour, else math/heading study tint, else a link's, else the flow's. */
+    private fun inkOf(style: CharStyle, frame: FlowFrame, isHeading: Boolean = false): Rgba =
+        style.color ?: when {
+            style.math && frame.mathColor != null -> frame.mathColor
+            isHeading && frame.headingColor != null -> frame.headingColor
+            style.link != null -> LINK_COLOR
+            else -> frame.defaultColor
+        }
 
     /** A link's look unless its text picks a colour: this blue, underlined. */
     val LINK_COLOR = Rgba(100, 160, 255, 255)

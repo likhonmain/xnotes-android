@@ -101,8 +101,15 @@ import com.xnotes.core.model.sourcePoint
 enum class PointerMode {
     IDLE, DRAW, ERASE, BAND, LASSO_DRAW, SHOT, SHAPE, MOVE, RESIZE, TRANSFORM, PAN, PINCH, FLOW_TEXT,
     TEXT_DRAG, RULER_MOVE, RULER_TRANSFORM, RULER_ROTATE, PDF_TEXT, VERTEX, POLYGON, CONNECT, JOINT, SLIDE, TAPE, ROOM,
-    ROOM_BUTTON, SHOT_RESIZE, SHOT_MOVE,
+    ROOM_BUTTON, SHOT_RESIZE, SHOT_MOVE, SPACER_RESIZE,
 }
+
+// [FORK:anchor] Hit result on an anchored writing space's bottom resize pill or right-edge × button.
+data class SpacerHit(
+    val spacerId: Long,
+    val isDelete: Boolean,
+    val currentHeightPx: Double,
+)
 
 /**
  * Geometry of the live text editor field: [x]/[y] place its top-left in viewport pixels, while
@@ -188,6 +195,16 @@ class InteractionController(
 
     // [FORK:anchor] Notified whenever strokes, shapes, or images are placed or moved so anchors bind/update.
     var onItemsPlaced: ((items: List<Pair<Int, CanvasItem>>, isMove: Boolean) -> Unit)? = null
+
+    // [FORK:anchor] Interactive writing-space resize grip & remove button hooks (installed by Editor).
+    var spacerHitAt: ((Pt) -> SpacerHit?)? = null
+    var onSpacerResize: ((spacerId: Long, newHeightPx: Double, finished: Boolean, beforeHeightPx: Double) -> Unit)? = null
+    var onSpacerDelete: ((spacerId: Long) -> Unit)? = null
+
+    private var spacerResizeId: Long = 0L
+    private var spacerStartContentY: Double = 0.0
+    private var spacerStartHeight: Double = 0.0
+    private var spacerLastHeight: Double = 0.0
 
     /** Currently selected items paired with their page indices. */
     fun selectedPairs(): List<Pair<Int, CanvasItem>> = selection.map { it.pageIndex to it.item }
@@ -862,6 +879,12 @@ class InteractionController(
         if (drawingIsStylus && tool == Tool.LASSO && !readOnly && flowText?.active == true) {
             flowText?.endSession()
         }
+        // [FORK:anchor] Hit-test unlocked ImageItem under pointer so both finger & S Pen can select/resize images in Text & Lasso modes
+        val hitImageForTap: Selected? = if (!readOnly && (tool == Tool.TEXT || tool == Tool.LASSO)) {
+            imageAt(content)
+        } else {
+            null
+        }
         val effectiveTool: Tool = when {
             readOnly -> Tool.PAN
             toolType == MotionEvent.TOOL_TYPE_ERASER -> Tool.ERASER
@@ -869,15 +892,27 @@ class InteractionController(
             // While something is selected, the stylus grabs that selection (resize on a handle,
             // move on the body) instead of inking through it, matching the finger. Off the
             // selection a pen or tape draws and dismisses it (see beginDraw); the Shape tool only dismisses.
-            hasSelection && drawingIsStylus && (tool.isStroke || tool == Tool.SHAPE || tool == Tool.TAPE) &&
+            hasSelection && drawingIsStylus && (tool.isStroke || tool == Tool.SHAPE || tool == Tool.TAPE || tool == Tool.TEXT) &&
                 drawingGrabsSelection(content) -> Tool.SELECT
-            // A finger may grab/resize the ACTIVE selection even when finger-draw is off;
-            // off the selection it still pans.
-            toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool.fingerPansWhenOff &&
+            // A finger may grab/resize the ACTIVE selection even when finger-draw is off (and in Text mode too!).
+            toolType == MotionEvent.TOOL_TYPE_FINGER && hasSelection &&
+                ((!fingerDraws && tool.fingerPansWhenOff) || tool == Tool.TEXT) &&
                 fingerHitsSelection(content) -> Tool.SELECT
             // Likewise a frozen capture: a finger on a handle or inside it adjusts it.
             toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool == Tool.SCREENSHOT &&
                 fingerHitsCapture(content) -> Tool.SCREENSHOT
+            // [FORK:anchor] Text mode + S Pen on an image: immediately select/move/resize it (even if strokes overlay it)!
+            tool == Tool.TEXT && drawingIsStylus && hitImageForTap != null -> {
+                flowText?.endSession()
+                if (selection.none { it.item === hitImageForTap.item }) {
+                    setSelection(listOf(hitImageForTap))
+                }
+                Tool.SELECT
+            }
+            // [FORK:anchor] Text mode + finger on an unselected image: pan on drag, tap selects image in handleUp!
+            tool == Tool.TEXT && toolType == MotionEvent.TOOL_TYPE_FINGER && hitImageForTap != null -> Tool.PAN
+            // [FORK:anchor] Lasso mode + finger on an unselected image (even over Markdown!): pan on drag, tap selects image!
+            tool == Tool.LASSO && toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && hitImageForTap != null -> Tool.PAN
             // [FORK:markdown] Finger in Lasso mode: tap/long-press on Markdown text edits Markdown just like Text mode,
             // while finger drags scroll smoothly and S Pen continues lassoing drawings untouched.
             toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool == Tool.LASSO && !hasSelection &&
@@ -966,6 +1001,26 @@ class InteractionController(
 
         // Taken before a draft is finished below, since that selects its polygon.
         val selected = hasSelection
+
+        // [FORK:anchor] Interactive writing-space resize grip & × remove button (accessible with both finger & S Pen)
+        if (!readOnly && !buttonHeld && toolType != MotionEvent.TOOL_TYPE_ERASER &&
+            !(hasSelection && (drawingGrabsSelection(content) || fingerHitsSelection(content)))
+        ) {
+            spacerHitAt?.invoke(content)?.let { hit ->
+                cancelLongPress()
+                if (hit.isDelete) {
+                    mode = PointerMode.IDLE
+                    onSpacerDelete?.invoke(hit.spacerId)
+                } else {
+                    spacerResizeId = hit.spacerId
+                    spacerStartContentY = content.y
+                    spacerStartHeight = hit.currentHeightPx
+                    spacerLastHeight = hit.currentHeightPx
+                    mode = PointerMode.SPACER_RESIZE
+                }
+                return
+            }
+        }
 
         // With a connector armed, a press on a point it can glue to starts one, or only dismisses what is selected.
         val inks = (toolType != MotionEvent.TOOL_TYPE_FINGER || fingerDraws) && !readOnly
@@ -1084,6 +1139,7 @@ class InteractionController(
             return
         }
         if (mode == PointerMode.RULER_ROTATE) return // handle-drag rotation ignores extra fingers
+        if (mode == PointerMode.SPACER_RESIZE) return // writing-space resize ignores palm/extra fingers
         if (mode == PointerMode.DRAW && drawingIsStylus) return
         // Tape laid with the pen ignores a resting hand as its ink does; laid with a finger, it yields to the pinch.
         if (mode == PointerMode.TAPE && drawingIsStylus) return
@@ -1136,6 +1192,12 @@ class InteractionController(
             PointerMode.TAPE -> extendTape(content)
             PointerMode.ROOM -> insertSpace.drag(content, Pt(vx, vy))
             PointerMode.ROOM_BUTTON -> if (Pt(vx, vy).distanceTo(roomButtonAt) > TAP_SLOP) { roomButton = null; mode = PointerMode.IDLE }
+            PointerMode.SPACER_RESIZE -> {
+                val nextH = (spacerStartHeight + (content.y - spacerStartContentY))
+                    .coerceIn(com.xnotes.custom.anchor.AnchorEngine.MIN_SPACER_HEIGHT_PX, com.xnotes.custom.anchor.AnchorEngine.MAX_SPACER_HEIGHT_PX)
+                spacerLastHeight = nextH
+                onSpacerResize?.invoke(spacerResizeId, nextH, false, spacerStartHeight)
+            }
             PointerMode.CONNECT -> extendConnector(content)
             PointerMode.JOINT -> extendJoint(content)
             PointerMode.SLIDE -> extendSlide(content)
@@ -1192,15 +1254,26 @@ class InteractionController(
                     // A tap ends a PDF text selection and does nothing else.
                     val textCleared = tap && pdfText?.selection != null
                     if (textCleared) pdfText?.clear()
+                    // [FORK:anchor] Finger tap on an image in Text or Lasso mode selects that image (with handles & menu)
+                    val tappedImage = if (!textCleared && tap && !readOnly && (tool == Tool.TEXT || tool == Tool.LASSO)) {
+                        imageAt(content)
+                    } else {
+                        null
+                    }
+                    if (tappedImage != null) {
+                        flowText?.endSession()
+                        setSelection(listOf(tappedImage))
+                        refreshSelectionMenu()
+                    }
                     // [FORK:markdown] Finger tap outside Markdown while editing in Lasso mode cleanly closes the caret/IME
-                    val flowClosed = !textCleared && tap && tool == Tool.LASSO && flowText?.active == true
+                    val flowClosed = !textCleared && tappedImage == null && tap && tool == Tool.LASSO && flowText?.active == true
                     if (flowClosed) flowText?.endSession()
                     // A finger tap (no drag) that didn't just halt a glide, landing off the current
                     // selection, dismisses it — the finger's counterpart to the stylus's empty-tap clear.
-                    val linkHandled = !textCleared && !flowClosed && tap && state.overscrollY <= 0.0 && tryLinkTap(content)
-                    if (tap && !putAway && !textCleared && !flowClosed && !linkHandled && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
+                    val linkHandled = !textCleared && tappedImage == null && !flowClosed && tap && state.overscrollY <= 0.0 && tryLinkTap(content)
+                    if (tap && !putAway && !textCleared && tappedImage == null && !flowClosed && !linkHandled && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
                     when {
-                        textCleared || flowClosed || linkHandled -> Unit
+                        textCleared || tappedImage != null || flowClosed || linkHandled -> Unit
                         state.overscrollY > 0.0 -> releaseOverscroll()
                         tap && hasSelection && selectionChromeBox()?.contains(content) != true -> clearSelection()
                         !state.verticalScroll -> endPanPaginated()
@@ -1224,6 +1297,14 @@ class InteractionController(
             PointerMode.TAPE -> endTape()
             PointerMode.ROOM -> endInsertSpace()
             PointerMode.ROOM_BUTTON -> endRoomButton(Pt(e.getX(idx).toDouble(), e.getY(idx).toDouble()))
+            PointerMode.SPACER_RESIZE -> {
+                mode = PointerMode.IDLE
+                val id = spacerResizeId
+                val before = spacerStartHeight
+                val after = spacerLastHeight
+                spacerResizeId = 0L
+                onSpacerResize?.invoke(id, after, true, before)
+            }
             PointerMode.CONNECT -> endConnector()
             PointerMode.JOINT -> endJoint(e.eventTime)
             PointerMode.SLIDE -> endSlide()
@@ -2138,8 +2219,22 @@ class InteractionController(
         requestRender()
     }
 
+    // [FORK:anchor] Topmost unlocked ImageItem directly under content point [content], or null.
+    private fun imageAt(content: Pt): Selected? {
+        val pi = state.pageIndexAtContent(content) ?: return null
+        val page = state.document.pages.getOrNull(pi) ?: return null
+        val local = state.toPageSpace(pi, content)
+        val img = page.items.lastOrNull { it is ImageItem && !it.locked && it.contains(local) } ?: return null
+        return Selected(pi, img)
+    }
+
     private fun endLasso() {
-        if (lassoPoints.size >= 3) {
+        val startPt = lassoPoints.firstOrNull()
+        if (startPt != null && lassoPoints.all { it.distanceTo(startPt) * state.zoom <= TAP_SLOP }) {
+            // [FORK:anchor] S Pen tap directly on an image in Lasso mode selects it without needing to circle it!
+            val img = imageAt(startPt)
+            if (img != null) setSelection(listOf(img)) else clearSelection()
+        } else if (lassoPoints.size >= 3) {
             val drawable = state.drawablePageRange()
             val members = SelectionMath.lassoMembers(state.document.pages, state.pageRects, lassoPoints) { i, p ->
                 state.toPageSpace(i, p)
@@ -4816,6 +4911,12 @@ class InteractionController(
         if (mode == PointerMode.POLYGON) showPolygonDraft(null)
         if (mode == PointerMode.ROOM) insertSpace.abort()
         roomButton = null
+        if (mode == PointerMode.SPACER_RESIZE && spacerResizeId != 0L) {
+            val id = spacerResizeId
+            val before = spacerStartHeight
+            spacerResizeId = 0L
+            onSpacerResize?.invoke(id, before, false, before)
+        }
         if (mode == PointerMode.MOVE) moveOffset = Pt.ZERO
         if (mode == PointerMode.MOVE || mode == PointerMode.TRANSFORM || mode == PointerMode.VERTEX || mode == PointerMode.JOINT) {
             for ((_, f) in follows) f.restore()

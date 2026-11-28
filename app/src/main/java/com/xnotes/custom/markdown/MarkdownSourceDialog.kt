@@ -51,6 +51,7 @@ fun MarkdownSourceDialog(
     onCopy: (String) -> Unit,
     onApply: (String) -> Unit,
     onDismiss: () -> Unit,
+    onExport: ((String) -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     var text by remember(initialMarkdown) { mutableStateOf(initialMarkdown) }
@@ -83,20 +84,39 @@ fun MarkdownSourceDialog(
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(palette.bg.toComposeColor())
-                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
-                        .clickable { onCopy(text) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.copy_markdown),
-                        color = palette.text.toComposeColor(),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onExport != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(palette.bg.toComposeColor())
+                                .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
+                                .clickable { onExport(text) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.export_markdown),
+                                color = palette.text.toComposeColor(),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.bg.toComposeColor())
+                            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
+                            .clickable { onCopy(text) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.copy_markdown),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
 

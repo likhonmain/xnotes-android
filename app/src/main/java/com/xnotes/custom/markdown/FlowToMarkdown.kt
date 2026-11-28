@@ -19,15 +19,36 @@ import com.xnotes.core.text.TextFlow
 object FlowToMarkdown {
 
     fun serialize(flow: TextFlow, range: FlowRange? = null): String {
-        val paras = if (range == null || range.collapsed) {
+        val partialFirstStart: Int
+        val paras: List<Paragraph> = if (range == null || range.collapsed) {
+            partialFirstStart = 0
             flow.paragraphs
+        } else if (flow.paragraphs.isEmpty()) {
+            partialFirstStart = 0
+            emptyList()
         } else {
             val r = range.normalized()
-            val s = r.start.para.coerceIn(0, (flow.paragraphs.size - 1).coerceAtLeast(0))
-            val e = r.end.para.coerceIn(s, (flow.paragraphs.size - 1).coerceAtLeast(0))
-            if (flow.paragraphs.isEmpty()) emptyList() else flow.paragraphs.subList(s, e + 1)
+            val s = r.start.para.coerceIn(0, flow.paragraphs.lastIndex)
+            val e = r.end.para.coerceIn(s, flow.paragraphs.lastIndex)
+            partialFirstStart = r.start.offset.coerceAtLeast(0)
+            if (s == e) {
+                val p = flow.paragraphs[s]
+                listOf(sliceParagraph(p, r.start.offset, r.end.offset))
+            } else {
+                val outList = ArrayList<Paragraph>(e - s + 1)
+                val first = flow.paragraphs[s]
+                outList.add(sliceParagraph(first, r.start.offset, first.length))
+                for (k in (s + 1) until e) outList.add(flow.paragraphs[k])
+                val last = flow.paragraphs[e]
+                outList.add(sliceParagraph(last, 0, r.end.offset))
+                outList
+            }
         }
         if (paras.isEmpty()) return ""
+        // Single mid-paragraph selection: return inline Markdown/LaTeX directly without block prefixes.
+        if (range != null && !range.collapsed && paras.size == 1 && partialFirstStart > 0) {
+            return serializeRuns(paras[0].runs, inHeading = paras[0].headingLevel > 0)
+        }
 
         val cells = CellIndex(paras)
         val out = StringBuilder()
@@ -199,5 +220,38 @@ object FlowToMarkdown {
         if (s.highlight != null) out = "==$out=="
         if (s.link != null) out = "[$out](${s.link})"
         return "$lead$out$trail"
+    }
+
+    /** Slices [para] to character offsets `[from, to)`, preserving every run's [CharStyle] & LaTeX flags. */
+    private fun sliceParagraph(para: Paragraph, from: Int, to: Int): Paragraph {
+        val len = para.length
+        val a = from.coerceIn(0, len)
+        val b = to.coerceIn(a, len)
+        val runs = mutableListOf<Run>()
+        var cursor = 0
+        for (run in para.runs) {
+            val rStart = cursor
+            val rEnd = cursor + run.text.length
+            cursor = rEnd
+            if (rEnd <= a || rStart >= b) continue
+            val sub = run.text.substring((a - rStart).coerceAtLeast(0), (b - rStart).coerceAtMost(run.text.length))
+            if (sub.isNotEmpty()) runs.add(Run(sub, run.style))
+        }
+        return Paragraph(
+            runs = runs,
+            align = para.align,
+            indent = para.indent,
+            list = para.list,
+            checked = para.checked,
+            codeLang = para.codeLang,
+            table = para.table,
+            cellStart = para.cellStart,
+            headingLevel = para.headingLevel,
+            rule = para.rule,
+            breakBefore = para.breakBefore,
+            breakToPage = para.breakToPage,
+            listStart = para.listStart,
+            quote = para.quote,
+        )
     }
 }

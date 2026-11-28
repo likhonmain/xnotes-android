@@ -370,9 +370,31 @@ private fun EditorScreen(
     var exportCancel by remember { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     // The pane whose page indices await a SAF "Save as" destination (side-panel page export).
     var pendingExportPages by remember { mutableStateOf<PendingPages?>(null) }
+    // [FORK:markdown] Pane and Markdown source waiting on SAF "Export .md" destination.
+    var pendingExportMd by remember { mutableStateOf<Pair<Editor, String>?>(null) }
     val scope = rememberCoroutineScope()
     val resolver = context.contentResolver
     val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+    // [FORK:markdown] Export note Markdown source as a standalone .md file via SAF.
+    val saveMdLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri ->
+        val pending = pendingExportMd
+        pendingExportMd = null
+        if (uri == null || pending == null) return@rememberLauncherForActivityResult
+        val (targetPane, mdText) = pending
+        scope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    resolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(mdText.toByteArray(Charsets.UTF_8))
+                    } != null
+                }.getOrDefault(false)
+            }
+            targetPane.say(context.getString(if (ok) R.string.exported_markdown else R.string.err_export_markdown))
+        }
+    }
 
     // Which pane a "Save as" writes: the focused one at the moment the picker opened.
     var savePane by remember { mutableStateOf(editor) }
@@ -1211,6 +1233,12 @@ private fun EditorScreen(
                     pendingPdfInsert = PendingPdfInsert(pane, after)
                     insertPdfLauncher.launch(arrayOf("application/pdf"))
                 },
+                // [FORK:markdown] Launch SAF .md export picker from MarkdownSourceDialog
+                onExportMarkdown = { pane, md ->
+                    pendingExportMd = pane to md
+                    val safe = pane.title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().ifEmpty { "note" }
+                    saveMdLauncher.launch("$safe.md")
+                },
             )
             SplitHost(editor, actions)
         }
@@ -1450,6 +1478,8 @@ private class PaneActions(
     val onSavePagesAsPdf: (Editor, List<Int>) -> Unit,
     val onSavePagesAsImages: (Editor, List<Int>) -> Unit,
     val onInsertPdf: (Editor, Int) -> Unit,
+    // [FORK:markdown] Export raw Markdown source as a .md file
+    val onExportMarkdown: (Editor, String) -> Unit = { _, _ -> },
 )
 
 /** A recording's file name when it leaves the app: its name, made safe for any folder, and its format. */
@@ -1748,6 +1778,7 @@ private fun EditorPane(
                                     onCopy = { editor.copyMarkdownSource(it) },
                                     onApply = { editor.applyMarkdownSource(it) },
                                     onDismiss = { editor.dismissMarkdownSource() },
+                                    onExport = { actions.onExportMarkdown(editor, it) },
                                 )
                             }
                             com.xnotes.ui.SlashMenu(editor)

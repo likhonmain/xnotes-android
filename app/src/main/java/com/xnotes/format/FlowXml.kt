@@ -59,12 +59,12 @@ object FlowXml {
 
         val tables = CellIndex(flow.paragraphs).tables
         val quotes = quoteIds(flow.paragraphs)
-        // [FORK:anchor] Only emit xnotes:uid on paragraphs actually referenced by flow anchors,
+        // [FORK:anchor] Only emit xnotes:uid on paragraphs actually referenced by flow anchors or spacers,
         // keeping unanchored notes 100% byte-identical to upstream XNotes.
-        val anchoredUids: Set<String> = flow.anchorRegistry
-            ?.entries()
-            ?.mapTo(HashSet()) { it.second.paraUid }
-            .orEmpty()
+        val anchoredUids: Set<String> = buildSet {
+            flow.anchorRegistry?.entries()?.forEach { add(it.second.paraUid) }
+            flow.anchorRegistry?.spacers?.forEach { add(it.paraUid) }
+        }
 
         append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         append("<office:document-content")
@@ -84,6 +84,10 @@ object FlowXml {
         append(" xnotes:default-size-pt=\"${flow.defaultSizePt}\"")
         flow.defaultColor?.let { append(" xnotes:default-color=\"${hex(it)}\"") }
         if (flow.monoFace != FontFace.MONO) append(" xnotes:mono-face=\"${escapeAttr(flow.monoFace.id)}\"")
+        // [FORK:markdown] Optional study typography attributes (omitted at defaults for upstream compatibility)
+        if (flow.lineSpacing != TextFlow.DEFAULT_LINE_SPACING) append(" xnotes:line-spacing=\"${flow.lineSpacing}\"")
+        flow.headingColor?.let { append(" xnotes:heading-color=\"${hex(it)}\"") }
+        flow.mathColor?.let { append(" xnotes:math-color=\"${hex(it)}\"") }
         append(">\n")
 
         append(" <office:automatic-styles>\n")
@@ -347,6 +351,11 @@ object FlowXml {
         // Legacy files always wrote the (then ignored) built-in near-white; read it back as auto.
         flow.defaultColor = parseHex(attr(root, "default-color"))?.takeUnless { it == TextFlow.DEFAULT_COLOR }
         attr(root, "mono-face")?.let { flow.monoFace = FontFace.fromId(it) }
+        // [FORK:markdown] Restore optional study typography defaults
+        flow.lineSpacing = attrDouble(root, "line-spacing", TextFlow.DEFAULT_LINE_SPACING)
+            .coerceIn(TextFlow.MIN_LINE_SPACING, TextFlow.MAX_LINE_SPACING)
+        flow.headingColor = parseHex(attr(root, "heading-color"))
+        flow.mathColor = parseHex(attr(root, "math-color"))
 
         val styles = Styles()
         for (styleEl in descendants(root, "style")) {

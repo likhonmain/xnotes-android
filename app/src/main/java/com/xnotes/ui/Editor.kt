@@ -1045,9 +1045,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     var bookmarkVersion by mutableStateOf(0)
         private set
 
-    /** The open PDF's extracted outline (its table of contents), empty for non-PDF notes or PDFs with
-     *  no outline. Parsed off-thread on document open; [tocVersion] bumps when it arrives. */
+    /** The open PDF's extracted outline (its table of contents), or auto-generated Markdown heading
+     *  outline for flow-text notes when no PDF outline exists; [tocVersion] bumps when it updates. */
     private var toc: List<com.xnotes.platform.PdfOutlineEntry> = emptyList()
+    private var tocFromFlow = false
+    private var pdfOutlineCache: List<com.xnotes.platform.PdfOutlineEntry> = emptyList()
     val tableOfContents: List<com.xnotes.platform.PdfOutlineEntry> get() = toc
     var tocVersion by mutableStateOf(0)
         private set
@@ -1119,8 +1121,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         requestRender = { onRender() },
     ).also { ctrl ->
         controller.flowText = ctrl
-        // [FORK:anchor] Auto-anchor placed/moved strokes, shapes & images to flowing text
+        // [FORK:anchor] Auto-anchor placed/moved strokes, shapes & images to flowing text + interactive writing spaces
         controller.onItemsPlaced = { items, isMove -> onCanvasItemsPlaced(items, isMove) }
+        controller.spacerHitAt = { content -> spacerHitAt(content) }
+        controller.onSpacerResize = { id, h, done, before -> onSpacerResize(id, h, done, before) }
+        controller.onSpacerDelete = { id -> onSpacerDelete(id) }
         controller.boxReveal = { para -> revealedMathIn(para) }
         controller.onBoxTyping = { typing ->
             boxTyping = typing
@@ -2453,28 +2458,72 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
     }
 
-    /** Read the open PDF's outline off-thread, publishing it to the Contents tab when it lands. Clears
-     *  the TOC immediately so a non-PDF note or a document swap never shows the previous note's
-     *  outline; a read that finishes after another swap is dropped by the source-identity guard. */
+    /** Read the open PDF's outline off-thread, publishing it to the Contents tab when it lands. Falls
+     *  back to an auto-generated Markdown heading outline when no PDF outline exists. */
     private fun refreshToc() {
+        pdfOutlineCache = emptyList()
         toc = emptyList()
+        tocFromFlow = false
         tocFolded = emptySet()
         tocVersion++
-        val src = pdfSource ?: return
+        val src = pdfSource
+        if (src == null) {
+            refreshFlowToc()
+            return
+        }
         autosaveScope.launch {
             val entries = withContext(Dispatchers.IO) { src.outline() }
             if (pdfSource === src) {
-                toc = entries
-                tocVersion++
+                pdfOutlineCache = entries
+                if (entries.isNotEmpty()) {
+                    toc = entries
+                    tocFromFlow = false
+                    tocVersion++
+                } else {
+                    refreshFlowToc()
+                }
             }
         }
     }
 
-    /** The note page each outline entry opens, or -1: the page whose [Page.pdfPage] is the entry's
-     *  source PDF page, falling back to the nearest preceding imported page so an entry into a
-     *  trimmed import still lands somewhere. */
+    // [FORK:markdown] Auto-generate Contents tab outline from Markdown headings (#..######) when no PDF outline exists
+    private fun refreshFlowToc() {
+        if (pdfOutlineCache.isNotEmpty()) return
+        val frame = publishedFlow?.frame
+        val paras = state.document.flow.paragraphs
+        val raw = ArrayList<Triple<String, Int, Int>>()
+        var minLevel = Int.MAX_VALUE
+        for (i in paras.indices) {
+            val p = paras[i]
+            if (p.headingLevel <= 0) continue
+            val heading = p.plainText().trim()
+            if (heading.isEmpty()) continue
+            val pageIdx = frame?.placedLineFor(FlowPos(i, 0))?.first ?: 0
+            if (p.headingLevel < minLevel) minLevel = p.headingLevel
+            raw.add(Triple(heading, pageIdx, p.headingLevel))
+        }
+        val base = if (minLevel == Int.MAX_VALUE) 1 else minLevel
+        val entries = raw.map { (heading, pageIdx, lvl) ->
+            com.xnotes.platform.PdfOutlineEntry(heading, pageIdx, (lvl - base).coerceAtLeast(0))
+        }
+        if (tocFromFlow && entries == toc) return
+        if (!tocFromFlow && entries.isEmpty() && toc.isEmpty()) return
+        toc = entries
+        tocFromFlow = entries.isNotEmpty()
+        tocFolded = tocFolded.filterTo(HashSet()) { it in entries.indices }
+        tocVersion++
+    }
+
+    /** The note page each outline entry opens, or -1: direct document page for Markdown headings,
+     *  or the page whose [Page.pdfPage] matches the source PDF page for PDF outlines. */
     fun tocTargets(): IntArray {
         val pages = state.document.pages
+        if (tocFromFlow) {
+            return IntArray(toc.size) { k ->
+                val dest = toc[k].destPage
+                if (dest in pages.indices) dest else -1
+            }
+        }
         val first = HashMap<Int, Int>()
         pages.forEachIndexed { i, p -> p.pdfPage?.let { first.putIfAbsent(it, i) } }
         return IntArray(toc.size) { k ->
@@ -2613,7 +2662,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 if (line.mathStarts.isEmpty()) continue
                 for (seg in line.segs) {
                     if (!seg.math) continue
-                    val color = seg.style.color ?: frame.defaultColor
+                    val color = seg.style.color ?: frame.mathColor ?: frame.defaultColor
                     com.xnotes.platform.MathRendering.prefetch(seg.text, seg.font.pointSize, seg.style.mathDisplay, color, scale.toFloat())
                 }
             }
@@ -2772,6 +2821,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         publishedFlowStamp = flowStamp()
         if (editingTable != null || tableMenu != null) tableChromeTick++
         publishedPageList = doc.pages.toList()
+        refreshFlowToc()
         scheduleHighlight()
         // Always invalidate pages whose anchored strokes/images moved (even during live typing!)
         if (anchorSync.dirtyPages.isNotEmpty()) {
@@ -3036,6 +3086,208 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             cmds.add(com.xnotes.custom.anchor.AnchorSnapshotCommand(doc.anchors, anchorsBefore, anchorsAfter))
         }
         history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
+        doc.dirty = true
+        refreshContent()
+        view.requestRender()
+    }
+
+    // [FORK:anchor] 1-tap anchored & resizable blank writing space between Markdown paragraphs
+    override fun insertWritingSpaceAt(content: Pt) = insertWritingSpace(content, null)
+
+    fun insertWritingSpaceAtCaret() {
+        val caret = if (flowText.active && flowText.box == null) flowText.selection.normalized().end else null
+        insertWritingSpace(null, caret)
+    }
+
+    private fun insertWritingSpace(atContent: Pt?, atCaret: FlowPos? = null) {
+        val doc = state.document
+        val flow = doc.flow
+        flowText.flushBurst()
+
+        val resolvedPos: FlowPos? = when {
+            atCaret != null -> atCaret
+            atContent != null -> {
+                val frame = publishedFlow?.frame
+                val pagePt = state.pagePointAt(atContent)
+                if (frame != null && pagePt != null) {
+                    when (val hit = frame.hitTest(pagePt.first, pagePt.second)) {
+                        is com.xnotes.core.text.FlowHit.Caret -> hit.pos
+                        is com.xnotes.core.text.FlowHit.Checkbox -> FlowPos(hit.paraIndex, 0)
+                        com.xnotes.core.text.FlowHit.BeyondEnd -> flow.endPos()
+                    }
+                } else {
+                    flow.endPos()
+                }
+            }
+            flowText.active && flowText.box == null -> flowText.selection.normalized().end
+            else -> flow.endPos()
+        }
+
+        val anchorsBefore = doc.anchors.snapshot()
+        val spacersBefore = doc.anchors.snapshotSpacers()
+        val cmds = mutableListOf<Command>()
+        val ed = FlowEditor(flow)
+        val targetPara: Paragraph
+
+        if (flow.paragraphs.isEmpty()) {
+            val topPara = Paragraph()
+            val belowPara = Paragraph()
+            cmds.add(ed.insertParagraphs(0, listOf(topPara, belowPara)))
+            targetPara = topPara
+        } else {
+            val rawPos = resolvedPos ?: flow.endPos()
+            val pIdx = rawPos.para.coerceIn(0, flow.paragraphs.lastIndex)
+            val p = flow.paragraphs[pIdx]
+            val off = rawPos.offset.coerceIn(0, p.length)
+            val cells = CellIndex(flow.paragraphs)
+            val tableBlock = cells.blockAt(pIdx)
+            targetPara = when {
+                tableBlock != null -> flow.paragraphs[tableBlock.last]
+                off == 0 && pIdx > 0 && flow.paragraphs[pIdx - 1].table == null -> flow.paragraphs[pIdx - 1]
+                off == 0 && pIdx == 0 && p.length > 0 -> {
+                    val lead = Paragraph()
+                    cmds.add(ed.insertParagraphs(0, listOf(lead)))
+                    lead
+                }
+                off in 1 until p.length -> {
+                    val (splitCmd, _) = ed.replaceRange(FlowRange.caret(FlowPos(pIdx, off)), "\n")
+                    splitCmd?.let(cmds::add)
+                    flow.paragraphs[pIdx]
+                }
+                else -> {
+                    if (pIdx == flow.paragraphs.lastIndex) {
+                        cmds.add(ed.insertParagraphs(flow.paragraphs.size, listOf(Paragraph())))
+                    }
+                    p
+                }
+            }
+        }
+
+        val spacer = com.xnotes.custom.anchor.AnchorEngine.newSpacer(targetPara.uid)
+        doc.anchors.spacers.add(spacer)
+
+        republishFlow(invalidate = true)
+        val extraNeeded = publishedFlow?.frame?.extraPagesNeeded ?: 0
+        if (extraNeeded > 0) {
+            repeat(extraNeeded) {
+                val (pw, ph) = doc.blankPageSize(doc.pages.lastOrNull())
+                cmds.add(com.xnotes.core.history.AddPageAuto(doc, Page(pw, ph), doc.pages.size).also { it.redo() })
+            }
+            state.relayout()
+            republishFlow(invalidate = true)
+        }
+
+        val anchorsAfter = doc.anchors.snapshot()
+        val spacersAfter = doc.anchors.snapshotSpacers()
+        cmds.add(
+            com.xnotes.custom.anchor.AnchorSnapshotCommand(
+                doc.anchors,
+                anchorsBefore,
+                anchorsAfter,
+                beforeSpacers = spacersBefore,
+                afterSpacers = spacersAfter,
+            ),
+        )
+        history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
+        doc.dirty = true
+        state.refreshInk(doc.pages)
+        refreshContent()
+        view.requestRender()
+    }
+
+    private fun spacerHitAt(content: Pt): com.xnotes.canvas.SpacerHit? {
+        val frame = publishedFlow?.frame ?: return null
+        val (pageIdx, local) = state.pagePointAt(content) ?: return null
+        val hitR = (22.0 * state.devicePxPerDp / state.zoom).coerceIn(16.0, 48.0)
+        val pillHalfW = maxOf(34.0, 28.0 * state.devicePxPerDp / state.zoom)
+        for (slot in frame.inlineSlots) {
+            if (!slot.isSpacer || slot.page != pageIdx) continue
+            val bottom = slot.top + slot.height
+            val delX = slot.left + slot.width - 14.0
+            if (kotlin.math.hypot(local.x - delX, local.y - bottom) <= hitR) {
+                return com.xnotes.canvas.SpacerHit(slot.blockId, isDelete = true, currentHeightPx = slot.height)
+            }
+            val cx = slot.left + slot.width / 2.0
+            if (kotlin.math.abs(local.x - cx) <= pillHalfW && kotlin.math.abs(local.y - bottom) <= hitR) {
+                return com.xnotes.canvas.SpacerHit(slot.blockId, isDelete = false, currentHeightPx = slot.height)
+            }
+        }
+        return null
+    }
+
+    private fun onSpacerResize(spacerId: Long, newHeightPx: Double, finished: Boolean, beforeHeightPx: Double) {
+        val doc = state.document
+        val idx = doc.anchors.spacers.indexOfFirst { it.id == spacerId }
+        if (idx < 0) return
+        val h = newHeightPx.coerceIn(
+            com.xnotes.custom.anchor.AnchorEngine.MIN_SPACER_HEIGHT_PX,
+            com.xnotes.custom.anchor.AnchorEngine.MAX_SPACER_HEIGHT_PX,
+        )
+        if (!finished) {
+            doc.anchors.spacers[idx] = doc.anchors.spacers[idx].copy(heightPx = h)
+            republishFlow(invalidate = true)
+            state.refreshInk(doc.pages)
+            view.requestRender()
+            return
+        }
+        if (kotlin.math.abs(h - beforeHeightPx) < 1.0) {
+            doc.anchors.spacers[idx] = doc.anchors.spacers[idx].copy(heightPx = beforeHeightPx)
+            republishFlow(invalidate = true)
+            state.refreshInk(doc.pages)
+            view.requestRender()
+            return
+        }
+        val beforeSpacers = doc.anchors.spacers.mapIndexed { i, s -> if (i == idx) s.copy(heightPx = beforeHeightPx) else s }
+        val afterSpacers = doc.anchors.spacers.mapIndexed { i, s -> if (i == idx) s.copy(heightPx = h) else s }
+        doc.anchors.restoreSpacers(afterSpacers)
+        val cmds = mutableListOf<Command>()
+        republishFlow(invalidate = true)
+        val extraNeeded = publishedFlow?.frame?.extraPagesNeeded ?: 0
+        if (extraNeeded > 0) {
+            repeat(extraNeeded) {
+                val (pw, ph) = doc.blankPageSize(doc.pages.lastOrNull())
+                cmds.add(com.xnotes.core.history.AddPageAuto(doc, Page(pw, ph), doc.pages.size).also { it.redo() })
+            }
+            state.relayout()
+            republishFlow(invalidate = true)
+        }
+        val snap = doc.anchors.snapshot()
+        cmds.add(
+            com.xnotes.custom.anchor.AnchorSnapshotCommand(
+                doc.anchors,
+                snap,
+                snap,
+                beforeSpacers = beforeSpacers,
+                afterSpacers = afterSpacers,
+            ),
+        )
+        history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
+        doc.dirty = true
+        state.refreshInk(doc.pages)
+        refreshContent()
+        view.requestRender()
+    }
+
+    private fun onSpacerDelete(spacerId: Long) {
+        val doc = state.document
+        val idx = doc.anchors.spacers.indexOfFirst { it.id == spacerId }
+        if (idx < 0) return
+        val beforeAnchors = doc.anchors.snapshot()
+        val beforeSpacers = doc.anchors.snapshotSpacers()
+        doc.anchors.spacers.removeAt(idx)
+        val afterAnchors = doc.anchors.snapshot()
+        val afterSpacers = doc.anchors.snapshotSpacers()
+        history.push(
+            com.xnotes.custom.anchor.AnchorSnapshotCommand(
+                doc.anchors,
+                beforeAnchors,
+                afterAnchors,
+                beforeSpacers = beforeSpacers,
+                afterSpacers = afterSpacers,
+            ),
+        )
+        republishFlow(invalidate = true)
+        state.refreshInk(doc.pages)
         doc.dirty = true
         refreshContent()
         view.requestRender()
@@ -10068,6 +10320,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 config.margins.rightMm.coerceIn(FlowMargins.MIN_MM, FlowMargins.MAX_MM),
                 config.margins.bottomMm.coerceIn(FlowMargins.MIN_MM, FlowMargins.MAX_MM),
             ),
+            lineSpacing = config.lineSpacing.coerceIn(
+                com.xnotes.core.text.TextFlow.MIN_LINE_SPACING,
+                com.xnotes.core.text.TextFlow.MAX_LINE_SPACING,
+            ),
         )
         if (next == FlowDefaults.of(state.document.flow)) return
         next.applyTo(state.document.flow)
@@ -10075,11 +10331,17 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     private fun flowConfigChanged() {
+        // [FORK:markdown] Bump flow revision and trigger immediate cache refresh + Compose recomposition
+        // so live margin/spacing/typography adjustments show instantly behind open popups!
+        state.document.flow.touch()
         state.document.dirty = true
         republishFlow(invalidate = true)
+        state.refreshInk(state.document.pages)
         if (flowText.active) flowText.ensureCaretVisible()
+        flowSelTick++
         refreshContent()
         onRender()
+        view.requestRender()
     }
 
     // --- user code themes (Helix .toml) ---
@@ -10625,6 +10887,18 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun flowCut() = flowCopySelection(cut = true)
 
     fun flowCopy() = flowCopySelection(cut = false)
+
+    // [FORK:markdown] Copy active flow selection as Markdown (preserving $LaTeX$, **bold**, code, links)
+    fun flowCopyAsMarkdown() {
+        val sel = flowText.selection.normalized()
+        if (sel.collapsed) return
+        val md = com.xnotes.custom.markdown.FlowToMarkdown.serialize(liveFlow, sel)
+        if (md.isEmpty()) return
+        val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as? android.content.ClipboardManager ?: return
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("xnotes markdown", md))
+        say(appContext.getString(R.string.markdown_copied))
+    }
 
     fun flowDeleteSelection() {
         val sel = flowText.selection.normalized()

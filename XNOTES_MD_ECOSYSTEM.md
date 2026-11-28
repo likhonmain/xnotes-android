@@ -15,7 +15,8 @@
 - **Dual Input Philosophy (S Pen vs. Finger)**:
   - The tablet distinguishes `MotionEvent.TOOL_TYPE_STYLUS` (S Pen) from `MotionEvent.TOOL_TYPE_FINGER`.
   - In **Pen mode**: S Pen writes; finger scrolls.
-  - In **Lasso mode**: S Pen lassoes/selects drawings; **finger** scrolls on drag, taps/long-presses Markdown directly to edit/delete/paste/restyle it (just like Text mode), and long-presses empty canvas to paste Markdown or images—**without accidentally grabbing or disturbing drawings**.
+  - In **Lasso mode**: S Pen lassoes/selects drawings OR single-taps an image directly (no circling needed); **finger** scrolls on drag, taps an image to select/resize/edit it, taps/long-presses Markdown directly to edit/delete/paste/restyle it (just like Text mode), and long-presses empty canvas to paste Markdown, images, or writing spaces—**without accidentally grabbing or disturbing drawings**.
+  - In **Text mode**: Both S Pen and finger edit Markdown AND can single-tap any image (overlay or push-text) to select, resize, crop, move, or delete it (while finger drags over an unselected image still scroll smoothly).
 - **Upstream Maintainability Goal**:
   - Original repo (`shardulvs/xnotes-android`) updates frequently with bug fixes and new features.
   - Customizations MUST stay isolated in `com.xnotes.custom.*` packages with minimal `// [FORK:...]` hooks in upstream files so future upstream updates rebase/merge cleanly via `scripts/sync-upstream.ps1`.
@@ -83,37 +84,38 @@
   - `contrastInkForPaper(paper: Rgba)`: Computes paper luminance; returns dark ink (`#1C1C1C`) for light/white/cream paper and light ink (`#ECECEC`) for dark paper—regardless of UI dark theme.
   - `applyPasteStyle(paras, color, face, sizePt)`: Applies user-selected bottom-bar color/face/size to pasted Markdown runs (headings preserve level scaling; code/math keep monospace/math fonts; links preserve link styling).
 - **`FlowToMarkdown.kt`**:
-  - `serialize(flow)`: Round-trips `TextFlow` back to clean Markdown + LaTeX (headings, bold/italic/strike/code/highlight/links, inline `$...$` & display `$$...$$`, bullet/ordered/task lists with indentation, callouts `> [!NOTE]`, fenced code blocks, GFM pipe tables with alignment, horizontal rules).
+  - `serialize(flow, range?)`: Round-trips `TextFlow` (or an exact character-offset `FlowRange` selection via `sliceParagraph`) back to clean Markdown + LaTeX (headings, bold/italic/strike/code/highlight/links, inline `$...$` & display `$$...$$`, bullet/ordered/task lists with indentation, callouts `> [!NOTE]`, fenced code blocks, GFM pipe tables with alignment, horizontal rules).
 - **`MarkdownSourceDialog.kt`**:
-  - Obsidian-style modal raw Markdown editor (`Copy MD`, `Apply`, `Cancel`), hosted in `EditorActivity.kt`.
+  - Obsidian-style modal raw Markdown editor (`Copy MD`, `Export .md`, `Apply`, `Cancel`), hosted in `EditorActivity.kt` with SAF `CreateDocument("text/markdown")` export.
 
 #### 2. `com.xnotes.custom.anchor` (`app/src/main/java/com/xnotes/custom/anchor/`)
 - **`FlowAnchor.kt`**:
   - `AnchorKind`:
     - `CHAR("char")`: Pinned to a specific word/character/equation boundary; tracks both horizontal line wraps (`X`) and vertical/cross-page reflow (`Y`).
     - `PARA("para")`: Pinned vertically to a paragraph line (`Y` across lines & pages) while keeping horizontal margin offset (`X`). Used for overlay images and margin notes.
-    - `INLINE_BLOCK("inline")`: Word-style inline push-text image slot reserved directly after `paraUid` in `FlowLayout` (`InlineBlockSlot`). Text automatically splits above & below the image; resizes, drags, deletes, and Undo/Redo reflow immediately; strokes drawn on top inherit `INLINE_BLOCK` + same `clusterId` (`blockId`) and lock to the image's top-left corner.
-  - `FlowAnchor(kind, paraUid, charOffset, offsetX, offsetY, clusterId)`
-  - `AnchorRegistry`: Document-owned `IdentityHashMap<CanvasItem, FlowAnchor>` with `snapshot()` / `restore()` for atomic undoable updates and base36 10-char `newUid()`.
+    - `INLINE_BLOCK("inline")`: Word-style inline push-text slot reserved directly after `paraUid` in `FlowLayout` (`InlineBlockSlot`), powering BOTH **push-text images** (`isSpacer = false`) AND **anchored resizable writing spaces** (`isSpacer = true`, `FlowSpacer`). Text automatically splits above & below; resizes, drags, deletes, and Undo/Redo reflow immediately; strokes drawn on top of an inline image OR inside a writing space inherit `INLINE_BLOCK` + same `clusterId` (`blockId`) and travel together across page boundaries.
+  - `FlowAnchor(kind, paraUid, charOffset, offsetX, offsetY, clusterId)` and `FlowSpacer(id, paraUid, heightPx)`
+  - `AnchorRegistry`: Document-owned `IdentityHashMap<CanvasItem, FlowAnchor>` + `spacers: MutableList<FlowSpacer>` with `snapshot()` / `restore()` / `snapshotSpacers()` / `restoreSpacers()` for atomic undoable updates and base36 10-char `newUid()`.
 - **`AnchorEngine.kt`**:
   - `bindItems(...)`: Auto-binds newly drawn strokes/shapes/images or re-binds moved/resized items. Handles:
     1. Existing `INLINE_BLOCK` image resize/horizontal shift (keeps `paraUid` & `clusterId`) vs vertical drag to a new paragraph (re-anchors `paraUid` and carries overlay strokes along).
     2. Multi-item move group anchor sharing.
     3. Image-overlay stroke inheritance (strokes drawn on top of an anchored `ImageItem` inherit its anchor; on `INLINE_BLOCK` images they inherit `INLINE_BLOCK` + `clusterId`).
-    4. Multi-stroke handwriting clustering (`CLUSTER_TIME_MS = 2500ms`, `CLUSTER_DIST_PX = 140px`).
-    5. Word/math-start snapping (`CHAR`) vs margin/overlay (`PARA`).
-  - `bindInlineImage(...)`: Binds an `ImageItem` as `AnchorKind.INLINE_BLOCK` after a target paragraph UID.
-  - `inlineBlocksFor(doc, para)` & `inlineBlocksStamp(doc)`: Feeds live inline image heights into `FlowLayout` and invalidates `Editor.flowStamp()` automatically on any add/resize/move/delete/undo/redo.
-  - `onSingleParaEdit(...)` & `onMultiParaEdit(...)`: Keeps `charOffset` and `paraUid` accurate across typing, splits (including Enter at offset 0 pushing a whole paragraph down), and merges.
+    4. Writing-space stroke capture (strokes/shapes drawn or dropped inside an `isSpacer` `InlineBlockSlot` lock to `AnchorKind.INLINE_BLOCK` + `slot.blockId`).
+    5. Multi-stroke handwriting clustering (`CLUSTER_TIME_MS = 2500ms`, `CLUSTER_DIST_PX = 140px`).
+    6. Word/math-start snapping (`CHAR`) vs margin/overlay (`PARA`).
+  - `bindInlineImage(...)` & `newSpacer(paraUid, heightPx)` & `ensureClusterCounterAbove(id)`.
+  - `inlineBlocksFor(doc, para)` & `inlineBlocksStamp(doc)`: Feeds live inline image + writing-space heights into `FlowLayout` and invalidates `Editor.flowStamp()` automatically on any add/resize/move/delete/undo/redo (returns `0L` when empty).
+  - `onSingleParaEdit(...)` & `onMultiParaEdit(...)`: Keeps `charOffset`, item `paraUid`, and `spacers` `paraUid` accurate across typing, splits (including Enter at offset 0 pushing a whole paragraph down), and merges.
   - `syncToFrame(doc, frame)`: Drift-free repositioning of every anchored item from its resolved reference point (`target = refPt + offset`), including cross-page item migration (`Page 7 -> Page 8`), automatic overflow page creation, and `GlueFollow` connector tracking.
 - **`AnchorCodec.kt`**:
-  - Serializes/deserializes optional ZIP entry `anchors.json` inside `.xnote` bundles (ignored by official XNotes).
+  - Serializes/deserializes optional ZIP entry `anchors.json` (`items` + optional `spacers` array) inside `.xnote` bundles (ignored by official XNotes).
 - **`AnchorCommands.kt`**:
-  - `AnchorSnapshotCommand`: Atomic Undo/Redo command for `AnchorRegistry` state snapshots.
+  - `AnchorSnapshotCommand`: Atomic Undo/Redo command for `AnchorRegistry` item anchors + optional `spacers` snapshots.
 
 #### 3. Unit Tests (`app/src/test/java/com/xnotes/custom/`)
-- `markdown/AiMarkdownTest.kt` (7 tests covering AI LaTeX normalization, currency safety, code fence safety, detection heuristics, paper-contrast ink, paste styling, `FlowToMarkdown` round-trip).
-- `anchor/AnchorEngineTest.kt` (9 tests covering Page 3 Enter → Page 7→8 cross-page migration of circle/image/overlay stroke/margin cluster + zero-drift Undo, line-wrap tracking, Enter at offset 0, paragraph deletion + Undo reconnect, table cell UID persistence, inline push-text image reflow + cross-page overlay stroke + Undo, inline image resize & delete gap collapse, and `FlowXml` + `AnchorCodec` round-trip).
+- `markdown/AiMarkdownTest.kt` (10 tests covering AI LaTeX normalization, currency safety, code fence safety, detection heuristics, paper-contrast ink, paste styling, `FlowToMarkdown` full & sub-paragraph range slicing, Study Typography `FlowXml` round-trip & default omission, and `FlowLayout` line spacing prose expansion vs compact code blocks).
+- `anchor/AnchorEngineTest.kt` (10 tests covering Page 3 Enter → Page 7→8 cross-page migration of circle/image/overlay stroke/margin cluster + zero-drift Undo, line-wrap tracking, Enter at offset 0, paragraph deletion + Undo reconnect, table cell UID persistence, inline push-text image reflow + cross-page overlay stroke + Undo, inline image resize & delete gap collapse, `FlowXml` + `AnchorCodec` round-trip, and anchored writing-space insert/stroke-capture/resize/cross-page migration/Undo/persistence).
 
 ---
 
@@ -123,26 +125,28 @@
 |---|---|---|
 | `app/build.gradle.kts` | `[FORK:identity]` | Debug `applicationIdSuffix = ".md.debug"`, `versionNameSuffix = "-md-debug"` |
 | `app/src/debug/res/values/strings.xml` | `[FORK:identity]` | Launcher label `XNotes MD` |
-| `core/text/TextFlow.kt` | `[FORK:anchor]` | `Paragraph.uid`, `deepCopy(preserveUid)`, `TextFlow.anchorRegistry` |
+| `core/text/TextFlow.kt` | `[FORK:markdown]`, `[FORK:anchor]` | `Paragraph.uid`, `deepCopy(preserveUid)`, `TextFlow.anchorRegistry`; `lineSpacing`, `headingColor`, `mathColor` + `FlowDefaults` |
 | `core/model/Document.kt` | `[FORK:anchor]` | `Document.anchors: AnchorRegistry`, links `flow.anchorRegistry = anchors` in `init` |
-| `core/text/FlowEditor.kt` | `[FORK:anchor]` | Tracks offsets/splits/merges into `flow.anchorRegistry` and attaches `AnchorSnapshotCommand` |
-| `core/text/FlowFrame.kt` | `[FORK:anchor]` | `InlineBlockSlot`, `FlowFrame.inlineSlots`, `inlineSlotFor()`, included in `textSignature()` |
-| `core/text/FlowLayout.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Auto-fit wide display equations (`maxMathWidth` + `mathCapPx` + `MathShow.PENDING`); `inlineBlocksAfter` block reservation after paragraphs & tables |
-| `format/FlowXml.kt` | `[FORK:anchor]` | Writes `xnotes:uid` ONLY on anchored paragraphs; restores `uid` on read (including `readTable` with `seenUids`) |
+| `core/text/FlowEditor.kt` | `[FORK:anchor]` | Tracks offsets/splits/merges (including `spacers`) into `flow.anchorRegistry` and attaches `AnchorSnapshotCommand` |
+| `core/text/FlowFrame.kt` | `[FORK:markdown]`, `[FORK:anchor]` | `PlacedLine.isHeading`, `InlineBlockSlot(..., isSpacer)`, `FlowFrame.headingColor`/`mathColor`/`inlineSlots`, `inlineSlotFor()`, included in `textSignature()` |
+| `core/text/FlowLayout.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Auto-fit wide display equations (`maxMathWidth` + `mathCapPx` + `MathShow.PENDING`); `lineSpacing` advance multiplier (compact code/rules); `inlineBlocksAfter` block reservation for inline images & writing spaces |
+| `core/text/FlowPainter.kt` | `[FORK:markdown]`, `[FORK:anchor]` | `inkOf` applies `mathColor` & `headingColor`; screen-only `paintWritingSpacerChrome` (dashed bounds, bottom resize pill, right-edge `×` button) |
+| `format/FlowXml.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Writes `xnotes:uid` ONLY on anchored/spacer paragraphs; writes/reads optional `xnotes:line-spacing`, `xnotes:heading-color`, `xnotes:math-color` only when non-default |
 | `format/DocumentCodec.kt` | `[FORK:anchor]` | Reads/writes optional `anchors.json` in `writeTail()` and `read()` (works with `ZipTail` fast saves too) |
 | `canvas/FlowTextController.kt` | `[FORK:markdown]`, `[FORK:anchor]` | `burstAnchorsBefore` undo snapshot; `onAutoMarkdownPaste` hook for IME/Samsung clipboard; `hitsSelectionHandle()` & `hitsExistingText()` for Lasso finger mode |
-| `canvas/InteractionController.kt` | `[FORK:markdown]`, `[FORK:anchor]` | `onItemsPlaced` hook + `selectedPairs()`; `clipboardHasText`; finger-vs-stylus separation in `Tool.LASSO` (S Pen exits flow & lassoes; finger edits Markdown on text, scrolls on drag, opens paste menu on long-press without grabbing drawings) |
+| `canvas/InteractionController.kt` | `[FORK:markdown]`, `[FORK:anchor]` | `onItemsPlaced` hook + `selectedPairs()`; `clipboardHasText`; `imageAt()` single-tap image select for both finger & S Pen in Text & Lasso modes; `PointerMode.SPACER_RESIZE` + `SpacerHit` hooks for interactive writing-space resize & `×` delete; finger-vs-stylus separation in `Tool.LASSO` |
 | `settings/Preferences.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Persists `autoPasteMarkdown` (default `true`) and `anchorAnnotationsToText` (default `true`) |
-| `ui/TextFormatBar.kt` | `[FORK:markdown]` | Visible whenever `tool == TEXT || flowEditingActive`; adds 1-tap `Paste as Markdown`, `Select all`, `Markdown source`, 1-tap `Margins` popover (uniform + per-side + presets + default for new notes), and `preferredTextColor`/`preferredTextFace` preview |
-| `ui/TextToolConfigPopup.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Uniform ("All sides") toggle + quick presets + per-side margins; `Auto-paste Markdown` & `Anchor ink & images to text` switches |
-| `ui/CanvasMenus.kt` | `[FORK:markdown]`, `[FORK:anchor]` | `SelectionMenu` Pin/Unpin to text; `LongPressMenu` Paste MD, Edit text here, Paste/Insert image (push text) & (overlay); `FlowEditMenu` Select all + Paste/Insert image (push text) & (overlay) |
-| `ui/Editor.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Paper-luminance `defaultTextColor()`, `preferredTextColor`/`preferredTextFace` (reset on doc switch), atomic undoable Select-All color/face restyling, smart `Ctrl+V` / `Ctrl+Shift+V`, keeps Lasso active during finger MD edits, `insertImageInlineAt` + `inlineBlocksStamp` + PDF export `inlineBlocksAfter`, `republishFlow` anchor sync & dirty-page invalidation |
-| `EditorActivity.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Hosts `MarkdownSourceDialog`; routes `PendingInsert` for push-text vs overlay and caret vs canvas image picking |
+| `settings/Settings.kt` | `[FORK:markdown]` | Persists `line_spacing`, `heading_color`, `math_color` in `newNoteFlow` |
+| `ui/TextFormatBar.kt` | `[FORK:markdown]` | Visible whenever `tool == TEXT || flowEditingActive`; adds 1-tap `Paste as Markdown`, `Select all`, `Markdown source`, live-reactive `Margins` popover (`focusable = false`, selected chip highlights), `StudyStyle` popover (line spacing `1×..2×`, Heading colour, Equation colour), and `preferredTextColor`/`preferredTextFace` preview |
+| `ui/TextToolConfigPopup.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Heading colour, Equation colour, Line spacing chips, Uniform ("All sides") toggle + quick presets + per-side margins; `Auto-paste Markdown` & `Anchor ink & images to text` switches |
+| `ui/CanvasMenus.kt` | `[FORK:markdown]`, `[FORK:anchor]` | `SelectionMenu` Pin/Unpin to text; `LongPressMenu` Paste MD, Edit text here, Paste/Insert image (push text) & (overlay), Insert writing space; `FlowEditMenu` Copy as Markdown, Select all, Paste/Insert image (push text) & (overlay), Insert writing space |
+| `ui/Editor.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Paper-luminance `defaultTextColor()`, `preferredTextColor`/`preferredTextFace`, atomic Select-All restyling, smart `Ctrl+V`, live `flowConfigChanged()` refresh, Markdown heading auto-TOC (`refreshFlowToc`/`tocFromFlow`), `flowCopyAsMarkdown()`, `insertImageInlineAt`, `insertWritingSpace` + `spacerHitAt`/`onSpacerResize`/`onSpacerDelete`, `prefetchMath` `mathColor` support |
+| `EditorActivity.kt` | `[FORK:markdown]`, `[FORK:anchor]` | Hosts `MarkdownSourceDialog` + SAF `CreateDocument("text/markdown")` `.md` export (`onExportMarkdown`); routes `PendingInsert` for push-text vs overlay and caret vs canvas image picking |
 | `res/values/strings.xml` | `[FORK:markdown]`, `[FORK:anchor]` | UI string resources (reuses upstream `select_all`) |
 
 ---
 
-## 4. Completed Features Summary (Phases 1–4)
+## 4. Completed Features Summary (Phases 1–5)
 
 - **Phase 1 — GitHub Fork, Upstream Sync & Side-by-Side Build**: Forked repo, `upstream` remote, clean `master`, `custom/main`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, side-by-side `com.xnotes.md.debug` (`XNotes MD`).
 - **Phase 2 — AI Markdown + LaTeX, Paper-Contrast Colors, Fonts, Select All & Obsidian Source Mode**:
@@ -158,17 +162,24 @@
   - Two image paste & insert modes in BOTH Lasso mode and Text mode (`LongPressMenu` + `FlowEditMenu`):
     1. **Push text (inline block)**: Reserves space in `FlowLayout`, splits/shifts Markdown cleanly above & below, auto-adjusts on resize/move/delete/undo, exports cleanly to PDF, and locks overlay S Pen strokes to the image across page boundaries.
     2. **Overlay (floating)**: Places freely over the page while still staying flow-anchored across multi-page edits.
+- **Phase 5 — Tap-Select Images, Live Margin Refresh, Study Typography, Auto-TOC, Copy/Export MD & Writing Spaces**:
+  - **1-tap Image Selection (Finger + S Pen in Text & Lasso modes)**: Both finger and S Pen can tap any unlocked image (overlay or push-text, even with strokes on top) in Text mode OR Lasso mode to select, resize, move, rotate, crop, or delete it without circling; finger drags over unselected images still pan smoothly.
+  - **Instant Margin Live Refresh**: Fixed stale UI & delayed canvas refresh in `MarginsBarButton` (`DropdownMenu` local reactive state + `focusable = false` + selected preset highlights) and `Editor.flowConfigChanged()` (`flow.touch()` + `republishFlow` + `refreshInk` + `onRender()`).
+  - **Line Spacing & Study Typography Presets**: Configurable line spacing (`1×`, `1.25×`, `1.5×`, `1.75×`, `2×`) + distinct Heading colour & Equation colour in `StudyStyleBarButton` & `TextToolConfigPopup` (persisted in `flow.xml` and `newNoteFlow`, omitted when default).
+  - **Auto-Generated Markdown Table of Contents**: Populates the existing side-panel `Contents` tab automatically from Markdown headings (`#`–`######`) with 1-tap page jumps, level folding, and live page updates when no PDF outline exists.
+  - **Copy Selection as Markdown + Export `.md`**: `Copy as Markdown` icon in `FlowEditMenu` (exact sub-paragraph slicing preserving `$LaTeX$`, `**bold**`, code, links) + `Export .md` button in `MarkdownSourceDialog` using Android SAF `CreateDocument("text/markdown")`.
+  - **1-Tap Anchored & Resizable Writing Spaces**: Insert blank derivation spaces between Markdown paragraphs from `LongPressMenu` or `FlowEditMenu`; subtle screen-only dashed guide lines, interactive bottom drag-to-resize grip pill, right-edge `×` remove button, automatic S Pen stroke capture (`AnchorKind.INLINE_BLOCK`), cross-page migration, atomic Undo/Redo, and `anchors.json` persistence.
 
 ---
 
 ## 5. Critical Engineering Invariants & Pitfalls (Never Regress!)
 
 1. **Always invalidate `anchorSync.dirtyPages` inside `Editor.republishFlow(invalidate)` EVEN WHEN `invalidate == false`**: During live typing, `TextFlow` is lifted out of page bitmap caches, but `Page.items` (ink & images) are NOT lifted—so skipping invalidation when `invalidate == false` would leave ghosted ink/images behind while typing!
-2. **Never emit `xnotes:uid` on unanchored paragraphs**: Upstream `FlowXmlTest.plainContentStaysUnstyledInTheMarkup` asserts exact `<text:p>just words</text:p>`. Only write `xnotes:uid` for UIDs referenced in `flow.anchorRegistry`, keeping unanchored notes 100% byte-identical to upstream.
+2. **Never emit `xnotes:uid` on unanchored paragraphs or default typography attrs on plain `TextFlow`**: Upstream `FlowXmlTest.plainContentStaysUnstyledInTheMarkup` asserts exact `<text:p>just words</text:p>`. Only write `xnotes:uid` for UIDs referenced in `flow.anchorRegistry` (items or spacers), and omit `xnotes:line-spacing` / `xnotes:heading-color` / `xnotes:math-color` when at defaults, keeping unanchored notes 100% byte-identical to upstream.
 3. **Preserve table cell UIDs in `FlowXml.readTable()`**: `readTable()` deep-copies cell paragraphs; use `seenUids.add(it.uid)` so first-occurrence cells preserve their persisted `xnotes:uid` while ODF repeated rows/columns get fresh UIDs.
 4. **Never mutate raw `MarkdownParser.parse` rules directly**: Upstream `MarkdownParserTest` asserts raw CommonMark edge cases (like `$x^2 $` failing). Always keep AI quirks inside `AiMarkdownNormalizer.normalize(...)`.
 5. **Compute `AddItem(finalPage, item)` AFTER `republishFlow` for `INLINE_BLOCK` images**: Because reserving inline height can push an image onto the next page during initial `syncToFrame`, recording `AddItem` with the post-sync `finalPage` ensures Undo removes it from the page it actually landed on.
-6. **Keep `flowStamp()` sensitive to `AnchorEngine.inlineBlocksStamp(doc)`**: This guarantees any resize, delete, drag, unpin, Undo, or Redo of an inline image triggers `republishFlowIfStale()` automatically.
+6. **Keep `flowStamp()` sensitive to `AnchorEngine.inlineBlocksStamp(doc)` (and return `0L` when empty)**: This guarantees any add, resize, delete, drag, unpin, Undo, or Redo of an inline image or writing space triggers `republishFlowIfStale()` automatically.
 7. **Do not break `MathShow.PENDING` on scaled display math**: In `FlowLayout.kt`, if a scaled display formula returns `MathSize.Pending`, `showState` MUST be `MathShow.PENDING` so `onMathLanded` triggers a relayout when the raster finishes.
 8. **Never touch S Pen low-latency ink classes** (`FrontInk`, `StylusButtons`, `StrokeEngine`).
 
@@ -178,8 +189,7 @@
 
 Ideas the user may ask for in future sessions as they use `XNotes MD` daily:
 1. **Release-Signed Build (`assembleRelease`)**: Create a local keystore + release flavor (`com.xnotes.md`, R8-optimized, smaller/faster APK than debug).
-2. **Inline Image Alignment & Caption Support**: Quick Left / Center / Right alignment toggle in `SelectionMenu` for `INLINE_BLOCK` images, or converting an existing Overlay image ↔ Push-Text inline image with 1 tap in `SelectionMenu`.
+2. **Inline Image Alignment & Push-Text ↔ Overlay Toggle**: Quick Left / Center / Right alignment toggle + 1-tap conversion between Push-Text and Overlay directly in `SelectionMenu`.
 3. **Visual Anchor Indicator (Optional Debug/Study Toggle)**: Subtle pin badge or faint tether line when selecting an anchored stroke/image to see which paragraph/word it is bound to.
-4. **Markdown Export (`.md` + images)**: Export a note's `TextFlow` (via `FlowToMarkdown`) directly as a `.md` file / Share sheet target.
-5. **Floating / Quick-Paste Toolbar Chip**: Optional 1-tap toolbar shortcut for "Paste AI Markdown" without even switching tools or long-pressing.
-6. **Periodic Upstream Syncs**: Run `.\scripts\sync-upstream.ps1` whenever `shardulvs/xnotes-android` ships new releases (e.g., v0.9.12+), resolve any tiny `// [FORK:...]` hunks, re-run tests, and build a fresh APK.
+4. **Floating / Quick-Paste Toolbar Chip**: Optional 1-tap toolbar shortcut for "Paste AI Markdown" without switching tools or long-pressing.
+5. **Periodic Upstream Syncs**: Run `.\scripts\sync-upstream.ps1` whenever `shardulvs/xnotes-android` ships new releases (e.g., v0.9.12+), resolve any tiny `// [FORK:...]` hunks, re-run tests, and build a fresh APK.

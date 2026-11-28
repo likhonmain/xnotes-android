@@ -876,6 +876,16 @@
     <string name="paste_image_overlay">Paste image (overlay)</string>
     <string name="insert_image_push">Insert image (push text)…</string>
     <string name="insert_image_overlay">Insert image (overlay)…</string>
+    <string name="line_spacing">Line spacing</string>
+    <string name="heading_colour">Heading colour</string>
+    <string name="math_colour">Equation colour</string>
+    <string name="study_style">Spacing &amp; style</string>
+    <string name="copy_as_markdown">Copy as Markdown</string>
+    <string name="export_markdown">Export .md</string>
+    <string name="exported_markdown">Exported Markdown</string>
+    <string name="err_export_markdown">Could not export Markdown</string>
+    <string name="insert_writing_space">Insert writing space</string>
+    <string name="writing_space">Writing space</string>
 
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>

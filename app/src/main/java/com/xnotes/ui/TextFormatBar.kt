@@ -158,8 +158,9 @@ fun TextFormatBar(editor: Editor) {
                 BarIcon(XnotesIcons.file, stringResource(R.string.markdown_source), enabled = !inCell) {
                     editor.openMarkdownSource()
                 }
-                // [FORK:markdown] 1-tap Margins popover directly on the bottom text bar
+                // [FORK:markdown] 1-tap Margins & Study Typography (line spacing + heading/equation colors)
                 MarginsBarButton(editor)
+                StudyStyleBarButton(editor)
             }
             BarDivider()
             BarIcon(alignIcon(para?.align ?: ParaAlign.LEFT), stringResource(R.string.alignment), active = para != null && para.align != ParaAlign.LEFT) {
@@ -534,11 +535,19 @@ private fun MarginsBarButton(editor: Editor) {
                 )
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            properties = androidx.compose.ui.window.PopupProperties(focusable = false),
+        ) {
+            // [FORK:markdown] Keep local reactive state + read contentVersion so presets & steppers refresh live!
+            editor.contentVersion
+            var live by remember(open) { mutableStateOf(editor.flowConfigValue().margins) }
             var uniform by remember(open) {
-                mutableStateOf(m.leftMm == m.rightMm && m.leftMm == m.topMm && m.leftMm == m.bottomMm)
+                mutableStateOf(live.leftMm == live.rightMm && live.leftMm == live.topMm && live.leftMm == live.bottomMm)
             }
             fun setMargins(next: com.xnotes.core.text.FlowMargins) {
+                live = next
                 editor.setFlowConfig(editor.flowConfigValue().copy(margins = next))
             }
             Column(
@@ -558,11 +567,11 @@ private fun MarginsBarButton(editor: Editor) {
                     )
                     PanelChip(
                         text = stringResource(if (uniform) R.string.margins_all_sides else R.string.material_custom),
+                        selected = uniform,
                         onClick = {
                             uniform = !uniform
                             if (uniform) {
-                                val cur = editor.flowConfigValue().margins
-                                val avg = ((cur.leftMm + cur.rightMm + cur.topMm + cur.bottomMm) / 4.0)
+                                val avg = ((live.leftMm + live.rightMm + live.topMm + live.bottomMm) / 4.0)
                                     .roundToInt().toDouble()
                                     .coerceIn(com.xnotes.core.text.FlowMargins.MIN_MM, com.xnotes.core.text.FlowMargins.MAX_MM)
                                 setMargins(com.xnotes.core.text.FlowMargins(avg, avg, avg, avg))
@@ -570,7 +579,6 @@ private fun MarginsBarButton(editor: Editor) {
                         },
                     )
                 }
-                val live = editor.flowConfigValue().margins
                 if (uniform) {
                     SpinField(
                         live.leftMm,
@@ -584,7 +592,10 @@ private fun MarginsBarButton(editor: Editor) {
                     ) {
                         for (preset in listOf(5, 10, 15, 20, 30)) {
                             val v = preset.toDouble()
-                            PanelChip("${preset}") {
+                            PanelChip(
+                                text = "${preset}",
+                                selected = kotlin.math.abs(live.leftMm - v) < 0.05,
+                            ) {
                                 setMargins(com.xnotes.core.text.FlowMargins(v, v, v, v))
                             }
                         }
@@ -625,6 +636,107 @@ private fun MarginsBarButton(editor: Editor) {
                 ) {
                     PanelChip(stringResource(R.string.default_for_new_notes)) {
                         editor.saveNewNoteFlow(editor.flowConfigValue())
+                        open = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// [FORK:markdown] 1-tap Line Spacing & Study Typography (Heading colour + Equation colour) popover
+@Composable
+private fun StudyStyleBarButton(editor: Editor) {
+    val palette = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    val cfg = editor.flowConfigValue()
+    val sp = cfg.lineSpacing
+    val label = if (sp == sp.roundToInt().toDouble()) "${sp.roundToInt()}×" else "%.2f".format(sp).trimEnd('0').trimEnd('.') + "×"
+    val styled = sp != com.xnotes.core.text.TextFlow.DEFAULT_LINE_SPACING || cfg.headingColor != null || cfg.mathColor != null
+    Box {
+        Tooltip(stringResource(R.string.study_style)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable { open = true }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    label,
+                    color = (if (styled) palette.accent else palette.textDim).toComposeColor(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            editor.contentVersion
+            var live by remember(open) { mutableStateOf(editor.flowConfigValue()) }
+            fun update(next: com.xnotes.core.text.FlowDefaults) {
+                live = next
+                editor.setFlowConfig(next)
+            }
+            Column(
+                modifier = Modifier.width(268.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    stringResource(R.string.line_spacing),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (preset in listOf(1.0, 1.25, 1.5, 1.75, 2.0)) {
+                        val txt = if (preset == preset.roundToInt().toDouble()) "${preset.roundToInt()}×" else "${preset}×"
+                        PanelChip(
+                            text = txt,
+                            selected = kotlin.math.abs(live.lineSpacing - preset) < 0.01,
+                        ) { update(live.copy(lineSpacing = preset)) }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.heading_colour), color = palette.text.toComposeColor(), fontSize = 13.sp)
+                    ColorOrNone(
+                        stringResource(R.string.auto),
+                        live.headingColor,
+                        editor.flowDefaultColor(),
+                        onChange = { update(live.copy(headingColor = it)) },
+                    ) { d, p ->
+                        ColorPickerPopup(live.headingColor ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.math_colour), color = palette.text.toComposeColor(), fontSize = 13.sp)
+                    ColorOrNone(
+                        stringResource(R.string.auto),
+                        live.mathColor,
+                        editor.flowDefaultColor(),
+                        onChange = { update(live.copy(mathColor = it)) },
+                    ) { d, p ->
+                        ColorPickerPopup(live.mathColor ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    PanelChip(stringResource(R.string.default_for_new_notes)) {
+                        editor.saveNewNoteFlow(live)
                         open = false
                     }
                 }

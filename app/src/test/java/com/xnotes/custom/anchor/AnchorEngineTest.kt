@@ -447,4 +447,95 @@ class AnchorEngineTest {
         assertEquals(doc.anchors[image], loaded.anchors[loadedImg])
         assertEquals(doc.anchors[stroke], loaded.anchors[loadedStroke])
     }
+
+    @Test
+    fun writingSpacePushesTextLocksStrokesResizesMigratesAcrossPagesAndPersists() {
+        val doc = Document.blankPixels(count = 8, width = 800.0, height = 560.0, dpi = 150)
+        for (i in 0 until 75) {
+            doc.flow.paragraphs.add(Paragraph(mutableListOf(Run("Study paragraph $i content.", CharStyle.DEFAULT))))
+        }
+        val frame0 = layoutDoc(doc)
+        val anchorIdx = 54
+        val (pageBefore, _) = frame0.placedLineFor(FlowPos(anchorIdx, 0))!!
+        assertTrue(pageBefore >= 4)
+
+        // 1. Insert a 200px tall writing space after paragraph 54
+        val spacer = AnchorEngine.newSpacer(doc.flow.paragraphs[anchorIdx].uid, heightPx = 200.0)
+        doc.anchors.spacers.add(spacer)
+        val stampBeforeResize = AnchorEngine.inlineBlocksStamp(doc)
+        assertTrue(stampBeforeResize != 0L)
+
+        val frame1 = layoutDoc(doc)
+        val slot1 = frame1.inlineSlotFor(spacer.paraUid, spacer.id)
+        assertNotNull("Writing space slot must be laid out", slot1)
+        assertTrue(slot1!!.isSpacer)
+        assertEquals(200.0, slot1.height, 0.5)
+
+        val (belowPage1, lineBelow1) = frame1.placedLineFor(FlowPos(anchorIdx + 1, 0))!!
+        assertTrue(
+            "Text below writing space must be pushed below it",
+            belowPage1 > slot1.page || lineBelow1.top >= slot1.top + slot1.height + FlowLayout.INLINE_BLOCK_PAD_PX - 0.5,
+        )
+
+        // 2. Draw an S Pen derivation stroke inside the writing space -> auto-binds to INLINE_BLOCK with spacer.id
+        val derivation = circleStrokeAround(slot1.left + 80.0, slot1.top + 60.0, 14.0)
+        doc.pages[slot1.page].items.add(derivation)
+        AnchorEngine.bindItems(doc, frame1, listOf(slot1.page to derivation), isMove = false)
+        val dAnchor = doc.anchors[derivation]!!
+        assertEquals(AnchorKind.INLINE_BLOCK, dAnchor.kind)
+        assertEquals(spacer.id, dAnchor.clusterId)
+        assertEquals(spacer.paraUid, dAnchor.paraUid)
+        val dxRel = AnchorEngine.itemOrigin(derivation).x - slot1.left
+        val dyRel = AnchorEngine.itemOrigin(derivation).y - slot1.top
+
+        // 3. Resize spacer from 200px -> 320px -> stamp changes and below paragraph shifts further down
+        doc.anchors.spacers[0] = spacer.copy(heightPx = 320.0)
+        assertTrue(AnchorEngine.inlineBlocksStamp(doc) != stampBeforeResize)
+        val frameResized = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frameResized)
+        val slotResized = frameResized.inlineSlotFor(spacer.paraUid, spacer.id)!!
+        assertEquals(320.0, slotResized.height, 0.5)
+        assertEquals(slotResized.left + dxRel, AnchorEngine.itemOrigin(derivation).x, 0.05)
+        assertEquals(slotResized.top + dyRel, AnchorEngine.itemOrigin(derivation).y, 0.05)
+
+        // 4. Press Enter 16 times back on Page 2 -> spacer AND derivation stroke migrate cleanly across pages!
+        val originBeforeEnter = AnchorEngine.itemOrigin(derivation)
+        val pageBeforeEnter = doc.pages.indexOfFirst { derivation in it.items }
+        val (enterCmd, _) = FlowEditor(doc.flow).replaceRange(FlowRange.caret(FlowPos(12, 0)), "\n".repeat(16))
+        val frameMoved = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frameMoved)
+        val slotMoved = frameMoved.inlineSlotFor(spacer.paraUid, spacer.id)!!
+        val pageAfterEnter = doc.pages.indexOfFirst { derivation in it.items }
+        assertTrue("Writing space must cross onto a later page", slotMoved.page > pageBeforeEnter)
+        assertEquals("Derivation stroke must cross onto the exact same page as its writing space", slotMoved.page, pageAfterEnter)
+        assertEquals(slotMoved.left + dxRel, AnchorEngine.itemOrigin(derivation).x, 0.05)
+        assertEquals(slotMoved.top + dyRel, AnchorEngine.itemOrigin(derivation).y, 0.05)
+
+        // 5. Undo returns spacer & stroke to exact pre-Enter page & coordinates!
+        enterCmd!!.undo()
+        val frameUndo = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frameUndo)
+        assertEquals(pageBeforeEnter, doc.pages.indexOfFirst { derivation in it.items })
+        assertEquals(originBeforeEnter.x, AnchorEngine.itemOrigin(derivation).x, 0.05)
+        assertEquals(originBeforeEnter.y, AnchorEngine.itemOrigin(derivation).y, 0.05)
+
+        // 6. Round-trip persistence through FlowXml + AnchorCodec preserves spacer & stroke anchor!
+        val xmlBytes = FlowXml.write(doc.flow)
+        val anchorBytes = AnchorCodec.write(doc)
+        val reloaded = Document.blankPixels(count = doc.pages.size, width = 800.0, height = 560.0, dpi = 150)
+        FlowXml.readInto(reloaded.flow, xmlBytes)
+        val reloadedStroke = circleStrokeAround(originBeforeEnter.x, originBeforeEnter.y, 14.0)
+        reloaded.pages[pageBeforeEnter].items.add(reloadedStroke)
+        AnchorCodec.readInto(reloaded, anchorBytes)
+        assertEquals(1, reloaded.anchors.spacers.size)
+        assertEquals(spacer.id, reloaded.anchors.spacers[0].id)
+        assertEquals(spacer.paraUid, reloaded.anchors.spacers[0].paraUid)
+        assertEquals(320.0, reloaded.anchors.spacers[0].heightPx, 0.05)
+        assertEquals(doc.anchors[derivation], reloaded.anchors[reloadedStroke])
+
+        // 7. Deleting spacer drops stamp cleanly back to 0L
+        reloaded.anchors.spacers.clear()
+        reloaded.anchors.remove(reloadedStroke)
+        assertEquals(0L, AnchorEngine.inlineBlocksStamp(reloaded))
+    }
 }

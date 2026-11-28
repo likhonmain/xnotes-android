@@ -89,6 +89,7 @@ class FlowEditor(private val flow: TextFlow) {
         // [FORK:anchor] Preserve stable paragraph UID across Enter splits & Backspace merges
         val anchors = flow.anchorRegistry
         val anchorsBefore = if (anchors != null && !anchors.isEmpty) anchors.snapshot() else null
+        val spacersBefore = if (anchors != null && !anchors.isEmpty) anchors.snapshotSpacers() else null
         val pushedWholeParaDown = start.para == end.para && start.offset == 0 && head.isEmpty() && tail.isNotEmpty() && lines.size >= 2
         val newParas = lines.mapIndexedTo(mutableListOf()) { i, line ->
             val runs = mutableListOf<Run>()
@@ -131,7 +132,13 @@ class FlowEditor(private val flow: TextFlow) {
                 pushedWholeParaDown = pushedWholeParaDown,
             )
         ) {
-            com.xnotes.custom.anchor.AnchorSnapshotCommand(anchors, anchorsBefore, anchors.snapshot())
+            com.xnotes.custom.anchor.AnchorSnapshotCommand(
+                anchors,
+                anchorsBefore,
+                anchors.snapshot(),
+                beforeSpacers = spacersBefore,
+                afterSpacers = anchors.snapshotSpacers(),
+            )
         } else {
             null
         }
