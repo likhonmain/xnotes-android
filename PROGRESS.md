@@ -13,7 +13,7 @@
 | **Local Repo Root** | `d:\Antigravity\Xnotes-integration\xnotes-android` |
 | **GitHub Fork (`origin`)** | `https://github.com/likhonmain/xnotes-android` |
 | **Upstream (`upstream`)** | `https://github.com/shardulvs/xnotes-android` (MIT License, v0.9.11 base) |
-| **Branches** | `master` = clean upstream mirror (never edit directly) · `custom/main` = active fork branch |
+| **Branches** | `master` = clean upstream mirror (never edit directly) · `custom/main` = active fork branch · `fix/*` = isolated upstream PR branches off `master` |
 | **App Package / Label** | `com.xnotes.md.debug` / **XNotes MD** (installs side-by-side with official XNotes) |
 | **Local APK Output** | `app/build/outputs/apk/debug/app-debug.apk` |
 | **Auto-Release CI** | `.github/workflows/build-apk-release.yml` — runs unit tests, builds & signs APK with persistent `DEBUG_KEYSTORE_BASE64`, and publishes to [GitHub Releases](https://github.com/likhonmain/xnotes-android/releases) on every push to `custom/main` |
@@ -51,6 +51,9 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
 - **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`.
+- **Prepared Upstream PR Branches (pushed to `origin`, NOT submitted yet — awaiting user confirmation):**
+  - `fix/inline-math-and-flow-layout` (3 commits off `master`: `151038f`, `fb63c60`, `ac3aa85`)
+  - `fix/paper-color-theme-and-canvas-reset` (2 commits off `master`: `d6d25aa`, `22b09c4`)
 
 ---
 
@@ -133,6 +136,20 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `InfiniteEditor.kt` — added `globalPaperOverride`, `defaultPaperColor()`, `backgroundVersion`; fixed stale paper-color leak on canvas switch (`replaceDocument`) and broken "Theme/Default" reset (`setBackground`).
   - `Toolbar.kt`, `InfiniteToolbar.kt` — mounted `NotePageColorButton` and `CanvasPageColorButton` beside the settings gear.
   - `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt` — unified all default-paper previews to `defaultPaperColor()`, wired `StylesPage` to `setAllPagesColor`/`setCurrentPageColor` + auto-select freshly imported templates, and defaulted unchecking "Page colour follows theme" in dark mode to pure White.
+
+### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
+- **Date:** `2026-11-29`
+- **Goal:** Prepare clean, minimal, `CONTRIBUTING.md`-compliant bug-fix branches directly off `upstream/master` (`96357d8`) for the highest-acceptance upstream fixes (zero fork bloat, zero `[FORK:...]` comments, plain imperative commit messages wrapped <= 72 columns, no AI commit trailers), verified with upstream unit tests and Kotlin compilation, pushed to `origin` without submitting upstream yet.
+- **Branch 1 — `fix/inline-math-and-flow-layout`** (3 commits, 7 files, `+199/-19`):
+  - `151038f` — `Set inline formulas in text style with tight inline padding` (`LatexInternals.kt`, `MathRendering.kt`)
+  - `fb63c60` — `Scale list markers to prose ascent on tall math lines` (`FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `FlowPainterTest.kt`)
+  - `ac3aa85` — `Keep headings together and with their first line` (`FlowLayout.kt`, `FlowPaginationTest.kt`)
+  - **Verification:** `:app:compileDebugKotlin` + `:app:testDebugUnitTest --tests "com.xnotes.core.text.*"` PASS (exit 0); full `:app:testDebugUnitTest` 2,675/2,676 PASS (sole failure is pre-existing Windows CRLF checkout check on `AI.md` in `TemplateTest.theBundledAiGuideHoldsTheSpecAndExamplesThatRead`).
+- **Branch 2 — `fix/paper-color-theme-and-canvas-reset`** (2 commits, 2 files, `+50/-15`):
+  - `d6d25aa` — `Reset infinite canvas paper colour when clearing or switching` (`InfiniteEditor.kt`)
+  - `22b09c4` — `Resolve flow ink, code theme and table rules from paper luminance` (`Editor.kt`)
+  - **Verification:** `:app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:testDebugUnitTest --tests "com.xnotes.core.model.*" --tests "com.xnotes.core.text.*" --tests "com.xnotes.ui.*" --tests "com.xnotes.platform.*"` PASS (exit 0).
+- **Status:** Pushed to `origin` only; awaiting user review (Android version confirmation + optional before/after screenshots) before opening PR(s) on `shardulvs/xnotes-android`.
 
 ---
 
