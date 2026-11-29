@@ -179,6 +179,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     var canUndo by mutableStateOf(false)
         private set
 
+    // [FORK:pagecolor] Bumped whenever canvas background or global default paper changes so toolbar swatches recompose
+    var backgroundVersion by mutableStateOf(0)
+        private set
+
     var canRedo by mutableStateOf(false)
         private set
 
@@ -2202,19 +2206,26 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     }
 
     private var palette: Palette? = null
+    // [FORK:pagecolor] Global app-wide page colour preference (null => follow theme paper)
+    private var globalPaperOverride: Rgba? = null
 
-    /** Adopt the chrome's palette, so the paper and the selection accent match the rest of the app. */
-    fun applyPalette(palette: Palette) {
+    /** The default paper colour for canvases without a per-canvas paper override. */
+    fun defaultPaperColor(): Rgba = globalPaperOverride ?: palette?.paper ?: Rgba(255, 255, 255, 255)
+
+    /** Adopt the chrome's palette and global paper override so paper & accents stay unified app-wide. */
+    fun applyPalette(palette: Palette, globalPaper: Rgba? = globalPaperOverride) {
         this.palette = palette
-        view.paperColor = document.background.paperColor ?: palette.paper
+        this.globalPaperOverride = globalPaper
+        view.paperColor = document.background.paperColor ?: defaultPaperColor()
         view.accent = palette.accent
+        backgroundVersion++
         // The pills are meshed in the accent, so a new one means new triangles for each.
         val look = com.xnotes.core.model.AudioLook.current
         if (look != meshedAudioLook) {
             meshedAudioLook = look
             for (item in document.items) if (item is com.xnotes.core.model.AudioItem) pushItem(item)
-            view.publish()
         }
+        view.publish()
     }
 
     /** The look the canvas's pills were last meshed in. */
@@ -2240,7 +2251,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         history.clear()
         interaction.resetGestureState()
         view.background = next.background
-        view.paperColor = next.background.paperColor ?: view.paperColor
+        view.paperColor = next.background.paperColor ?: defaultPaperColor()
+        backgroundVersion++
         rebuildScene()
         appliedInitialView = false
         applyInitialView()
@@ -2336,8 +2348,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     fun setBackground(background: CanvasBackground) {
         document.background = background
         view.background = background
-        view.paperColor = background.paperColor ?: view.paperColor
+        view.paperColor = background.paperColor ?: defaultPaperColor()
+        backgroundVersion++
         markDirty()
+        view.publish()
     }
 
     // --- history ---

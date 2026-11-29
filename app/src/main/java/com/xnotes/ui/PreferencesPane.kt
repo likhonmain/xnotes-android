@@ -377,7 +377,14 @@ fun PreferencesPane(
                 SwatchCircles(editor, SwatchRole.PAPER, prefs.pageColor) { update(prefs.copy(pageColor = it)) }
             }
             CheckRow(stringResource(R.string.pref_page_colour_follows_theme), prefs.pageColor == null) {
-                update(prefs.copy(pageColor = if (it) null else editor.swatches(SwatchRole.PAPER).first()))
+                update(
+                    prefs.copy(
+                        pageColor = if (it) null else com.xnotes.custom.pagecolor.UnifiedPageColor.defaultUnfollowedPaper(
+                            palette.paper,
+                            editor.swatches(SwatchRole.PAPER),
+                        ),
+                    ),
+                )
             }
 
             HorizontalDivider(color = palette.border.toComposeColor())

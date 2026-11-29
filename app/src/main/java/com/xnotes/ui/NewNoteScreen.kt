@@ -282,7 +282,7 @@ internal fun NewNoteScreen(
         val sizeOk = !custom || (cw != null && ch != null)
         val canCreate = !busy && sizeOk
 
-        val look = TemplateLook.of(style, null, palette.paper)
+        val look = TemplateLook.of(style, null, prefs.pageColor ?: palette.paper)
         // A cover draws in its own colours, on the pages' paper unless it has its own.
         val coverPaper = coverStyle.pageColor ?: look.paper
         val pageKey = style.template ?: PageTemplates.NONE

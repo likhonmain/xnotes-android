@@ -107,7 +107,7 @@ private fun CanvasHome(editor: InfiniteEditor, fullscreen: Boolean, onToggleFull
     PanelCard(padding = PaddingValues(0.dp)) {
         val bg = editor.document.background
         NavRow(stringResource(R.string.title_styles), stringResource(patternLabel(bg.pattern)), onClick = { go(CanvasPage.STYLES) }) {
-            val paper = (bg.paperColor?.toComposeColor() ?: LocalPalette.current.paper.toComposeColor())
+            val paper = (bg.paperColor ?: editor.defaultPaperColor()).toComposeColor()
             val ink = bg.patternColor.toComposeColor()
             val edge = LocalPalette.current.border.toComposeColor()
             Canvas(Modifier.size(32.dp, 42.dp)) {
@@ -188,7 +188,7 @@ private fun CanvasStylesPage(editor: InfiniteEditor, onBack: () -> Unit) {
     PanelCaption(stringResource(R.string.caption_pattern))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (p in PagePattern.entries) {
-            PatternCard(p, background, p == background.pattern, Modifier.weight(1f)) { apply(background.copy(pattern = p)) }
+            PatternCard(p, background, editor.defaultPaperColor(), p == background.pattern, Modifier.weight(1f)) { apply(background.copy(pattern = p)) }
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -225,10 +225,10 @@ private fun CanvasStylesPage(editor: InfiniteEditor, onBack: () -> Unit) {
 
 /** A pattern drawn on the canvas's paper, filled while chosen. */
 @Composable
-private fun PatternCard(p: PagePattern, bg: CanvasBackground, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun PatternCard(p: PagePattern, bg: CanvasBackground, defaultPaper: com.xnotes.core.model.Rgba, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.medium
-    val paper = bg.paperColor?.toComposeColor() ?: palette.paper.toComposeColor()
+    val paper = (bg.paperColor ?: defaultPaper).toComposeColor()
     // The swatch shows the ruling plainly, whatever opacity the canvas uses.
     val ink = bg.patternColor.copy(a = maxOf(bg.patternColor.a, 150)).toComposeColor()
     Column(

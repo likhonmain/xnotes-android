@@ -323,7 +323,7 @@ private fun currentPageLook(editor: Editor): PageLook {
     val key = page.template ?: doc.template ?: PageTemplates.NONE
     val t = if (key == PageTemplates.NONE) null else editor.templateFor(key)
     val lower = doc.takeIf { (it.template ?: PageTemplates.NONE) == key }
-    val look = TemplateLook.of(page, lower, LocalPalette.current.paper, below = doc)
+    val look = TemplateLook.of(page, lower, editor.defaultPaperColor(), below = doc)
     val drawing = if (t != null) TemplateDrawing.of(t, page.settings, lower?.settings, look.paper, editor.documentDpi)
     else TemplateDrawing(look, com.xnotes.core.template.TemplateValues(emptyMap(), emptyMap()))
     return PageLook(key, t, drawing)
@@ -485,7 +485,18 @@ private fun StylesState.view(editor: Editor, defaultPaper: Rgba): StylesView {
 private fun StylesPage(editor: Editor, s: StylesState, onImportTemplate: () -> Unit, onBack: () -> Unit, onCustomize: () -> Unit) {
     val palette = LocalPalette.current
     val style = s.style
-    val v = s.view(editor, palette.paper)
+    val v = s.view(editor, editor.defaultPaperColor())
+    // [FORK:pagecolor] Automatically select a freshly imported custom template right after import finishes
+    var handledAdopt by remember { mutableStateOf(editor.adoptedTemplate) }
+    val adopted = editor.adoptedTemplate
+    LaunchedEffect(adopted) {
+        if (adopted != null && adopted != handledAdopt) {
+            handledAdopt = adopted
+            if (editor.templateChoices().any { it.key == adopted }) {
+                s.pick(editor, adopted)
+            }
+        }
+    }
     fun drawing(e: com.xnotes.platform.TemplateLibrary.Entry): TemplateDrawing {
         val kept = if (s.tab == 0) s.memory.recall(null, e.key) else editor.currentPage?.let { s.memory.recall(it, e.key) }
         return TemplateDrawing.inStrip(e, style, v.shownKey, kept, s.docStyle.takeIf { s.tab == 1 }, v.look.paper, editor.documentDpi)
@@ -496,7 +507,15 @@ private fun StylesPage(editor: Editor, s: StylesState, onImportTemplate: () -> U
 
     Spacer(Modifier.height(12.dp))
     MenuCard(listOf {
-        ColourRow(stringResource(R.string.caption_page_colour), style.pageColor, v.look.paper, editor, SwatchRole.PAPER) { s.apply(editor, style.copy(pageColor = it)) }
+        ColourRow(stringResource(R.string.caption_page_colour), style.pageColor, v.look.paper, editor, SwatchRole.PAPER) { picked ->
+            if (s.tab == 0) {
+                editor.setAllPagesColor(picked)
+                s.synced(editor)
+            } else {
+                editor.setCurrentPageColor(picked)
+                s.synced(editor)
+            }
+        }
     })
 
     Spacer(Modifier.height(16.dp))

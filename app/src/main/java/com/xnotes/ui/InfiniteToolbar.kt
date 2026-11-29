@@ -172,6 +172,8 @@ fun InfiniteToolbar(
             }
         }
         if (sections.isNotEmpty()) Separator()
+        // [FORK:pagecolor] Direct 1-tap canvas paper colour switcher on the canvas toolbar
+        CanvasPageColorButton(editor)
         CanvasSettingsButton(editor, fullscreen, onToggleFullscreen)
 
         if (!LocalBar.current.vertical) editor.renderFailure?.let {

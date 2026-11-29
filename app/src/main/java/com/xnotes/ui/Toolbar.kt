@@ -153,6 +153,8 @@ fun Toolbar(
             }
         }
         if (editor.toolbarLayout.visibleSections.isNotEmpty()) Separator()
+        // [FORK:pagecolor] Direct 1-tap All-Pages / This-Page colour switcher on the note toolbar
+        NotePageColorButton(editor)
         NoteSettingsButton(editor, fullscreen, onToggleFullscreen, onImportTemplate)
     }
 

@@ -248,11 +248,11 @@ object TemplateLibrary {
     }
 
     /**
-     * Write a one-picture package of [kind] from [image], the picture filling the page (`fit:
-     * "cover"`). PNG, JPEG and WebP are kept as they are; anything else, a picture turned by its
+     * Write a one-picture package of [kind] from [image], the picture filling the page ([fit],
+     * default `"cover"`). PNG, JPEG and WebP are kept as they are; anything else, a picture turned by its
      * EXIF data, or one longer than the spec's 8192 px is decoded and saved again upright. IO.
      */
-    fun packageFromImage(image: File, kind: TemplateKind, name: String): File {
+    fun packageFromImage(image: File, kind: TemplateKind, name: String, fit: String = "cover"): File {
         val dir = cacheDir ?: throw TemplateFormatException("template storage is unavailable")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(image.path, bounds)
@@ -297,7 +297,7 @@ object TemplateLibrary {
             |  "name": ${org.json.JSONObject.quote(name.ifBlank { "Picture" })},
             |  "kind": "${if (kind == TemplateKind.COVER) "cover" else "page"}",
             |  "items": [
-            |    { "type": "image", "src": "$src", "fit": "cover" }
+            |    { "type": "image", "src": "$src", "fit": "$fit" }
             |  ]
             |}
             |""".trimMargin()
@@ -308,6 +308,47 @@ object TemplateLibrary {
             if (picture !== image) picture.delete()
         }
         return out
+    }
+
+    /**
+     * [FORK:pagecolor] Renders page 1 of a PDF file at crisp high resolution (original colours, no
+     * dark-mode inversion) and packages it into a native `.xtemplate` ZIP so users can import any
+     * PDF notebook sheet directly as a custom page/cover template. IO.
+     */
+    fun packageFromPdf(pdfFile: File, kind: TemplateKind, name: String): File {
+        val dir = cacheDir ?: throw TemplateFormatException("template storage is unavailable")
+        val src = PdfSource.open(pdfFile)
+        try {
+            if (src.pageCount <= 0) {
+                throw TemplateFormatException("could not read PDF pages")
+            }
+            val (wPts, hPts) = src.pageSizePoints(0)
+                ?: throw TemplateFormatException("could not read PDF page size")
+            if (wPts <= 0f || hPts <= 0f) {
+                throw TemplateFormatException("PDF page has invalid dimensions")
+            }
+            val longSidePx = 2400.0
+            val scale = longSidePx / maxOf(wPts.toDouble(), hPts.toDouble())
+            val wPx = (wPts * scale).toInt().coerceIn(64, MAX_PICTURE_SIDE)
+            val hPx = (hPts * scale).toInt().coerceIn(64, MAX_PICTURE_SIDE)
+            val rendered = src.renderPage(0, wPx, hPx, filter = com.xnotes.canvas.PdfPageFilter.NONE)
+                ?: throw TemplateFormatException("could not render PDF page")
+            val png = File.createTempFile("pdftpl", ".png", dir)
+            try {
+                FileOutputStream(png).use { out ->
+                    rendered.bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                rendered.recycle()
+                // Page templates use "stretch" so headers and edge-to-edge margin lines are never cropped;
+                // covers keep "cover" so artwork stays proportional.
+                val fit = if (kind == TemplateKind.COVER) "cover" else "stretch"
+                return packageFromImage(png, kind, name.ifBlank { "PDF Template" }, fit = fit)
+            } finally {
+                png.delete()
+            }
+        } finally {
+            src.close()
+        }
     }
 
     /** [file] read as a template entry; a package is kept, or [move]d, into the cache under its key. */

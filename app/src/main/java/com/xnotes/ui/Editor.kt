@@ -681,8 +681,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     var zoomLocked by mutableStateOf(false)
         private set
 
-    /** Whether [viewDefaults] is the dark and OLED set rather than the light one. */
-    var viewDefaultsDark by mutableStateOf(resolvedAppearance(settings.prefs) != "light")
+    /** Whether [viewDefaults] is the dark and OLED set rather than the light one (driven by effective default paper). */
+    var viewDefaultsDark by mutableStateOf(
+        com.xnotes.custom.pagecolor.UnifiedPageColor.shouldUseDarkViewDefaults(settings.prefs.pageColor, palette.paper),
+    )
         private set
 
     /** The theme's global View-menu defaults every note without overrides follows (persisted in settings.json). */
@@ -861,7 +863,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     val infinite: InfiniteEditor
         get() = infiniteOrNull ?: InfiniteEditor(appContext).also {
             infiniteOrNull = it
-            it.applyPalette(palette)
+            it.applyPalette(palette, settings.prefs.pageColor)
             // Both editors write inserted images into the same purged-on-launch temp dir.
             it.imageDir = imageDir
             it.onMessage = { m, action -> say(m, action) }
@@ -1514,7 +1516,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         state, pdfTexts, frame = { publishedFlow?.frame }, onViewChanged = { refreshView() }, requestRender = { onRender() },
     ).also { controller.searchTints = it }
 
-    private val markupOverlay = com.xnotes.canvas.MarkupOverlay(state) { pdfPageFilter() }.also { controller.markupOverlay = it }
+    private val markupOverlay = com.xnotes.canvas.MarkupOverlay(state) {
+        currentPage?.let { pdfPageFilterForPage(state.document, it) } ?: pdfPageFilter()
+    }.also { controller.markupOverlay = it }
 
     private val noteIcons = com.xnotes.canvas.NoteIcons(state).also { controller.noteIcons = it }
 
@@ -2619,7 +2623,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 // A point is dpi/72 content px, not a fit to the paper: older imports stored whole
                 // points, so their PDF runs past the paper by under a point, cropped as before.
                 val pxPerPt = res * state.document.dpi / 72.0
-                src.renderRegion(pi, pxPerPt, rx, ry, rw, rh, pdfPageFilter(), markups)?.let { bg ->
+                src.renderRegion(pi, pxPerPt, rx, ry, rw, rh, pdfPageFilterForPage(state.document, page), markups)?.let { bg ->
                     // Where those whole pixels lie: drawn there, two slices of a page meet with no seam.
                     val at = Rect(rx / res, ry / res, rw / res, rh / res)
                     if (banded) {
@@ -3594,7 +3598,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // Boxes following the theme take its text colour afresh.
         for (page in state.document.pages) for (item in page.items) if (item is TextItem) item.reflow()
         com.xnotes.core.model.AudioLook.current = palette.audioLook()
-        infiniteOrNull?.applyPalette(palette)
+        infiniteOrNull?.applyPalette(palette, p.pageColor)
         infiniteOrNull?.applyInputPrefs(
             p.fingerDraws,
             if (p.penButtonTool == "none") null else (Tool.fromId(p.penButtonTool) ?: Tool.ERASER),
@@ -3605,8 +3609,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // Both surfaces' pads: the switch is about the device, not about one of them.
         pad.frontBuffering = !p.disableFrontBuffering
         infiniteOrNull?.pad?.frontBuffering = !p.disableFrontBuffering
-        state.pageColorOverride = if (p.defaultTemplate == "color") p.pageColor else null
-        useViewDefaultsFor(dark = resolvedAppearance(p) != "light")
+        // [FORK:pagecolor] Always honour explicit global page colour and align PDF View defaults with paper luminance
+        state.pageColorOverride = p.pageColor
+        useViewDefaultsFor(dark = com.xnotes.custom.pagecolor.UnifiedPageColor.shouldUseDarkViewDefaults(p.pageColor, palette.paper))
         useThumbnailTheme()
         controller.fingerDraws = p.fingerDraws
         controller.zoomLockPan = p.zoomLockPan
@@ -3722,12 +3727,17 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /** Apply edited preferences live and persist (used by the Preferences dialog). */
     fun applyPreferences(p: Preferences) {
         val marginChanged = p.sideMargin != settings.prefs.sideMargin
+        val pageColorChanged = p.pageColor != settings.prefs.pageColor
         settings = settings.copy(prefs = p)
         for (editor in listOfNotNull(this, sibling)) {
             editor.fullscreen = p.startFullscreen ?: !editor.deviceHasDisplayCutout
             editor.applyPagePrefsToState(p)
             editor.republishFlow(invalidate = true)
             editor.state.invalidateAllCaches()
+            if (pageColorChanged) {
+                if (editor.evictPdfPageThumbnails()) editor.pdfThumbTick++
+                editor.currentUri?.let { editor.invalidateThumb(it) }
+            }
             if (marginChanged) {
                 if (editor.state.fitHeightActive) editor.state.fitHeight() else editor.state.fitWidth()
             }
@@ -4079,6 +4089,64 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         return doc
     }
 
+    /** The app-wide default paper colour (global preference over theme paper). */
+    fun defaultPaperColor(): Rgba = state.pageColorOverride ?: state.palette.paper
+
+    /** The current page's live resolved paper colour. */
+    fun currentPagePaperColor(): Rgba = currentPage?.let { state.paperColor(it) } ?: defaultPaperColor()
+
+    /**
+     * [FORK:pagecolor] Unified "All Pages" colour setter: sets the document's page colour and clears
+     * any stale per-page colour overrides so every page (including PDF pages) switches together
+     * while preserving per-page templates/rulings.
+     */
+    fun setAllPagesColor(color: Rgba?) {
+        val doc = state.document
+        val prev = doc.style
+        val next = prev.copy(pageColor = color)
+        var clearedAny = false
+        for (p in doc.pages) {
+            if (p.style.pageColor != null) {
+                p.style = p.style.copy(pageColor = null)
+                clearedAny = true
+            }
+        }
+        val clearedPdfFilter = if (doc.pdfFile != null && color != null) clearPdfColorFilterOverrides() else false
+        if (prev == next && !clearedAny && !clearedPdfFilter) return
+        doc.style = next
+        applyStyleChange(prev, next, doc.pages.toList(), forceColorRefresh = clearedAny || clearedPdfFilter)
+    }
+
+    /**
+     * [FORK:pagecolor] Unified "This Page" colour setter: changes only the current page's colour
+     * (works on both regular pages and individual imported PDF pages).
+     */
+    fun setCurrentPageColor(color: Rgba?) {
+        val page = currentPage ?: return
+        val prev = page.style
+        val next = prev.copy(pageColor = color)
+        val clearedPdfFilter = if (page.pdfPage != null && color != null) clearPdfColorFilterOverrides() else false
+        if (prev == next && !clearedPdfFilter) return
+        page.style = next
+        applyStyleChange(prev, next, listOf(page), forceColorRefresh = clearedPdfFilter)
+    }
+
+    /** Clears manual PDF colour-filter overrides when the user picks an explicit page colour. */
+    private fun clearPdfColorFilterOverrides(): Boolean {
+        if (!com.xnotes.custom.pagecolor.UnifiedPageColor.hasExplicitColorFilters(viewOverrides)) return false
+        updateViewOverrides(
+            viewOverrides.copy(
+                contrast = null,
+                invert = null,
+                brightness = null,
+                sepia = null,
+                multiply = null,
+                screen = null,
+            ),
+        )
+        return true
+    }
+
     /** Replace the document-wide ("All Pages") style override, and with it the own styles in [pages]. */
     fun setDocumentStyle(style: PageStyle, pages: Map<Page, PageStyle> = emptyMap()) {
         val prev = state.document.style
@@ -4173,21 +4241,29 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * onto the undo stack. The paper colour is filled live each frame, so a colour-only change just
      * repaints; a ruling change ([pages] are the pages it may affect) rebuilds their background caches.
      */
-    private fun applyStyleChange(prev: PageStyle, next: PageStyle, pages: List<Page>) {
+    private fun applyStyleChange(prev: PageStyle, next: PageStyle, pages: List<Page>, forceColorRefresh: Boolean = false) {
         val rulingChanged = prev.template != next.template ||
             prev.patternColor != next.patternColor ||
             prev.spacing != next.spacing ||
             prev.accentColor != next.accentColor ||
             prev.params != next.params ||
             prev.colors != next.colors
-        if (rulingChanged) {
+        val colorChanged = prev.pageColor != next.pageColor || forceColorRefresh
+        val pdfAffected = colorChanged && pages.any { it.pdfPage != null }
+        if (rulingChanged || pdfAffected) {
             if (pages.size == 1) state.invalidateBackground(pages[0]) else state.invalidateAllBackgrounds()
-        } else {
+        }
+        if (colorChanged || !rulingChanged) {
             state.invalidatePaper()
         }
-        // [FORK:markdown] Re-evaluate paper-contrast default text colour when paper colour changes
-        if (prev.pageColor != next.pageColor && !state.document.flow.isEmpty) {
-            republishFlow(invalidate = true)
+        if (colorChanged) {
+            synchronized(pageThumbs) { pages.forEach { pageThumbs.remove(it) } }
+            pdfThumbTick++
+            currentUri?.let { invalidateThumb(it) }
+            // [FORK:markdown] Re-evaluate paper-contrast default text colour when paper colour changes
+            if (!state.document.flow.isEmpty) {
+                republishFlow(invalidate = true)
+            }
         }
         state.document.dirty = true
         refreshContent()
@@ -5099,7 +5175,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // and only as far as this page, so a tile never sets the formulas further on.
         PageLayers.paint(itemsSnapshot(page), {
             if (!doc.flow.isEmpty) {
-                val frame = themedFlowLayout(doc.flow)
+                val frame = themedFlowLayout(doc.flow, doc)
                     .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, throughPage = index, firstPage = flowStart(doc))
                 FlowPainter.paintPage(r, frame, index, Rect(0.0, 0.0, page.width, page.height))
             }
@@ -5130,7 +5206,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val w = wPx.coerceAtLeast(1)
         val h = hPx.coerceAtLeast(1)
         val surface = com.xnotes.platform.AndroidRasterSurface.create(w, h)
-        surface.fill(doc.background.paperColor ?: state.palette.paper)
+        surface.fill(doc.background.paperColor ?: defaultPaperColor())
         val bounds = doc.contentBounds()
         if (bounds != null && bounds.w > 0.0 && bounds.h > 0.0) {
             val r = surface.renderer()
@@ -5232,8 +5308,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 doc.created?.let { createdStore.put(documentKey(uri), it) }
                 if (key != uri) countPages(uri, doc, modified)
                 try {
-                    val vs = viewSettingsFor(uri)
-                    renderDocThumbnailSquare(doc, tilePx, pdfPageFilterFor(vs), vs.rotation)?.also { thumbCache.store(key, it, generation) } ?: return@withContext null
+                    val overrides = viewOverridesFor(uri)
+                    val vs = overrides.resolve(viewDefaults)
+                    val filter = doc.pages.firstOrNull()?.let { pdfPageFilterForPage(doc, it, vs, overrides) } ?: pdfPageFilterFor(vs)
+                    renderDocThumbnailSquare(doc, tilePx, filter, vs.rotation)?.also { thumbCache.store(key, it, generation) } ?: return@withContext null
                 } finally {
                     doc.pdfFile?.delete() // transient doc loaded just for a thumbnail; drop its extracts
                     deleteImageTemps(doc)
@@ -5306,8 +5384,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 } else {
                     val doc = runCatching { readStoredNote(uri, name) }.getOrNull() ?: return@withContext null
                     try {
-                        val vs = viewSettingsFor(uri)
-                        renderDocPage(doc, 0, pageThumbPx, pdfPageFilterFor(vs), vs.rotation)
+                        val overrides = viewOverridesFor(uri)
+                        val vs = overrides.resolve(viewDefaults)
+                        val filter = doc.pages.firstOrNull()?.let { pdfPageFilterForPage(doc, it, vs, overrides) } ?: pdfPageFilterFor(vs)
+                        renderDocPage(doc, 0, pageThumbPx, filter, vs.rotation)
                     } finally {
                         doc.pdfFile?.delete()
                         deleteImageTemps(doc)
@@ -5326,10 +5406,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         return withContext(thumbDispatcher) {
             val doc = runCatching { readStoredNote(uri, name) }.getOrNull() ?: return@withContext emptyList()
             try {
-                val vs = viewSettingsFor(uri)
-                val filter = pdfPageFilterFor(vs)
+                val overrides = viewOverridesFor(uri)
+                val vs = overrides.resolve(viewDefaults)
                 (0 until minOf(max, doc.pages.size)).mapNotNull { i ->
                     if (!isActive || !isCurrentThumbnail(generation)) return@withContext emptyList()
+                    val filter = doc.pages.getOrNull(i)?.let { pdfPageFilterForPage(doc, it, vs, overrides) } ?: pdfPageFilterFor(vs)
                     runCatching { renderDocPage(doc, i, heightPx, filter, vs.rotation) }.getOrNull()?.asImageBitmap()
                 }.takeIf { isActive && isCurrentThumbnail(generation) } ?: emptyList()
             } finally {
@@ -5376,7 +5457,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // A PDF's tile is asked for by the file's modified time, which the save just made has set.
         val key = thumbKey(uri, doc.displayName, knownStamps[uri]?.modified ?: -1L)
         // The closing note's own filter + rotation, captured before any swap.
-        val filter = pdfPageFilter()
+        val filter = doc.pages.firstOrNull()?.let { pdfPageFilterForPage(doc, it) } ?: pdfPageFilter()
         val rotation = viewSettings.rotation
         withContext(thumbDispatcher) {
             if (state.document !== doc) return@withContext // a new note was opened; don't cache stale pixels
@@ -7314,6 +7395,26 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /** The open note's PDF colour filter (its resolved View-menu settings). */
     private fun pdfPageFilter(): com.xnotes.canvas.PdfPageFilter = pdfPageFilterFor(viewSettings)
 
+    /** [FORK:pagecolor] Unified per-page PDF filter combining page/doc/global paper colour with View settings. */
+    private fun pdfPageFilterForPage(
+        doc: Document,
+        page: Page,
+        vs: com.xnotes.canvas.ViewSettings = viewSettings,
+        overrides: com.xnotes.canvas.ViewOverrides = viewOverrides,
+    ): com.xnotes.canvas.PdfPageFilter =
+        com.xnotes.custom.pagecolor.UnifiedPageColor.effectivePdfFilterForPage(
+            page = page,
+            doc = doc,
+            globalPageColor = state.pageColorOverride,
+            viewSettings = vs,
+            viewOverrides = overrides,
+        )
+
+    private fun viewOverridesFor(uri: String?): com.xnotes.canvas.ViewOverrides = when {
+        uri != null && uri == currentUri -> viewOverrides
+        else -> viewKey(uri)?.let { viewStates.get(it)?.overrides } ?: com.xnotes.canvas.ViewOverrides()
+    }
+
     private fun pdfPageFilterFor(vs: com.xnotes.canvas.ViewSettings): com.xnotes.canvas.PdfPageFilter =
         com.xnotes.canvas.PdfPageFilter.of(
             vs.contrast, vs.invert, vs.brightness, vs.sepia, vs.multiply, vs.screen,
@@ -8106,7 +8207,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         try {
             com.xnotes.platform.CanvasPdfExporter.export(
                 appContext, doc, out,
-                doc.background.paperColor ?: state.palette.paper,
+                doc.background.paperColor ?: defaultPaperColor(),
                 onProgress, isCancelled,
                 title = title.ifEmpty { doc.title },
             )
@@ -10527,33 +10628,71 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         fontsChanged()
     }
 
-    /** Adopt the template file at [uri], plain or packaged, reporting the outcome as a message. */
-    fun importTemplate(uri: android.net.Uri) {
+    /**
+     * Adopt the template file at [uri] — supports native `.xtemplate` (plain JSON or ZIP package),
+     * PDF documents (renders page 1 at high resolution into a custom template), and raster images
+     * (PNG/JPEG/WebP), reporting the outcome as a message.
+     */
+    fun importTemplate(
+        uri: android.net.Uri,
+        kind: com.xnotes.core.template.TemplateKind = com.xnotes.core.template.TemplateKind.PAGE,
+    ) {
         val name = runCatching {
             appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         }.getOrNull()?.let { com.xnotes.core.util.Paths.stem(it) }
         adoptTemplate {
-            val tmp = java.io.File.createTempFile("imp", ".xtemplate", appContext.cacheDir)
+            val tmp = java.io.File.createTempFile("imp", ".bin", appContext.cacheDir)
             try {
                 val input = appContext.contentResolver.openInputStream(uri)
                     ?: throw com.xnotes.format.TemplateFormatException(appContext.getString(R.string.err_read_file))
+                val head = ByteArray(16)
+                var headLen = 0
+                var total = 0L
+                val maxSourceBytes = 32L shl 20
                 input.use { src ->
                     java.io.FileOutputStream(tmp).use { out ->
                         val buf = ByteArray(64 * 1024)
-                        var total = 0L
                         while (true) {
                             val n = src.read(buf)
                             if (n < 0) break
+                            if (headLen < head.size) {
+                                val take = minOf(n, head.size - headLen)
+                                System.arraycopy(buf, 0, head, headLen, take)
+                                headLen += take
+                            }
                             total += n
-                            if (total > com.xnotes.format.TemplatePackage.MAX_BYTES) {
-                                throw com.xnotes.format.TemplateFormatException("template package is larger than 16 MiB")
+                            if (total > maxSourceBytes) {
+                                throw com.xnotes.format.TemplateFormatException("template file is larger than 32 MiB")
                             }
                             out.write(buf, 0, n)
                         }
                     }
                 }
-                TemplateLibrary.import(tmp, name)
+                when {
+                    com.xnotes.custom.pagecolor.UnifiedPageColor.isPdfMagic(head, headLen) -> {
+                        val pkg = TemplateLibrary.packageFromPdf(tmp, kind, name ?: "PDF Template")
+                        try {
+                            TemplateLibrary.import(pkg, name)
+                        } finally {
+                            pkg.delete()
+                        }
+                    }
+                    com.xnotes.custom.pagecolor.UnifiedPageColor.isRasterImageMagic(head, headLen) -> {
+                        val pkg = TemplateLibrary.packageFromImage(tmp, kind, name ?: "Image Template", fit = if (kind == com.xnotes.core.template.TemplateKind.COVER) "cover" else "stretch")
+                        try {
+                            TemplateLibrary.import(pkg, name)
+                        } finally {
+                            pkg.delete()
+                        }
+                    }
+                    else -> {
+                        if (total > com.xnotes.format.TemplatePackage.MAX_BYTES) {
+                            throw com.xnotes.format.TemplateFormatException("template package is larger than 16 MiB")
+                        }
+                        TemplateLibrary.import(tmp, name)
+                    }
+                }
             } finally {
                 tmp.delete()
             }

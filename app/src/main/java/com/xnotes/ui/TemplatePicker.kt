@@ -356,7 +356,7 @@ internal class TemplateDrawing(val look: TemplateLook, val values: TemplateValue
 /** Keeps the Styles popup's thumbnails drawn for the open note, again after each close. */
 @Composable
 internal fun PrewarmTemplateThumbs(editor: Editor, popupOpen: Boolean) {
-    val defaultPaper = LocalPalette.current.paper
+    val defaultPaper = editor.defaultPaperColor()
     val wPx = thumbPx(GRID_THUMB_W)
     val version = TemplateLibraryUi.version
     LaunchedEffect(popupOpen, editor.noteOpen, editor.title, editor.pageIndex, version, defaultPaper, wPx) {
