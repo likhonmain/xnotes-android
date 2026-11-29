@@ -108,6 +108,8 @@ internal class EntryActions(
     val share: (BrowseEntry) -> Unit,
     val saveCopy: (BrowseEntry) -> Unit,
     val exportPdf: (BrowseEntry) -> Unit,
+    // [FORK:export] Selective page & format export callback for overflow menu
+    val selectiveExport: (BrowseEntry) -> Unit = {},
     val convert: (BrowseEntry) -> Unit,
     val preview: (BrowseEntry) -> Unit,
 )
@@ -319,6 +321,7 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onShare = if (e.isDir) null else ({ m.share(e) }),
         onSaveCopy = { m.saveCopy(e) },
         onExportPdf = { m.exportPdf(e) },
+        onSelectiveExport = { m.selectiveExport(e) },
         convertLabel = convertLabel(e),
         onConvert = { m.convert(e) },
         onColor = { c -> m.color(e, c) },

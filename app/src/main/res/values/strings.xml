@@ -886,6 +886,25 @@
     <string name="err_export_markdown">Could not export Markdown</string>
     <string name="insert_writing_space">Insert writing space</string>
     <string name="writing_space">Writing space</string>
+    <!-- [FORK:export] Selective export (PDF / Image) UI strings -->
+    <string name="export_selectively">Export selectively…</string>
+    <string name="export_selectively_short">Selective export</string>
+    <string name="export_selectively_subtitle">PDF or image</string>
+    <string name="selective_export_title">Export</string>
+    <string name="selective_export_select_pages">Select pages</string>
+    <string name="selective_export_preview">Preview</string>
+    <string name="selective_export_deselect_all">Deselect all</string>
+    <string name="selective_export_range_hint">Enter page range to export, e.g. 2-5, 8</string>
+    <string name="selective_export_as">Export as</string>
+    <string name="selective_export_format_image">Image</string>
+    <string name="selective_export_confirm">Export</string>
+    <string name="selective_export_confirm_count">Export (%1$d)</string>
+    <string name="selective_export_loading">Loading pages…</string>
+    <string name="exporting_images">Exporting images…</string>
+    <string name="err_selective_export_load">Could not open this file for export.</string>
+    <string name="selective_export_err_range">Enter pages between 1 and %1$d.</string>
+    <string name="selective_export_err_reversed">Range \"%1$s\" must go from lower to higher page.</string>
+    <string name="selective_export_err_syntax">Invalid page range. Use e.g. 2-5, 8.</string>
 
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>

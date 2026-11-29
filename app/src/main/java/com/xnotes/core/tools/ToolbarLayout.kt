@@ -39,7 +39,9 @@ enum class ToolbarItem(val id: String) {
     COLORS("colors"),
 
     /** Notes only: opens and closes room on a page. Last, so a stored bar missing older items too still gets it right after the lasso. */
-    INSERT_SPACE("insert_space");
+    INSERT_SPACE("insert_space"),
+    // [FORK:export] Customizable selective export (PDF / Image) button for both notes and canvases
+    EXPORT("export");
 
     companion object {
         fun fromId(id: String?): ToolbarItem? = entries.firstOrNull { it.id == id }
@@ -143,6 +145,8 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
             ToolbarItem.TAPE to ToolbarItem.WAND,
             ToolbarItem.INSERT_SPACE to ToolbarItem.LASSO,
             ToolbarItem.MARKUP to ToolbarItem.TEXT_BOX,
+            // [FORK:export] Slot selective export beside Insert in stored layouts
+            ToolbarItem.EXPORT to ToolbarItem.IMAGE,
         )
 
         /**
@@ -156,7 +160,8 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
             ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE,
-            ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO,
+            // [FORK:export] Include selective export on canvas toolbars too
+            ToolbarItem.IMAGE, ToolbarItem.EXPORT, ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO,
         )
 
         /** Everything the paged bar can hold: the whole enum. Page, zoom and view settings live behind the gear on both bars. */
@@ -172,7 +177,8 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
             ),
             listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
-            listOf(ToolbarItem.IMAGE),
+            // [FORK:export] Place selective export beside Insert by default (customizable in Preferences -> Toolbar)
+            listOf(ToolbarItem.IMAGE, ToolbarItem.EXPORT),
             listOf(ToolbarItem.COLORS),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
         )
@@ -186,7 +192,8 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
             ),
             listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE),
-            listOf(ToolbarItem.IMAGE),
+            // [FORK:export] Place selective export beside Insert on canvas bar too
+            listOf(ToolbarItem.IMAGE, ToolbarItem.EXPORT),
             listOf(ToolbarItem.COLORS),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
         )

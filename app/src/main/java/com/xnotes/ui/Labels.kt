@@ -106,6 +106,8 @@ val ToolbarItem.labelRes: Int
         ToolbarItem.UNDO -> R.string.undo
         ToolbarItem.REDO -> R.string.redo
         ToolbarItem.COLORS -> R.string.toolbar_colours
+        // [FORK:export] Selective export toolbar chip label
+        ToolbarItem.EXPORT -> R.string.export_selectively_short
     }
 
 @get:StringRes

@@ -1,6 +1,7 @@
 package com.xnotes.ui
 
 import com.xnotes.ui.theme.audioLook
+import com.xnotes.core.infinite.isFinite
 import com.xnotes.core.model.forExport
 import android.content.Context
 import android.util.LruCache
@@ -4518,11 +4519,31 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val items = itemsSnapshot(page).let { if (forExport) it.forExport() else it }
         val under = PageLayers.underText(items)
         for (i in 0 until under) items[i].paint(r)
-        state.paintFlow?.invoke(page, r, cover)
-        (r as? com.xnotes.platform.AndroidRenderer)?.let { ar ->
-            ar.mathPace = com.xnotes.platform.MathRendering.Pace.STILL
-            state.paintMath?.invoke(page, ar, cover)
-            if (ar.standIns > 0) thumbsAwaitMath = true
+        if (forExport) {
+            // [FORK:export] Render flow without screen-only chrome (writing-space borders / page-break badges)
+            // and block synchronously on every LaTeX formula so exported PNGs never show placeholder stand-ins.
+            (r as? com.xnotes.platform.AndroidRenderer)?.mathPace = com.xnotes.platform.MathRendering.Pace.WAIT
+            if (!state.document.flow.isEmpty) {
+                val pf = publishedFlow
+                val idx = pf?.indexOf?.get(page)
+                if (pf != null && idx != null && !pf.frame.hasPendingMath) {
+                    FlowPainter.paintPage(r, pf.frame, idx, cover, math = true, chrome = false)
+                } else {
+                    val pageIdx = state.document.pages.indexOfFirst { it === page }
+                    if (pageIdx >= 0) {
+                        val frame = themedFlowLayout(state.document.flow, state.document)
+                            .layout(state.document.flow, state.document.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, state.document.dpi, throughPage = pageIdx, firstPage = flowStart(state.document))
+                        FlowPainter.paintPage(r, frame, pageIdx, cover, math = true, chrome = false)
+                    }
+                }
+            }
+        } else {
+            state.paintFlow?.invoke(page, r, cover)
+            (r as? com.xnotes.platform.AndroidRenderer)?.let { ar ->
+                ar.mathPace = com.xnotes.platform.MathRendering.Pace.STILL
+                state.paintMath?.invoke(page, ar, cover)
+                if (ar.standIns > 0) thumbsAwaitMath = true
+            }
         }
         for (i in under until items.size) {
             if (!active()) return null
@@ -9395,6 +9416,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val sub = Document(dpi = state.document.dpi, pdfFile = state.document.pdfFile)
         sub.pages.addAll(pages) // share the page objects; export only reads them
         sub.style = state.document.style // carry the note's "all pages" style into the subset export
+        // [FORK:export] Carry document-wide margins into subset PDF exports too
+        sub.margins = state.document.margins
         sub.templates = state.document.templates
         sub.templatePackages = state.document.templatePackages
         // A private source per export, see [exportPdf]. The shared PDF file is read-only and owned
@@ -9416,13 +9439,413 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
     }
 
-    /** PNG bytes for page [index], rendered at full page resolution (paper + background + items), or null. */
+    /** PNG bytes for page [index], rendered at crisp export resolution (paper + background + items), or null. */
     fun pageImagePng(index: Int): ByteArray? {
         val page = pageAt(index) ?: return null
-        val bmp = renderThumbnail(page, state.outerW(page).toInt().coerceAtLeast(1), forExport = true) ?: return null
-        return java.io.ByteArrayOutputStream().use { out ->
-            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-            out.toByteArray()
+        // [FORK:export] Render at crisp export resolution (>= 1800px long edge, capped safely at 3000px preserving exact aspect ratio)
+        val cover = state.footprint(page)
+        val longEdge = maxOf(cover.w, cover.h).coerceAtLeast(1.0)
+        val scale = (1800.0 / longEdge).coerceIn(1.0, 2.5).coerceAtMost(3000.0 / longEdge)
+        val targetW = (cover.w * scale).roundToInt().coerceAtLeast(1)
+        val bmp = renderThumbnail(page, targetW, forExport = true) ?: return null
+        return try {
+            java.io.ByteArrayOutputStream().use { out ->
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                out.toByteArray()
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    // [FORK:export] Selective export (PDF / Image) support for open notes, open canvases, and closed explorer files.
+
+    /** Exports the currently open infinite canvas to a single-page vector PDF written to [out]. */
+    fun exportOpenCanvasToPdf(
+        out: OutputStream,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ) {
+        val canvas = infiniteOrNull ?: return
+        val doc = canvas.document
+        com.xnotes.platform.CanvasPdfExporter.export(
+            appContext,
+            doc,
+            out,
+            doc.background.paperColor ?: canvas.defaultPaperColor(),
+            onProgress,
+            isCancelled,
+            title = canvas.title.ifEmpty { doc.title },
+        )
+    }
+
+    /** Renders the currently open infinite canvas to a crisp lossless PNG, or null if not open. */
+    fun openCanvasImagePng(): ByteArray? {
+        val canvas = infiniteOrNull ?: return null
+        val doc = canvas.document
+        return renderCanvasExportPng(doc, doc.background.paperColor ?: canvas.defaultPaperColor())
+    }
+
+    /** Builds a [SelectiveExportSource] backed by this open pane (paged note, PDF note, or infinite canvas). */
+    fun openSelectiveExportSource(): com.xnotes.custom.export.SelectiveExportSource {
+        if (canvasOpen) {
+            val canvas = infinite
+            val doc = canvas.document
+            val paper = doc.background.paperColor ?: canvas.defaultPaperColor()
+            return object : com.xnotes.custom.export.SelectiveExportSource {
+                override val title: String = canvas.title
+                override val pageCount: Int = 1
+                override val isCanvas: Boolean = true
+                override fun aspectRatio(index: Int): Float {
+                    val b = doc.contentBounds()
+                    return if (b != null && b.w > 0.0 && b.h > 0.0) (b.w / b.h).toFloat().coerceIn(0.6f, 1.8f) else 1.414f
+                }
+                override fun cachedThumbnail(index: Int): ImageBitmap? = null
+                override suspend fun loadThumbnail(index: Int, heightPx: Int): ImageBitmap? = withContext(Dispatchers.Default) {
+                    val r = aspectRatio(0)
+                    val w = (heightPx * r).roundToInt().coerceAtLeast(1)
+                    renderCanvasExportBitmap(doc, paper, w, heightPx.coerceAtLeast(1))?.asImageBitmap()
+                }
+            }
+        }
+        val pages = state.document.pages.toList()
+        val snapTitle = title
+        return object : com.xnotes.custom.export.SelectiveExportSource {
+            override val title: String = snapTitle
+            override val pageCount: Int = pages.size
+            override val isCanvas: Boolean = false
+            override fun aspectRatio(index: Int): Float {
+                val p = pages.getOrNull(index) ?: return 100f / 141f
+                val w = state.displayW(p)
+                val h = state.displayH(p)
+                return if (w > 0.0 && h > 0.0) (w / h).toFloat() else 100f / 141f
+            }
+            override fun cachedThumbnail(index: Int): ImageBitmap? = pages.getOrNull(index)?.let { cachedPageThumbnail(it) }
+            override suspend fun loadThumbnail(index: Int, heightPx: Int): ImageBitmap? {
+                val p = pages.getOrNull(index) ?: return null
+                val widthPx = (heightPx * aspectRatio(index)).roundToInt().coerceAtLeast(1)
+                return pageThumbnail(p, widthPx)
+            }
+        }
+    }
+
+    /**
+     * Loads a closed explorer file ([uri], [name]) into a disposable [ClosedExportSession] for
+     * selective page previews and PDF/Image export. Always call [ClosedExportSession.close] when done.
+     */
+    fun openClosedExportSession(uri: String, name: String): ClosedExportSession? {
+        val resolvedName = name.ifBlank { queryDisplayName(android.net.Uri.parse(uri)).orEmpty() }
+        val kind = DocumentKind.ofName(resolvedName)
+        val stem = com.xnotes.core.util.Paths.stem(resolvedName.ifBlank { "Note" })
+        if (kind == DocumentKind.CANVAS) {
+            val doc = runCatching {
+                appContext.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use { canvasCodec.read(it, imageDir) }
+            }.getOrNull() ?: return null
+            return ClosedExportSession(
+                uri = uri,
+                stem = stem,
+                noteDoc = null,
+                canvasDoc = doc,
+                pdfSource = null,
+                isPlainPdf = false,
+                overrides = com.xnotes.canvas.ViewOverrides(),
+                vs = viewDefaults,
+            )
+        }
+        val plainPdf = kind == DocumentKind.PDF && !holdsNote(uri)
+        val doc = runCatching { readStoredNote(uri, resolvedName) }.getOrNull() ?: return null
+        if (doc.pages.isEmpty()) {
+            doc.pdfFile?.delete()
+            deleteImageTemps(doc)
+            return null
+        }
+        val pdfSource = doc.pdfFile?.let { runCatching { com.xnotes.platform.PdfSource.create(it) }.getOrNull() }
+        val overrides = viewOverridesFor(uri)
+        val vs = overrides.resolve(viewDefaults)
+        return ClosedExportSession(
+            uri = uri,
+            stem = stem,
+            noteDoc = doc,
+            canvasDoc = null,
+            pdfSource = pdfSource,
+            isPlainPdf = plainPdf,
+            overrides = overrides,
+            vs = vs,
+        )
+    }
+
+    /** Disposable session holding a closed explorer note, PDF, or canvas for selective export. */
+    inner class ClosedExportSession internal constructor(
+        private val uri: String,
+        val stem: String,
+        private val noteDoc: Document?,
+        private val canvasDoc: com.xnotes.core.infinite.InfiniteDocument?,
+        private val pdfSource: com.xnotes.platform.PdfSource?,
+        private val isPlainPdf: Boolean,
+        private val overrides: com.xnotes.canvas.ViewOverrides,
+        private val vs: com.xnotes.canvas.ViewSettings,
+    ) : com.xnotes.custom.export.SelectiveExportSource, java.io.Closeable {
+
+        private val lock = Any()
+        @Volatile private var closed = false
+        private val thumbCache = android.util.LruCache<Int, ImageBitmap>(48)
+        private var cachedFlowFrame: FlowFrame? = null
+        private var flowLaidOut = false
+
+        override val title: String get() = stem
+        override val pageCount: Int get() = if (canvasDoc != null) 1 else noteDoc?.pages?.size ?: 0
+        override val isCanvas: Boolean get() = canvasDoc != null
+
+        override fun aspectRatio(index: Int): Float {
+            canvasDoc?.let { c ->
+                val b = c.contentBounds()
+                return if (b != null && b.w > 0.0 && b.h > 0.0) (b.w / b.h).toFloat().coerceIn(0.6f, 1.8f) else 1.414f
+            }
+            val doc = noteDoc ?: return 100f / 141f
+            val p = doc.pages.getOrNull(index) ?: return 100f / 141f
+            val cover = exportFootprint(doc, p)
+            return if (cover.w > 0.0 && cover.h > 0.0) (cover.w / cover.h).toFloat() else 100f / 141f
+        }
+
+        override fun cachedThumbnail(index: Int): ImageBitmap? = synchronized(thumbCache) { thumbCache.get(index) }
+
+        override suspend fun loadThumbnail(index: Int, heightPx: Int): ImageBitmap? {
+            cachedThumbnail(index)?.let { return it }
+            return withContext(thumbDispatcher) {
+                if (closed) return@withContext null
+                cachedThumbnail(index)?.let { return@withContext it }
+                val bmp = synchronized(lock) {
+                    if (closed) return@synchronized null
+                    canvasDoc?.let { c ->
+                        val r = aspectRatio(0)
+                        val w = (heightPx * r).roundToInt().coerceAtLeast(1)
+                        renderCanvasExportBitmap(c, c.background.paperColor ?: defaultPaperColor(), w, heightPx.coerceAtLeast(1))
+                    } ?: noteDoc?.let { doc ->
+                        val page = doc.pages.getOrNull(index) ?: return@synchronized null
+                        val filter = pdfPageFilterForPage(doc, page, vs, overrides)
+                        renderClosedDocPage(doc, index, pdfSource, ensureFlowFrame(doc), heightPx.coerceAtLeast(1), filter, forExport = false)
+                    }
+                } ?: return@withContext null
+                val img = bmp.asImageBitmap()
+                synchronized(thumbCache) { if (!closed) thumbCache.put(index, img) }
+                img
+            }
+        }
+
+        /** Exports [indices] (0-based, sorted ascending) of this closed file into a PDF written to [out]. */
+        fun exportPagesToPdf(
+            indices: List<Int>,
+            out: OutputStream,
+            onProgress: (Int, Int) -> Unit = { _, _ -> },
+            isCancelled: () -> Boolean = { false },
+        ) {
+            synchronized(lock) {
+                if (closed) return
+                canvasDoc?.let { c ->
+                    com.xnotes.platform.CanvasPdfExporter.export(
+                        appContext,
+                        c,
+                        out,
+                        c.background.paperColor ?: defaultPaperColor(),
+                        onProgress,
+                        isCancelled,
+                        title = stem.ifEmpty { c.title },
+                    )
+                    return
+                }
+                val doc = noteDoc ?: return
+                val sorted = indices.distinct().filter { it in doc.pages.indices }.sorted()
+                if (sorted.isEmpty()) return
+                // Fast path: untouched plain PDF with every page selected copies directly.
+                if (isPlainPdf && sorted.size == doc.pages.size) {
+                    onProgress(0, 1)
+                    copyFileTo(uri, out)
+                    onProgress(1, 1)
+                    return
+                }
+                val sub = Document(dpi = doc.dpi, pdfFile = doc.pdfFile)
+                sub.pages.addAll(sorted.map { doc.pages[it] })
+                sub.style = doc.style
+                sub.margins = doc.margins
+                sub.templates = doc.templates
+                sub.templatePackages = doc.templatePackages
+                com.xnotes.platform.PdfExporter.export(
+                    appContext,
+                    sub,
+                    pdfSource,
+                    out,
+                    { exportPaper(sub, it) },
+                    { page, r -> paintExportRuling(sub, page, r) },
+                    onProgress,
+                    isCancelled,
+                    flow = flowExportHooks(doc),
+                    title = stem.ifEmpty { doc.title },
+                    headingBookmarks = settings.prefs.pdfHeadingBookmarks,
+                )
+            }
+        }
+
+        /** Renders a single page [index] (or the whole canvas) of this closed file to lossless PNG bytes. */
+        fun exportPageImagePng(index: Int): ByteArray? = synchronized(lock) {
+            if (closed) return null
+            canvasDoc?.let { c ->
+                return renderCanvasExportPng(c, c.background.paperColor ?: defaultPaperColor())
+            }
+            val doc = noteDoc ?: return null
+            val page = doc.pages.getOrNull(index) ?: return null
+            val cover = exportFootprint(doc, page)
+            val longEdge = maxOf(cover.w, cover.h).coerceAtLeast(1.0)
+            val scale = (1800.0 / longEdge).coerceIn(1.0, 2.5)
+            val targetH = (cover.h * scale).roundToInt().coerceIn(1, 3000)
+            val filter = pdfPageFilterForPage(doc, page, vs, overrides)
+            val bmp = renderClosedDocPage(doc, index, pdfSource, ensureFlowFrame(doc), targetH, filter, forExport = true) ?: return null
+            try {
+                java.io.ByteArrayOutputStream().use { out ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                    out.toByteArray()
+                }
+            } finally {
+                bmp.recycle()
+            }
+        }
+
+        private fun ensureFlowFrame(doc: Document): FlowFrame? {
+            if (doc.flow.isEmpty) return null
+            if (!flowLaidOut) {
+                cachedFlowFrame = themedFlowLayout(doc.flow, doc)
+                    .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
+                flowLaidOut = true
+            }
+            return cachedFlowFrame
+        }
+
+        override fun close() {
+            synchronized(lock) {
+                if (closed) return
+                closed = true
+                synchronized(thumbCache) { thumbCache.evictAll() }
+                runCatching { pdfSource?.close() }
+                noteDoc?.let { doc ->
+                    doc.pdfFile?.delete()
+                    deleteImageTemps(doc)
+                }
+                canvasDoc?.let { c -> deleteCanvasImageTemps(c) }
+            }
+        }
+    }
+
+    /** Renders a page of a closed [Document] using a shared [pdfSource] and optional pre-laid [flowFrame]. */
+    private fun renderClosedDocPage(
+        doc: Document,
+        index: Int,
+        pdfSource: com.xnotes.platform.PdfSource?,
+        flowFrame: FlowFrame?,
+        targetHeightPx: Int,
+        filter: com.xnotes.canvas.PdfPageFilter,
+        forExport: Boolean,
+    ): android.graphics.Bitmap? {
+        val page = doc.pages.getOrNull(index) ?: return null
+        val cover = exportFootprint(doc, page)
+        val rawScale = targetHeightPx.coerceAtLeast(1) / cover.h.coerceAtLeast(1.0)
+        val maxScale = 3000.0 / maxOf(cover.w, cover.h).coerceAtLeast(1.0)
+        val actualScale = minOf(rawScale, maxScale)
+        val w = (cover.w * actualScale).roundToInt().coerceAtLeast(1)
+        val h = (cover.h * actualScale).roundToInt().coerceAtLeast(1)
+        val surface = com.xnotes.platform.AndroidRasterSurface.create(w, h)
+        val paper = page.resolvedPageColor(doc, state.pageColorOverride) ?: state.palette.paper
+        surface.fill(paper)
+        val r = surface.renderer()
+        r.scale(actualScale, actualScale)
+        r.translate(-cover.left, -cover.top)
+        paintPaperStrips(r, page.paperStrips(doc, paper))
+        val lineFloor = if (forExport) 0.0 else maxOf(1.0, maxOf(w, h) / 300.0) / actualScale
+        TemplateLibrary.paint(r, doc, page, cover, cover, lineFloor)
+        if (pdfSource != null && page.pdfKey != null) {
+            val pi = page.pdfKey!!
+            val sw = page.sourceWidth
+            val sh = page.sourceHeight
+            val pw = (sw * actualScale).toInt().coerceAtLeast(1)
+            val ph = (sh * actualScale).toInt().coerceAtLeast(1)
+            val prio = if (forExport) com.xnotes.platform.PdfPriority.VISIBLE_RENDER else com.xnotes.platform.PdfPriority.THUMBNAIL
+            com.xnotes.platform.PdfSource.withPriority(prio) {
+                pdfSource.renderPage(pi, pw, ph, filter, page.markups)
+            }?.let { bg ->
+                com.xnotes.core.model.Rooms.drawBanded(r, bg, Rect(0.0, 0.0, sw, sh), page.rooms, sw, sh)
+                bg.recycle()
+            }
+        }
+        if (page.pdfPage == null) MarkupPainter.paint(r, page.markups, doc.dpi / 72.0)
+        (r as? com.xnotes.platform.AndroidRenderer)?.mathPace =
+            if (forExport) com.xnotes.platform.MathRendering.Pace.WAIT else com.xnotes.platform.MathRendering.Pace.STILL
+        val items = itemsSnapshot(page).let { if (forExport) it.forExport() else it }
+        PageLayers.paint(items, {
+            if (flowFrame != null) {
+                FlowPainter.paintPage(r, flowFrame, index, Rect(0.0, 0.0, page.width, page.height), math = true, chrome = false)
+            }
+        }) { it.paint(r) }
+        return surface.bitmap
+    }
+
+    /** Renders an infinite canvas (paper + background pattern + exportable items) into a bitmap of [wPx]x[hPx]. */
+    private fun renderCanvasExportBitmap(
+        doc: com.xnotes.core.infinite.InfiniteDocument,
+        paperColor: Rgba,
+        wPx: Int,
+        hPx: Int,
+    ): android.graphics.Bitmap? {
+        val w = wPx.coerceIn(1, 3000)
+        val h = hPx.coerceIn(1, 3000)
+        val surface = com.xnotes.platform.AndroidRasterSurface.create(w, h)
+        surface.fill(paperColor)
+        val items = doc.items.toList().filter { it.paintBounds().isFinite() }.forExport()
+        val bounds = items.fold(null as Rect?) { acc, it -> acc?.union(it.paintBounds()) ?: it.paintBounds() }
+            ?: Rect(0.0, 0.0, w.toDouble(), h.toDouble())
+        val r = surface.renderer()
+        val margin = minOf(w, h) * 0.05
+        val scale = minOf((w - 2 * margin) / bounds.w.coerceAtLeast(1.0), (h - 2 * margin) / bounds.h.coerceAtLeast(1.0)).coerceAtMost(2.0)
+        val ox = margin + (w - 2 * margin - bounds.w * scale) / 2.0
+        val oy = margin + (h - 2 * margin - bounds.h * scale) / 2.0
+        r.translate(ox, oy)
+        r.scale(scale, scale)
+        r.translate(-bounds.left, -bounds.top)
+        val visibleWorld = Rect(
+            bounds.left - ox / scale,
+            bounds.top - oy / scale,
+            w / scale,
+            h / scale,
+        )
+        val bg = doc.background
+        if (bg.pattern != com.xnotes.core.model.PagePattern.NONE) {
+            val spacing = bg.clampedSpacing
+            val period = spacing * com.xnotes.core.infinite.BackgroundPattern.levelMultiplier(spacing, scale)
+            com.xnotes.core.model.paintPagePattern(r, bg.pattern, bg.patternColor, period, visibleWorld, visibleWorld)
+        }
+        for (item in items) item.paint(r)
+        return surface.bitmap
+    }
+
+    /** Renders an infinite canvas at crisp export resolution (up to 2400px long edge) to lossless PNG bytes. */
+    private fun renderCanvasExportPng(
+        doc: com.xnotes.core.infinite.InfiniteDocument,
+        paperColor: Rgba,
+    ): ByteArray? {
+        val items = doc.items.toList().filter { it.paintBounds().isFinite() }.forExport()
+        val bounds = items.fold(null as Rect?) { acc, it -> acc?.union(it.paintBounds()) ?: it.paintBounds() }
+        val ratio = if (bounds != null && bounds.w > 0.0 && bounds.h > 0.0) (bounds.w / bounds.h).coerceIn(0.35, 3.0) else 1.414
+        val longEdge = 2400.0
+        val (w, h) = if (ratio >= 1.0) {
+            longEdge.roundToInt() to (longEdge / ratio).roundToInt().coerceAtLeast(1)
+        } else {
+            (longEdge * ratio).roundToInt().coerceAtLeast(1) to longEdge.roundToInt()
+        }
+        val bmp = renderCanvasExportBitmap(doc, paperColor, w, h) ?: return null
+        return try {
+            java.io.ByteArrayOutputStream().use { out ->
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                out.toByteArray()
+            }
+        } finally {
+            bmp.recycle()
         }
     }
 

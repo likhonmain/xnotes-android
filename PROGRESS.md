@@ -42,15 +42,16 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ## 2. Current Snapshot
 
-- **Last Code Commit:** `5e4a67e` (2026-11-29) — Phase 7 completed & pushed.
-- **Completed Phases:** Phases 1, 2, 3, 4, 5, CI Auto-Release, Phase 6, Phase 7.
-- **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0; 678+ tests).
-- **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, ~59.7 MB).
+- **Last Code Commit:** Phase 8 — Selective Export (Pages + Range + PDF/Image) across Explorer, Customizable Toolbars & Settings Panels (2026-11-30).
+- **Completed Phases:** Phases 1, 2, 3, 4, 5, CI Auto-Release, Phase 6, Phase 7, Phase 8.
+- **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0).
+- **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`).
 - **Custom Isolated Packages:**
   - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog
   - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
-- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`.
+  - `com.xnotes.custom.export` — Page-range parser/formatter (`PageRangeParser.kt`) & Selective Export modal dialog (`SelectiveExportDialog.kt`)
+- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`.
 - **Prepared Upstream PR Branches (pushed to `origin`, NOT submitted yet — awaiting user confirmation):**
   - `fix/inline-math-and-flow-layout` (3 commits off `master`: `151038f`, `fb63c60`, `ac3aa85`)
   - `fix/paper-color-theme-and-canvas-reset` (2 commits off `master`: `d6d25aa`, `22b09c4`)
@@ -137,6 +138,21 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `Toolbar.kt`, `InfiniteToolbar.kt` — mounted `NotePageColorButton` and `CanvasPageColorButton` beside the settings gear.
   - `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt` — unified all default-paper previews to `defaultPaperColor()`, wired `StylesPage` to `setAllPagesColor`/`setCurrentPageColor` + auto-select freshly imported templates, and defaulted unchecking "Page colour follows theme" in dark mode to pure White.
 
+### Phase 8 — Selective Export (Page Thumbnails + Range Input + PDF / Image) Everywhere
+- **Date:** `2026-11-30`
+- **Goal:** Add a dedicated **Export selectively…** flow (separate from the existing full-file **Export to PDF**) supporting 1-tap page thumbnail selection (all selected by default with Select all / Deselect all), standard page-range input (`2-5, 8`), and clean **PDF** or **Image** output only (no page scale, invert, rasterization, Notewise, or `.xnote` clutter), accessible from both the customizable Note & Canvas toolbars (Settings → Toolbar), the Note/Canvas settings gear panels (including Read-Only mode), and outside in the Explorer (file `⋮` overflow menu, single-file selection `⋮` menu, and file preview bar).
+- **New Custom Files:**
+  - `app/src/main/java/com/xnotes/custom/export/PageRangeParser.kt` — pure JVM 1-based range parser (`2-5, 8`, en/em dashes, semicolons, deduplication, sorting, live incomplete-input handling, out-of-range/reversed/syntax errors) and canonical range formatter.
+  - `app/src/main/java/com/xnotes/custom/export/SelectiveExportDialog.kt` — theme-adaptive modal dialog with horizontal page thumbnail strip, checkmark selection badges, `Select all` / `Deselect all`, bidirectional range input field, and clean **PDF** / **Image** format chooser.
+  - `app/src/test/java/com/xnotes/custom/export/PageRangeParserTest.kt` — unit tests covering range parsing, edge/error cases, formatting round-trips, and `ToolbarItem.EXPORT` migration & visibility toggling for both `xnote` and `xcanvas`.
+- **Modified Files:**
+  - `core/tools/ToolbarLayout.kt`, `ui/Labels.kt`, `ui/ToolbarCustomizer.kt` — added `ToolbarItem.EXPORT("export")` to both `NOTE_ITEMS` and `CANVAS_ITEMS` (slotted beside `IMAGE` by default and fully toggleable/draggable in Settings → Toolbar for both notes and canvases; all upstream `ToolbarLayoutTest` suites remain green).
+  - `ui/Toolbar.kt`, `ui/InfiniteToolbar.kt`, `ui/NoteSettingsPanel.kt`, `ui/CanvasSettingsPanel.kt`, `ui/ReadingIslands.kt` — rendered `ToolbarItem.EXPORT` on both toolbars and added an **Export selectively…** row inside the Note, Read-Only, and Canvas gear panels.
+  - `ui/Backstage.kt`, `ui/ExplorerTiles.kt`, `ui/FilePreview.kt` — added **Export selectively…** beside **Export to PDF** in every file's three-dots `⋮` menu, single-file multi-select `⋮` menu, and file preview action bar.
+  - `ui/Editor.kt` — added `openSelectiveExportSource()`, `exportOpenCanvasToPdf()`, `openCanvasImagePng()`, and disposable `ClosedExportSession` (lazy per-page thumbnails, subset vector PDF export, crisp high-res PNG export for `.xnote`, `.pdf`, and `.xcanvas`); fixed `renderThumbnail(..., forExport = true)` to suppress screen-only writing-space chrome and wait synchronously on LaTeX math (`MathRendering.Pace.WAIT`); preserved `doc.margins` in subset PDF exports and preserved exact aspect ratio on high-res PNG scaling.
+  - `EditorActivity.kt` — hosted `SelectiveExportDialog` with cancellation-safe session cleanup, SAF `CreateDocument` (PDF / single PNG) and `OpenDocumentTree` (multi-page PNG folder) launchers, cancellable image export progress dialog, and uncommitted text flush before open-note export.
+  - `res/values/strings.xml` — added `// [FORK:export]` UI strings.
+
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
 - **Goal:** Prepare clean, minimal, `CONTRIBUTING.md`-compliant bug-fix branches directly off `upstream/master` (`96357d8`) for the highest-acceptance upstream fixes (zero fork bloat, zero `[FORK:...]` comments, plain imperative commit messages wrapped <= 72 columns, no AI commit trailers), verified with upstream unit tests and Kotlin compilation, pushed to `origin` without submitting upstream yet.
@@ -165,9 +181,12 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/anchor/AnchorCommands.kt`
 - `app/src/main/java/com/xnotes/custom/pagecolor/UnifiedPageColor.kt`
 - `app/src/main/java/com/xnotes/ui/PageColorControl.kt`
+- `app/src/main/java/com/xnotes/custom/export/PageRangeParser.kt`
+- `app/src/main/java/com/xnotes/custom/export/SelectiveExportDialog.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
 - `app/src/test/java/com/xnotes/custom/anchor/AnchorEngineTest.kt`
 - `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt`
+- `app/src/test/java/com/xnotes/custom/export/PageRangeParserTest.kt`
 - `.github/workflows/build-apk-release.yml`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, `XNOTES_MD_ECOSYSTEM.md`, `PROGRESS.md`
 
 ### Modified Upstream Files (Keep Diffs Minimal & Marked with `// [FORK:...]`)
@@ -175,7 +194,8 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`
 - **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
 - **Templates & Interaction:** `TemplateLibrary.kt`, `FlowTextController.kt`, `InteractionController.kt`
-- **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
+- **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
+- **Tools Model:** `ToolbarLayout.kt`
 
 ---
 

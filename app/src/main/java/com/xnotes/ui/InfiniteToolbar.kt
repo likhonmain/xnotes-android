@@ -55,6 +55,8 @@ fun InfiniteToolbar(
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
     onTakePhoto: () -> Unit = {},
+    // [FORK:export] Selective export (PDF / Image) action on canvas toolbar & gear panel
+    onSelectiveExport: () -> Unit = {},
 ) {
     // The stroke tools use the same designed drawables the paged toolbar does, so a pen looks like
     // a pen on either canvas rather than like a generic glyph.
@@ -151,6 +153,9 @@ fun InfiniteToolbar(
                         onRecord = onRecordAudio,
                     )
 
+                    // [FORK:export] Selective export (PDF / Image) canvas toolbar action
+                    ToolbarItem.EXPORT -> ToolbarIcon(XnotesIcons.exportDoc, stringResource(R.string.export_selectively_short)) { onSelectiveExport() }
+
                     ToolbarItem.COLORS ->
                         editor.toolbarColors.take(editor.toolbarColorCount).forEachIndexed { i, color ->
                             Box {
@@ -174,7 +179,7 @@ fun InfiniteToolbar(
         if (sections.isNotEmpty()) Separator()
         // [FORK:pagecolor] Direct 1-tap canvas paper colour switcher on the canvas toolbar
         CanvasPageColorButton(editor)
-        CanvasSettingsButton(editor, fullscreen, onToggleFullscreen)
+        CanvasSettingsButton(editor, fullscreen, onToggleFullscreen, onSelectiveExport = onSelectiveExport)
 
         if (!LocalBar.current.vertical) editor.renderFailure?.let {
             Separator()

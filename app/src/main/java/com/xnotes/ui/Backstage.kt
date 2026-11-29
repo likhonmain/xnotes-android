@@ -186,6 +186,8 @@ fun Backstage(
     onShareFile: (String) -> Unit,
     onSaveCopyFile: (String) -> Unit,
     onExportFilePdf: (String) -> Unit,
+    // [FORK:export] Selective page & format (PDF / Image) export for a stored file
+    onSelectiveExportFile: (String, String) -> Unit = { _, _ -> },
     /** Home is the app's root: back from here leaves the app rather than dropping into the editor. */
     onExitApp: () -> Unit,
     /** Preferences asked to import a Helix code theme. */
@@ -218,6 +220,7 @@ fun Backstage(
         shareFiles = onShareFiles,
         saveCopyFile = onSaveCopyFile,
         exportFilePdf = onExportFilePdf,
+        selectiveExportFile = onSelectiveExportFile,
         openSplit = onOpenSplit,
         openBeside = onOpenBeside,
         exportPdfs = onExportPdfs,
@@ -824,6 +827,8 @@ private class ExplorerCalls(
     val shareFiles: (List<String>) -> Unit,
     val saveCopyFile: (String) -> Unit,
     val exportFilePdf: (String) -> Unit,
+    // [FORK:export] Selective export (PDF / Image) for a stored file
+    val selectiveExportFile: (String, String) -> Unit = { _, _ -> },
     val openSplit: (String, String) -> Unit,
     /** Opens a file beside the note last open, or null when there is none to pair it with. */
     val openBeside: (String) -> (() -> Unit)?,
@@ -1297,6 +1302,7 @@ private fun ExplorerSection(
                 share = { callsNow.value.shareFile(it.documentUri) },
                 saveCopy = { callsNow.value.saveCopyFile(it.documentUri) },
                 exportPdf = { callsNow.value.exportFilePdf(it.documentUri) },
+                selectiveExport = { callsNow.value.selectiveExportFile(it.documentUri, it.name) },
                 convert = { e -> editor.convertDocument(e.documentUri) { refreshKey++ } },
                 preview = { previewing = it },
             ),
@@ -1343,6 +1349,7 @@ private fun ExplorerSection(
         openBeside = calls.openBeside(e.documentUri)?.let { go -> { previewing = null; go() } },
         share = { calls.shareFile(e.documentUri) },
         exportPdf = { calls.exportFilePdf(e.documentUri) },
+        selectiveExport = { calls.selectiveExportFile(e.documentUri, e.name) },
         color = { c -> recolor(listOf(e), c) },
     )
 
@@ -1825,6 +1832,8 @@ private fun ExplorerSection(
                                 if (one != null && !one.isDir) {
                                     MenuItem(stringResource(R.string.save_copy_ellipsis), XnotesIcons.save, onClick = { moreOpen = false; selection.clear(); calls.saveCopyFile(one.documentUri) })
                                     MenuItem(stringResource(R.string.export_pdf), XnotesIcons.pdfFile, onClick = { moreOpen = false; selection.clear(); calls.exportFilePdf(one.documentUri) })
+                                    // [FORK:export] Selective page & PDF/Image export option in Explorer selection menu
+                                    MenuItem(stringResource(R.string.export_selectively), XnotesIcons.exportDoc, onClick = { moreOpen = false; selection.clear(); calls.selectiveExportFile(one.documentUri, one.name) })
                                     convertLabel(one)?.let { label ->
                                         MenuItem(stringResource(label), XnotesIcons.exportDoc, onClick = {
                                             moreOpen = false
@@ -2195,6 +2204,8 @@ internal fun EntryMenu(
     onShare: (() -> Unit)? = null,
     onSaveCopy: (() -> Unit)? = null,
     onExportPdf: (() -> Unit)? = null,
+    // [FORK:export] Selective export option beside Export to PDF
+    onSelectiveExport: (() -> Unit)? = null,
     convertLabel: Int? = null,
     onConvert: (() -> Unit)? = null,
     onColor: ((Rgba?) -> Unit)? = null,
@@ -2235,6 +2246,8 @@ internal fun EntryMenu(
                 MenuItem(stringResource(R.string.share), XnotesIcons.share, onClick = { onDismiss(); onShare() })
                 MenuItem(stringResource(R.string.save_copy_ellipsis), XnotesIcons.save, onClick = { onDismiss(); onSaveCopy?.invoke() })
                 MenuItem(stringResource(R.string.export_pdf), XnotesIcons.pdfFile, onClick = { onDismiss(); onExportPdf?.invoke() })
+                // [FORK:export] Separate selective export (pages + PDF/Image) action
+                if (onSelectiveExport != null) MenuItem(stringResource(R.string.export_selectively), XnotesIcons.exportDoc, onClick = { onDismiss(); onSelectiveExport() })
                 if (convertLabel != null) MenuItem(stringResource(convertLabel), XnotesIcons.exportDoc, onClick = { onDismiss(); onConvert?.invoke() })
             }
         }

@@ -459,4 +459,6 @@ private fun itemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.UNDO -> XnotesIcons.undo
     ToolbarItem.REDO -> XnotesIcons.redo
     ToolbarItem.COLORS -> XnotesIcons.more
+    // [FORK:export] Selective export toolbar chip icon
+    ToolbarItem.EXPORT -> XnotesIcons.exportDoc
 }

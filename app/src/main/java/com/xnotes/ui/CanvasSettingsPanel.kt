@@ -61,13 +61,19 @@ import kotlin.math.roundToInt
 private enum class CanvasPage(val depth: Int) { HOME(0), STYLES(1), WAYPOINTS(1) }
 
 @Composable
-internal fun CanvasSettingsButton(editor: InfiniteEditor, fullscreen: Boolean, onToggleFullscreen: () -> Unit) {
+internal fun CanvasSettingsButton(
+    editor: InfiniteEditor,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    // [FORK:export] Optional selective export shortcut inside the canvas settings gear
+    onSelectiveExport: (() -> Unit)? = null,
+) {
     var open by remember { mutableStateOf(false) }
     SettingsButton(open, { open = it }) {
         var page by remember { mutableStateOf(CanvasPage.HOME) }
         PanelPages(page, { it.depth }) { p ->
             when (p) {
-                CanvasPage.HOME -> CanvasHome(editor, fullscreen, onToggleFullscreen) { page = it }
+                CanvasPage.HOME -> CanvasHome(editor, fullscreen, onToggleFullscreen, onSelectiveExport, { open = false }) { page = it }
                 CanvasPage.STYLES -> CanvasStylesPage(editor) { page = CanvasPage.HOME }
                 CanvasPage.WAYPOINTS -> WaypointsPage(editor, onJumped = { open = false }) { page = CanvasPage.HOME }
             }
@@ -76,7 +82,14 @@ internal fun CanvasSettingsButton(editor: InfiniteEditor, fullscreen: Boolean, o
 }
 
 @Composable
-private fun CanvasHome(editor: InfiniteEditor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, go: (CanvasPage) -> Unit) {
+private fun CanvasHome(
+    editor: InfiniteEditor,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onSelectiveExport: (() -> Unit)?,
+    close: () -> Unit,
+    go: (CanvasPage) -> Unit,
+) {
     PanelCard {
         PanelCaption(stringResource(R.string.title_zoom))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -124,6 +137,17 @@ private fun CanvasHome(editor: InfiniteEditor, fullscreen: Boolean, onToggleFull
             onClick = { go(CanvasPage.WAYPOINTS) },
         ) {
             Icon(XnotesIcons.bookmark, null, tint = LocalPalette.current.accent.toComposeColor(), modifier = Modifier.size(22.dp))
+        }
+        // [FORK:export] Selective export shortcut inside the canvas gear panel
+        if (onSelectiveExport != null) {
+            CardDivider(60.dp)
+            NavRow(
+                stringResource(R.string.export_selectively),
+                stringResource(R.string.export_selectively_subtitle),
+                onClick = { close(); onSelectiveExport() },
+            ) {
+                Icon(XnotesIcons.exportDoc, null, tint = LocalPalette.current.accent.toComposeColor(), modifier = Modifier.size(22.dp))
+            }
         }
     }
 }

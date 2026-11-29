@@ -189,6 +189,8 @@ internal fun BoxScope.ReadingIslands(
     onHome: () -> Unit,
     onClose: (() -> Unit)?,
     refocus: () -> Unit,
+    // [FORK:export] Selective export shortcut inside read-only gear menu
+    onSelectiveExport: (() -> Unit)? = null,
 ) {
     val reading = editor.readOnly
     LaunchedEffect(reading) {
@@ -237,7 +239,7 @@ internal fun BoxScope.ReadingIslands(
                     HomeIsland(editor, chrome, onHome, Modifier.layoutId(HOME).drifting(alpha, drift, -TOP_DRIFT))
                     TitleIsland(editor, Modifier.layoutId(TITLE).drifting(alpha, drift, -TOP_DRIFT))
                 }
-                GearIsland(editor, chrome, fullscreen, onToggleFullscreen, onImportTemplate, onClose, Modifier.layoutId(GEAR).graphicsLayer { this.alpha = gear.value })
+                GearIsland(editor, chrome, fullscreen, onToggleFullscreen, onImportTemplate, onClose, onSelectiveExport, Modifier.layoutId(GEAR).graphicsLayer { this.alpha = gear.value })
             }
             if (up) {
                 BottomIsland(editor, chrome, chapters, Modifier.drifting(alpha, drift, BOTTOM_DRIFT), refocus) { c ->
@@ -336,6 +338,7 @@ private fun GearIsland(
     onToggleFullscreen: () -> Unit,
     onImportTemplate: () -> Unit,
     onClose: (() -> Unit)?,
+    onSelectiveExport: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val bar = LocalBar.current
@@ -343,7 +346,14 @@ private fun GearIsland(
         Island(modifier) {
             // The panel hangs just under the island, its end lined up with the island's.
             CompositionLocalProvider(LocalMenuOffset provides DpOffset(ISLAND_PAD, (bar.thickness - bar.button) / 2 + PANEL_GAP)) {
-                NoteSettingsButton(editor, fullscreen, onToggleFullscreen, onImportTemplate) { chrome.panelOpen = it }
+                NoteSettingsButton(
+                    editor,
+                    fullscreen,
+                    onToggleFullscreen,
+                    onImportTemplate,
+                    onOpenChange = { chrome.panelOpen = it },
+                    onSelectiveExport = onSelectiveExport,
+                )
             }
             if (onClose != null) {
                 Separator()

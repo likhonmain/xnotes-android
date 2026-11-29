@@ -93,6 +93,8 @@ internal fun NoteSettingsButton(
     onToggleFullscreen: () -> Unit,
     onImportTemplate: () -> Unit,
     onOpenChange: (Boolean) -> Unit = {},
+    // [FORK:export] Optional selective export shortcut inside the note settings gear
+    onSelectiveExport: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     PrewarmTemplateThumbs(editor, open)
@@ -100,11 +102,11 @@ internal fun NoteSettingsButton(
         onOpenChange(open)
         onDispose { if (open) onOpenChange(false) }
     }
-    SettingsButton(open, { open = it }) { NotePanel(editor, fullscreen, onToggleFullscreen, onImportTemplate) { open = false } }
+    SettingsButton(open, { open = it }) { NotePanel(editor, fullscreen, onToggleFullscreen, onImportTemplate, onSelectiveExport) { open = false } }
 }
 
 @Composable
-private fun NotePanel(editor: Editor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, onImportTemplate: () -> Unit, close: () -> Unit) {
+private fun NotePanel(editor: Editor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, onImportTemplate: () -> Unit, onSelectiveExport: (() -> Unit)?, close: () -> Unit) {
     var page by remember { mutableStateOf(NotePage.HOME) }
     // Each trip in from the front page reads the page as it is now, since the panel can turn pages.
     var visit by remember { mutableIntStateOf(0) }
@@ -117,7 +119,7 @@ private fun NotePanel(editor: Editor, fullscreen: Boolean, onToggleFullscreen: (
     }
     PanelPages(page, { it.depth }) { p ->
         when (p) {
-            NotePage.HOME -> HomePage(editor, fullscreen, onToggleFullscreen, ::go, close)
+            NotePage.HOME -> HomePage(editor, fullscreen, onToggleFullscreen, ::go, onSelectiveExport, close)
             NotePage.STYLES -> StylesPage(editor, styles, onImportTemplate, onBack = { page = NotePage.HOME }, onCustomize = { page = NotePage.CUSTOMIZE })
             NotePage.CUSTOMIZE -> CustomizePage(editor, styles) { page = NotePage.STYLES }
             NotePage.MARGINS -> MarginsPage(editor, margins) { page = NotePage.HOME }
@@ -131,7 +133,7 @@ private fun NotePanel(editor: Editor, fullscreen: Boolean, onToggleFullscreen: (
 // Front page
 
 @Composable
-private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, go: (NotePage) -> Unit, close: () -> Unit) {
+private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, go: (NotePage) -> Unit, onSelectiveExport: (() -> Unit)?, close: () -> Unit) {
     val vs = editor.viewSettings
     PageCard(editor)
     Spacer(Modifier.height(10.dp))
@@ -187,6 +189,17 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             CardDivider(60.dp)
         }
         NavRow(stringResource(R.string.title_view), viewSubtitle(editor), onClick = { go(NotePage.VIEW) }) { ViewPreview(vs.mode) }
+        // [FORK:export] Selective export shortcut directly inside the note gear panel
+        if (onSelectiveExport != null) {
+            CardDivider(60.dp)
+            NavRow(
+                stringResource(R.string.export_selectively),
+                stringResource(R.string.export_selectively_subtitle),
+                onClick = { close(); onSelectiveExport() },
+            ) {
+                Icon(XnotesIcons.exportDoc, null, tint = LocalPalette.current.accent.toComposeColor(), modifier = Modifier.size(22.dp))
+            }
+        }
     }
 }
 

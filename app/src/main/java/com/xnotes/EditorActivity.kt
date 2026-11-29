@@ -58,6 +58,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -106,6 +107,7 @@ import com.xnotes.ui.theme.XnotesTheme
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** How long the maths waits for the font bytes it measures with before going without. */
@@ -372,9 +374,113 @@ private fun EditorScreen(
     var pendingExportPages by remember { mutableStateOf<PendingPages?>(null) }
     // [FORK:markdown] Pane and Markdown source waiting on SAF "Export .md" destination.
     var pendingExportMd by remember { mutableStateOf<Pair<Editor, String>?>(null) }
+    // [FORK:export] Selective export modal target, pending PNG export state, and image progress dialog.
+    var selectiveExportTarget by remember { mutableStateOf<SelectiveExportTarget?>(null) }
+    var pendingSelectiveImages by remember { mutableStateOf<PendingSelectiveImages?>(null) }
+    var imageExportProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var imageExportCancel by remember { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     val scope = rememberCoroutineScope()
     val resolver = context.contentResolver
     val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+    DisposableEffect(Unit) {
+        onDispose { pendingSelectiveImages?.close() }
+    }
+
+    // [FORK:export] Save a single selectively exported page or infinite canvas as PNG via SAF.
+    val selectiveSaveImageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/png"),
+    ) { uri ->
+        val pending = pendingSelectiveImages
+        pendingSelectiveImages = null
+        if (pending == null) return@rememberLauncherForActivityResult
+        if (uri == null || (!pending.isCanvas && pending.pages.isEmpty())) {
+            pending.close()
+            return@rememberLauncherForActivityResult
+        }
+        val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
+        imageExportCancel = cancel
+        imageExportProgress = 0 to 1
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val ok = try {
+                if (cancel.get()) false
+                else runCatching {
+                    val idx = pending.pages.firstOrNull() ?: 0
+                    val png = when {
+                        pending.closedSession != null -> pending.closedSession.exportPageImagePng(idx)
+                        pending.isCanvas -> pending.openPane?.openCanvasImagePng()
+                        else -> pending.openPane?.pageImagePng(idx)
+                    } ?: return@runCatching false
+                    if (cancel.get()) return@runCatching false
+                    resolver.openOutputStream(uri, "wt")?.use { it.write(png) } != null
+                }.getOrDefault(false)
+            } finally {
+                pending.close()
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (imageExportCancel === cancel) imageExportProgress = null
+                if (!cancel.get()) {
+                    editor.message = if (ok) context.resources.getQuantityString(R.plurals.saved_images, 1, 1)
+                    else context.getString(R.string.err_save_image)
+                }
+            }
+        }
+    }
+
+    // [FORK:export] Save multiple selectively exported pages as individual PNGs into a user-picked folder.
+    val selectiveSaveImagesTreeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        val pending = pendingSelectiveImages
+        pendingSelectiveImages = null
+        if (pending == null) return@rememberLauncherForActivityResult
+        if (treeUri == null || pending.pages.isEmpty()) {
+            pending.close()
+            return@rememberLauncherForActivityResult
+        }
+        val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
+        imageExportCancel = cancel
+        val total = pending.pages.size
+        imageExportProgress = 0 to total
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val saved = try {
+                runCatching {
+                    val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                        treeUri, android.provider.DocumentsContract.getTreeDocumentId(treeUri),
+                    )
+                    val digits = if ((pending.pages.maxOrNull() ?: 0) + 1 >= 100) 3 else 2
+                    var n = 0
+                    for ((pos, pageIndex) in pending.pages.withIndex()) {
+                        if (cancel.get()) break
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            if (imageExportCancel === cancel) imageExportProgress = pos to total
+                        }
+                        val png = pending.closedSession?.exportPageImagePng(pageIndex)
+                            ?: pending.openPane?.pageImagePng(pageIndex)
+                            ?: continue
+                        if (cancel.get()) break
+                        val name = java.lang.String.format(java.util.Locale.ROOT, "%s-p%0${digits}d.png", pending.stem, pageIndex + 1)
+                        val file = android.provider.DocumentsContract.createDocument(resolver, parent, "image/png", name) ?: continue
+                        resolver.openOutputStream(file, "wt")?.use { it.write(png) }
+                        n++
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            if (imageExportCancel === cancel) imageExportProgress = (pos + 1) to total
+                        }
+                    }
+                    n
+                }.getOrDefault(0)
+            } finally {
+                pending.close()
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (imageExportCancel === cancel) imageExportProgress = null
+                if (!cancel.get()) {
+                    editor.message = if (saved > 0) context.resources.getQuantityString(R.plurals.saved_images, saved, saved)
+                    else context.getString(R.string.err_save_images)
+                }
+            }
+        }
+    }
 
     // [FORK:markdown] Export note Markdown source as a standalone .md file via SAF.
     val saveMdLauncher = rememberLauncherForActivityResult(
@@ -825,6 +931,8 @@ private fun EditorScreen(
         counting: String = "page",
         render: (java.io.OutputStream, (Int, Int) -> Unit, () -> Boolean) -> Unit,
         onReady: (java.io.File) -> Unit,
+        // [FORK:export] Guaranteed cleanup hook for transient closed-file sessions
+        onFinally: () -> Unit = {},
     ) {
         val prevJob = exportJob
         val prevCancel = exportCancel
@@ -832,27 +940,31 @@ private fun EditorScreen(
         exportCancel = cancel // the dialog's Cancel flips THIS export's flag
         exportProgress = ExportProgress(0, 0, counting) // show the dialog at once; the render fills in the real total
         exportJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            // Abort any still-running previous export (its write stream throws on the next buffer) and
-            // wait for it to fully unwind before we touch the shared temp dir — no overlapping saves.
-            prevCancel?.set(true)
-            prevJob?.join()
-            val dir = java.io.File(context.cacheDir, if (shareDir) "share" else "export").apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() } // keep only the file this export produces
-            val temp = java.io.File(dir, "$stem.pdf")
-            val ok = runCatching {
-                java.io.FileOutputStream(temp).use { fo ->
-                    // Abort the (otherwise uninterruptible) PdfBox save the moment Cancel is tapped.
-                    val o = com.xnotes.platform.CancellableOutputStream(fo) { cancel.get() }
-                    render(o, { done, total -> if (!cancel.get()) exportProgress = ExportProgress(done, total, counting) }, { cancel.get() })
+            try {
+                // Abort any still-running previous export (its write stream throws on the next buffer) and
+                // wait for it to fully unwind before we touch the shared temp dir — no overlapping saves.
+                prevCancel?.set(true)
+                prevJob?.join()
+                val dir = java.io.File(context.cacheDir, if (shareDir) "share" else "export").apply { mkdirs() }
+                dir.listFiles()?.forEach { it.delete() } // keep only the file this export produces
+                val temp = java.io.File(dir, "$stem.pdf")
+                val ok = runCatching {
+                    java.io.FileOutputStream(temp).use { fo ->
+                        // Abort the (otherwise uninterruptible) PdfBox save the moment Cancel is tapped.
+                        val o = com.xnotes.platform.CancellableOutputStream(fo) { cancel.get() }
+                        render(o, { done, total -> if (!cancel.get()) exportProgress = ExportProgress(done, total, counting) }, { cancel.get() })
+                    }
+                }.isSuccess
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (exportCancel === cancel) exportProgress = null // only the latest export owns the dialog
+                    when {
+                        cancel.get() -> temp.delete()
+                        ok -> onReady(temp)
+                        else -> { temp.delete(); if (exportCancel === cancel) editor.message = context.getString(R.string.err_export_pdf) }
+                    }
                 }
-            }.isSuccess
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                if (exportCancel === cancel) exportProgress = null // only the latest export owns the dialog
-                when {
-                    cancel.get() -> temp.delete()
-                    ok -> onReady(temp)
-                    else -> { temp.delete(); if (exportCancel === cancel) editor.message = context.getString(R.string.err_export_pdf) }
-                }
+            } finally {
+                onFinally()
             }
         }
     }
@@ -1113,6 +1225,10 @@ private fun EditorScreen(
                         render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
                         onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
                 },
+                // [FORK:export] Open Selective Export dialog for an Explorer file
+                onSelectiveExportFile = { uri, name ->
+                    selectiveExportTarget = SelectiveExportTarget.ClosedFile(uri, name)
+                },
                 onOpenSplit = { first, second -> guardedAll { openSplit(first, second) } },
                 onShareFiles = { uris -> shareFiles(uris) },
                 onOpenBeside = { uri ->
@@ -1239,6 +1355,12 @@ private fun EditorScreen(
                     val safe = pane.title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().ifEmpty { "note" }
                     saveMdLauncher.launch("$safe.md")
                 },
+                // [FORK:export] Open Selective Export dialog for the active note or infinite canvas
+                onSelectiveExport = { pane ->
+                    if (pane.editingField != null) pane.commitText()
+                    if (pane.flowEditingActive) pane.flowText.endSession()
+                    selectiveExportTarget = SelectiveExportTarget.OpenPane(pane)
+                },
             )
             SplitHost(editor, actions)
         }
@@ -1346,6 +1468,136 @@ private fun EditorScreen(
             exportProgress = null   // hide at once; the job then discards the half-written temp
         })
     }
+    // [FORK:export] Progress dialog for selective image export
+    imageExportProgress?.let { (done, total) ->
+        com.xnotes.ui.ProgressDialog(
+            title = stringResource(R.string.exporting_images),
+            detail = if (total > 1) stringResource(R.string.export_page_progress, done.coerceAtMost(total), total)
+            else stringResource(R.string.may_take_moment),
+            fraction = if (total > 1) (done.toFloat() / total).coerceIn(0f, 1f) else null,
+            inRing = if (total > 1) "$done/$total" else "",
+            onCancel = {
+                imageExportCancel?.set(true)
+                imageExportProgress = null
+            },
+        )
+    }
+    // [FORK:export] Selective Export modal (pages + range + PDF / Image) for open notes, canvases, and Explorer files
+    selectiveExportTarget?.let { target ->
+        var source by remember(target) { mutableStateOf<com.xnotes.custom.export.SelectiveExportSource?>(null) }
+        val sessionRef = remember(target) { arrayOfNulls<Editor.ClosedExportSession>(1) }
+        val handedOffRef = remember(target) { booleanArrayOf(false) }
+        var loading by remember(target) { mutableStateOf(true) }
+        var loadError by remember(target) { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(target) {
+            when (target) {
+                is SelectiveExportTarget.OpenPane -> {
+                    source = target.pane.openSelectiveExportSource()
+                    loading = false
+                    loadError = null
+                }
+                is SelectiveExportTarget.ClosedFile -> {
+                    loading = true
+                    loadError = null
+                    val session = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val s = editor.openClosedExportSession(target.uri, target.name)
+                        if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
+                            s?.close()
+                            null
+                        } else s
+                    }
+                    if (session != null) {
+                        sessionRef[0] = session
+                        source = session
+                    } else if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                        loadError = context.getString(R.string.err_selective_export_load)
+                    }
+                    loading = false
+                }
+            }
+        }
+
+        DisposableEffect(target) {
+            onDispose {
+                if (!handedOffRef[0]) {
+                    sessionRef[0]?.close()
+                    sessionRef[0] = null
+                }
+            }
+        }
+
+        com.xnotes.custom.export.SelectiveExportDialog(
+            source = source,
+            loading = loading,
+            loadError = loadError,
+            onDismiss = { selectiveExportTarget = null },
+            onExport = { pages, format ->
+                val activeSource = source ?: return@SelectiveExportDialog
+                val stem = activeSource.title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().ifEmpty { "Note" }
+                val session = sessionRef[0]
+                handedOffRef[0] = true
+                sessionRef[0] = null
+                selectiveExportTarget = null
+                when (format) {
+                    com.xnotes.custom.export.SelectiveExportFormat.PDF -> {
+                        when (target) {
+                            is SelectiveExportTarget.OpenPane -> {
+                                val pane = target.pane
+                                if (activeSource.isCanvas) {
+                                    runPdfExport(
+                                        stem = stem,
+                                        shareDir = false,
+                                        counting = "item",
+                                        render = { o, prog, cancel -> pane.exportOpenCanvasToPdf(o, prog, cancel) },
+                                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("$stem.pdf") },
+                                    )
+                                } else {
+                                    runPdfExport(
+                                        stem = stem,
+                                        shareDir = false,
+                                        counting = "page",
+                                        render = { o, prog, cancel -> pane.exportPagesToPdf(pages, o, prog, cancel) },
+                                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("$stem.pdf") },
+                                    )
+                                }
+                            }
+                            is SelectiveExportTarget.ClosedFile -> {
+                                if (session != null) {
+                                    runPdfExport(
+                                        stem = stem,
+                                        shareDir = false,
+                                        counting = if (session.isCanvas) "item" else "page",
+                                        render = { o, prog, cancel -> session.exportPagesToPdf(pages, o, prog, cancel) },
+                                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("$stem.pdf") },
+                                        onFinally = { session.close() },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    com.xnotes.custom.export.SelectiveExportFormat.IMAGE -> {
+                        pendingSelectiveImages?.close()
+                        val pending = PendingSelectiveImages(
+                            stem = stem,
+                            pages = pages,
+                            isCanvas = activeSource.isCanvas,
+                            openPane = (target as? SelectiveExportTarget.OpenPane)?.pane,
+                            closedSession = session,
+                        )
+                        pendingSelectiveImages = pending
+                        if (activeSource.isCanvas) {
+                            selectiveSaveImageLauncher.launch("$stem.png")
+                        } else if (pages.size == 1) {
+                            selectiveSaveImageLauncher.launch(java.lang.String.format(java.util.Locale.ROOT, "%s-p%02d.png", stem, pages[0] + 1))
+                        } else {
+                            selectiveSaveImagesTreeLauncher.launch(null)
+                        }
+                    }
+                }
+            },
+        )
+    }
     editor.batchExport?.let { p -> PdfBatchExportDialog(p) { editor.cancelBatchExport() } }
     // Either pane may be importing: a PDF inserted into its note.
     val importer = editor.takeIf { it.importing } ?: editor.secondary?.takeIf { it.importing }
@@ -1398,6 +1650,24 @@ private class PendingInsert(
 
 /** Side-panel pages of [editor] waiting on a SAF "Save as" destination. */
 private class PendingPages(val editor: Editor, val pages: List<Int>)
+
+// [FORK:export] Selective Export modal target and pending SAF image export state.
+private sealed interface SelectiveExportTarget {
+    data class OpenPane(val pane: Editor) : SelectiveExportTarget
+    data class ClosedFile(val uri: String, val name: String) : SelectiveExportTarget
+}
+
+private class PendingSelectiveImages(
+    val stem: String,
+    val pages: List<Int>,
+    val isCanvas: Boolean,
+    val openPane: Editor? = null,
+    val closedSession: Editor.ClosedExportSession? = null,
+) {
+    fun close() {
+        closedSession?.close()
+    }
+}
 
 /** A side-panel "Insert PDF" waiting on the picker: the pane, and the page its pages go after. */
 private class PendingPdfInsert(val editor: Editor, val after: Int)
@@ -1480,6 +1750,8 @@ private class PaneActions(
     val onInsertPdf: (Editor, Int) -> Unit,
     // [FORK:markdown] Export raw Markdown source as a .md file
     val onExportMarkdown: (Editor, String) -> Unit = { _, _ -> },
+    // [FORK:export] Open Selective Export dialog for this pane (note or infinite canvas)
+    val onSelectiveExport: (Editor) -> Unit = {},
 )
 
 /** A recording's file name when it leaves the app: its name, made safe for any folder, and its format. */
@@ -1670,6 +1942,7 @@ private fun EditorPane(
                         onInsertAudio = { actions.onInsertAudio(editor) },
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor) },
+                        onSelectiveExport = { actions.onSelectiveExport(editor) },
                     )
                 }
                 ToolbarAround(bar, onCover = canvas::setToolbarCover, onPlace = app::placeToolbar) { floatingBar ->
@@ -1709,6 +1982,7 @@ private fun EditorPane(
                         onInsertAudio = { actions.onInsertAudio(editor) },
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor) },
+                        onSelectiveExport = { actions.onSelectiveExport(editor) },
                     ) }
                 }
                 // The format bar runs along the bottom of the resized column, so right over the soft keyboard.
@@ -1723,6 +1997,7 @@ private fun EditorPane(
                         onHome = actions.onOpenBackstage,
                         onClose = onClose,
                         refocus = { runCatching { focusRequester.requestFocus() } },
+                        onSelectiveExport = { actions.onSelectiveExport(editor) },
                     )
                 }
                 ToolbarAround(bar, onCover = editor::setToolbarCover, onPlace = app::placeToolbar, strip = strip, reading = editor.readOnly, islands = islands) { floatingBar ->

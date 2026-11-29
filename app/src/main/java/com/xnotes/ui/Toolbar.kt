@@ -94,6 +94,8 @@ fun Toolbar(
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
     onTakePhoto: () -> Unit = {},
+    // [FORK:export] Selective export (PDF / Image) action on toolbar & gear panel
+    onSelectiveExport: () -> Unit = {},
 ) {
     // The five stroke tools use the designed vector drawables (res/drawable/ic_stroke_*),
     // tinted at the call site like every other icon; the rest use the built-in line set.
@@ -149,13 +151,14 @@ fun Toolbar(
                     onInsertAudio = onInsertAudio,
                     onRecordAudio = onRecordAudio,
                     onTakePhoto = onTakePhoto,
+                    onSelectiveExport = onSelectiveExport,
                 )
             }
         }
         if (editor.toolbarLayout.visibleSections.isNotEmpty()) Separator()
         // [FORK:pagecolor] Direct 1-tap All-Pages / This-Page colour switcher on the note toolbar
         NotePageColorButton(editor)
-        NoteSettingsButton(editor, fullscreen, onToggleFullscreen, onImportTemplate)
+        NoteSettingsButton(editor, fullscreen, onToggleFullscreen, onImportTemplate, onSelectiveExport = onSelectiveExport)
     }
 
     if (renaming) {
@@ -188,6 +191,7 @@ private fun ToolbarItemView(
     onInsertAudio: () -> Unit,
     onRecordAudio: () -> Unit,
     onTakePhoto: () -> Unit,
+    onSelectiveExport: () -> Unit,
 ) {
     when (item) {
         ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
@@ -222,6 +226,9 @@ private fun ToolbarItemView(
             ToolbarIcon(XnotesIcons.ruler, stringResource(R.string.tool_ruler), active = editor.rulerVisible) { editor.toggleRuler() }
 
         ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onAddStickers, onInsertAudio, onRecordAudio)
+
+        // [FORK:export] Selective export (PDF / Image) toolbar action
+        ToolbarItem.EXPORT -> ToolbarIcon(XnotesIcons.exportDoc, stringResource(R.string.export_selectively_short)) { onSelectiveExport() }
 
         ToolbarItem.UNDO -> ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = editor.canUndo, shortcut = Keys.UNDO) { editor.undo() }
         ToolbarItem.REDO -> ToolbarIcon(XnotesIcons.redo, stringResource(R.string.redo), enabled = editor.canRedo, shortcut = Keys.REDO) { editor.redo() }
