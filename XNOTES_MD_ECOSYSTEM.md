@@ -147,7 +147,7 @@
 
 ---
 
-## 4. Completed Features Summary (Phases 1–5)
+## 4. Completed Features Summary (Phases 1–6)
 
 - **Phase 1 — GitHub Fork, Upstream Sync & Side-by-Side Build**: Forked repo, `upstream` remote, clean `master`, `custom/main`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, side-by-side `com.xnotes.md.debug` (`XNotes MD`).
 - **Phase 2 — AI Markdown + LaTeX, Paper-Contrast Colors, Fonts, Select All & Obsidian Source Mode**:
@@ -163,13 +163,19 @@
   - Two image paste & insert modes in BOTH Lasso mode and Text mode (`LongPressMenu` + `FlowEditMenu`):
     1. **Push text (inline block)**: Reserves space in `FlowLayout`, splits/shifts Markdown cleanly above & below, auto-adjusts on resize/move/delete/undo, exports cleanly to PDF, and locks overlay S Pen strokes to the image across page boundaries.
     2. **Overlay (floating)**: Places freely over the page while still staying flow-anchored across multi-page edits.
-- **Phase 5 — Tap-Select Images, Live Margin Refresh, Study Typography, Auto-TOC, Copy/Export MD & Writing Spaces**:
+- **Phase 5 — Tap-Select Images, Live Margin Refresh, Study Typography, Auto-TOC, Copy/Export MD, Writing Spaces & Auto-Release CI**:
   - **1-tap Image Selection (Finger + S Pen in Text & Lasso modes)**: Both finger and S Pen can tap any unlocked image (overlay or push-text, even with strokes on top) in Text mode OR Lasso mode to select, resize, move, rotate, crop, or delete it without circling; finger drags over unselected images still pan smoothly.
   - **Instant Margin Live Refresh**: Fixed stale UI & delayed canvas refresh in `MarginsBarButton` (`DropdownMenu` local reactive state + `focusable = false` + selected preset highlights) and `Editor.flowConfigChanged()` (`flow.touch()` + `republishFlow` + `refreshInk` + `onRender()`).
   - **Line Spacing & Study Typography Presets**: Configurable line spacing (`1×`, `1.25×`, `1.5×`, `1.75×`, `2×`) + distinct Heading colour & Equation colour in `StudyStyleBarButton` & `TextToolConfigPopup` (persisted in `flow.xml` and `newNoteFlow`, omitted when default).
   - **Auto-Generated Markdown Table of Contents**: Populates the existing side-panel `Contents` tab automatically from Markdown headings (`#`–`######`) with 1-tap page jumps, level folding, and live page updates when no PDF outline exists.
   - **Copy Selection as Markdown + Export `.md`**: `Copy as Markdown` icon in `FlowEditMenu` (exact sub-paragraph slicing preserving `$LaTeX$`, `**bold**`, code, links) + `Export .md` button in `MarkdownSourceDialog` using Android SAF `CreateDocument("text/markdown")`.
   - **1-Tap Anchored & Resizable Writing Spaces**: Insert blank derivation spaces between Markdown paragraphs from `LongPressMenu` or `FlowEditMenu`; subtle screen-only dashed guide lines, interactive bottom drag-to-resize grip pill, right-edge `×` remove button, automatic S Pen stroke capture (`AnchorKind.INLINE_BLOCK`), cross-page migration, atomic Undo/Redo, and `anchors.json` persistence.
+  - **GitHub Actions Auto-Release CI** (`.github/workflows/build-apk-release.yml`): Runs unit tests, builds & signs `app-debug.apk` with persistent `DEBUG_KEYSTORE_BASE64` secret (seamless in-place upgrades), and publishes a GitHub Release on every push to `custom/main`.
+- **Phase 6 — Editorial Rendering Polish, Compact Inline LaTeX & Broken Command Fixes**:
+  - **KaTeX/AI LaTeX Alias Sanitizer** (`AiMarkdownNormalizer.sanitizeLatexForRenderer` + `MathRendering.source`): Automatically maps unsupported `com.hrm.latex.parser` aliases (`\lt` → `<`, `\gt` → `>`, `\impliedby` → `\Leftarrow`, `\ohm` → `\Omega`, `\colon` → `:`, `\Box` → `\square`, `\Diamond` → `\diamond`, `\sout` → `\cancel`, `\phase` → `\angle`, `\newline` → `\\`) while preserving escaped `\\` line breaks — fixes broken red equations both on new pastes AND in already-saved notes.
+  - **Compact `\textstyle` Inline Math & Tight Inline Padding** (`LatexInternals.kt`, `MathRendering.kt`): Explicitly switches inline math from `RenderContext`'s default `MathStyle.DISPLAY` to `MathStyle.TEXT` (compact KaTeX-sized fractions & limits) and trims `LatexRenderer`'s 0.15em/0.10em standalone-widget padding down to a crisp ~1px AA margin for inline formulas (eliminating awkward `( Y -connected)` / `( R_2 )` whitespace gaps and vertical bloat) across screen, raster, and PDF vector export.
+  - **Paper-Luminance Code Theme, Table Rules & Inline Code Chips** (`Editor.kt`, `FlowLayout.kt`, `FlowPainter.kt`): Keyed `activeCodeTheme()` and `tableRuleColor()` to actual page paper luminance instead of app dark chrome (fixing pitch-black inline code boxes on white paper), scaled inline code optically to `0.90×`, and bounded subtle paper-adaptive inline code pills to prose ascent/descent.
+  - **Editorial Typography & Pagination Rhythm** (`TextFlow.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`): Tuned `H3..H6` scales (`1.32×..1.04×`, preserving `H1=2.0×` and `H2=1.75×` for upstream XML tests), added heading keep-with-next (prevents split/orphan headings across pages), capped leading on tall inline-math lines and wrapped headings, compacted post-heading and rule blank spacers, added clean inter-bullet breathing room, anchored bullet/checkbox sizing to prose `textAscent` (no giant floating bullets on fraction lines), and refined horizontal rules to subtle hairlines.
 
 ---
 

@@ -20,6 +20,7 @@ object AiMarkdownNormalizer {
     private val INLINE_CODE_SPLIT_RE = Regex("(`+[^`]*?`+)")
     private val INLINE_PAREN_MATH_RE = Regex("(^|[^\\\\])\\\\\\((.+?)\\\\\\)")
     private val INLINE_BRACKET_MATH_RE = Regex("(^|[^\\\\])\\\\\\[(.+?)\\\\\\]")
+    private val INLINE_DOUBLE_DOLLAR_RE = Regex("(?<!\\\\)\\$\\$([^\\n]+?)\\$\\$")
     private val BR_TAG_RE = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
     private val HEADING_LINE_RE = Regex("^#{1,6}\\s+\\S", RegexOption.MULTILINE)
     private val LIST_LINE_RE = Regex("^\\s*(?:[-*+]|\\d{1,9}[.)])\\s+\\S", RegexOption.MULTILINE)
@@ -27,6 +28,64 @@ object AiMarkdownNormalizer {
     private val INLINE_DOLLAR_MATH_RE = Regex("(?<!\\\\)\\$(?!\\s)([^$\\n]+?)(?<!\\s)\\$")
     private val BOLD_RE = Regex("\\*\\*[^*\\n]+?\\*\\*")
     private val BLOCKQUOTE_RE = Regex("^>\\s+\\S", RegexOption.MULTILINE)
+
+    // KaTeX / MathJax / AI command aliases that com.hrm.latex.parser 1.5.0 does not recognize natively
+    // (unrecognized commands fall through as LatexNode.Command and render as red error text).
+    private val UNSUPPORTED_LATEX_ALIASES = mapOf(
+        "lt" to "<",
+        "gt" to ">",
+        "impliedby" to "\\Leftarrow",
+        "ohm" to "\\Omega",
+        "colon" to ":",
+        "Box" to "\\square",
+        "Diamond" to "\\diamond",
+        "sout" to "\\cancel",
+        "phase" to "\\angle",
+        "newline" to "\\\\",
+    )
+
+    /**
+     * Rewrites KaTeX/AI-emitted LaTeX command aliases that `com.hrm.latex.parser` does not know
+     * (such as `\lt`, `\gt`, `\impliedby`, `\ohm`, `\colon`, `\Box`, `\Diamond`, `\sout`, `\phase`,
+     * `\newline`) into standard LaTeX tokens it renders natively. Walks character-by-character so
+     * escaped `\\` line breaks immediately followed by letters (e.g. `a \\lt`) are never altered.
+     */
+    fun sanitizeLatexForRenderer(latex: String): String {
+        if ('\\' !in latex) return latex
+        val n = latex.length
+        val sb = StringBuilder(n)
+        var i = 0
+        while (i < n) {
+            val c = latex[i]
+            if (c != '\\') {
+                sb.append(c)
+                i++
+                continue
+            }
+            // Escaped backslash `\\` (line break in aligned/cases/matrix): preserve verbatim
+            if (i + 1 < n && latex[i + 1] == '\\') {
+                sb.append("\\\\")
+                i += 2
+                continue
+            }
+            if (i + 1 < n && latex[i + 1].isLetter()) {
+                var j = i + 1
+                while (j < n && latex[j].isLetter()) j++
+                val cmd = latex.substring(i + 1, j)
+                val replacement = UNSUPPORTED_LATEX_ALIASES[cmd]
+                if (replacement != null) {
+                    sb.append(replacement)
+                } else {
+                    sb.append(latex, i, j)
+                }
+                i = j
+            } else {
+                sb.append(c)
+                i++
+            }
+        }
+        return sb.toString()
+    }
 
     /**
      * Normalizes AI-generated Markdown quirks (mixed `\[...\]` / `\(...\)` / inline `$$...$$`,
@@ -58,12 +117,12 @@ object AiMarkdownNormalizer {
             if (mathMode == 2) { // inside \[ ... \]
                 val trimmedEnd = line.trimEnd()
                 if (trimmedEnd.endsWith("\\]") && !trimmedEnd.endsWith("\\\\]")) {
-                    val body = stripLatexComment(trimmedEnd.dropLast(2))
+                    val body = sanitizeLatexForRenderer(stripLatexComment(trimmedEnd.dropLast(2)))
                     if (body.isNotBlank()) out.add(body)
                     out.add("$mathPrefix$$")
                     mathMode = 0
                 } else {
-                    out.add(stripLatexComment(line))
+                    out.add(sanitizeLatexForRenderer(stripLatexComment(line)))
                 }
                 continue
             }
@@ -74,12 +133,12 @@ object AiMarkdownNormalizer {
                     out.add("$mathPrefix$$")
                     mathMode = 0
                 } else if (trimmedEnd.endsWith("$$") && !trimmedEnd.endsWith("\\$$")) {
-                    val body = stripLatexComment(trimmedEnd.dropLast(2))
+                    val body = sanitizeLatexForRenderer(stripLatexComment(trimmedEnd.dropLast(2)))
                     if (body.isNotBlank()) out.add(body)
                     out.add("$mathPrefix$$")
                     mathMode = 0
                 } else {
-                    out.add(stripLatexComment(line))
+                    out.add(sanitizeLatexForRenderer(stripLatexComment(line)))
                 }
                 continue
             }
@@ -103,12 +162,12 @@ object AiMarkdownNormalizer {
             when {
                 singleDollar != null && singleDollar.groupValues[1].isNotBlank() && !singleDollar.groupValues[1].contains("$$") -> {
                     out.add("$open$$")
-                    out.add("$cont${stripLatexComment(singleDollar.groupValues[1]).trim()}")
+                    out.add("$cont${sanitizeLatexForRenderer(stripLatexComment(singleDollar.groupValues[1])).trim()}")
                     out.add("$cont$$")
                 }
                 singleBracket != null && singleBracket.groupValues[1].isNotBlank() -> {
                     out.add("$open$$")
-                    out.add("$cont${stripLatexComment(singleBracket.groupValues[1]).trim()}")
+                    out.add("$cont${sanitizeLatexForRenderer(stripLatexComment(singleBracket.groupValues[1])).trim()}")
                     out.add("$cont$$")
                 }
                 body.trim() == "\\[" -> {
@@ -118,7 +177,7 @@ object AiMarkdownNormalizer {
                 }
                 body.startsWith("\\[") && !body.contains("\\]") -> {
                     out.add("$open$$")
-                    val rest = stripLatexComment(body.substring(2)).trim()
+                    val rest = sanitizeLatexForRenderer(stripLatexComment(body.substring(2))).trim()
                     if (rest.isNotEmpty()) out.add("$cont$rest")
                     mathMode = 2
                     mathPrefix = cont
@@ -130,7 +189,7 @@ object AiMarkdownNormalizer {
                 }
                 body.startsWith("$$") && !body.substring(2).contains("$$") -> {
                     out.add("$open$$")
-                    val rest = stripLatexComment(body.substring(2)).trim()
+                    val rest = sanitizeLatexForRenderer(stripLatexComment(body.substring(2))).trim()
                     if (rest.isNotEmpty()) out.add("$cont$rest")
                     mathMode = 1
                     mathPrefix = cont
@@ -232,10 +291,15 @@ object AiMarkdownNormalizer {
 
     private fun normalizeInlineMathSegment(seg: String): String {
         var s = INLINE_PAREN_MATH_RE.replace(seg) { m ->
-            "${m.groupValues[1]}$${m.groupValues[2].trim()}$"
+            "${m.groupValues[1]}$${sanitizeLatexForRenderer(m.groupValues[2].trim())}$"
         }
         s = INLINE_BRACKET_MATH_RE.replace(s) { m ->
-            "${m.groupValues[1]}$$${m.groupValues[2].trim()}$$"
+            "${m.groupValues[1]}$$${sanitizeLatexForRenderer(m.groupValues[2].trim())}$$"
+        }
+        if ("$$" in s) {
+            s = INLINE_DOUBLE_DOLLAR_RE.replace(s) { m ->
+                "$$${sanitizeLatexForRenderer(m.groupValues[1])}$$"
+            }
         }
         s = trimAsymmetricInlineDollars(s)
         return s
@@ -243,7 +307,8 @@ object AiMarkdownNormalizer {
 
     /**
      * Fixes AI outputs with asymmetric spaces inside `$ ...$` or `$... $` ONLY when the body
-     * clearly looks like LaTeX/math (contains `\`, `^`, `_`, `=`, etc.), leaving currency like
+     * clearly looks like LaTeX/math (contains `\`, `^`, `_`, `=`, etc.), and sanitizes
+     * unsupported KaTeX/AI aliases inside valid `$...$` math spans, leaving currency like
      * `$5 and $10` completely untouched.
      */
     private fun trimAsymmetricInlineDollars(s: String): String {
@@ -257,8 +322,13 @@ object AiMarkdownNormalizer {
                     val inner = s.substring(i + 1, close)
                     val trimmed = inner.trim()
                     val asymmetric = inner.isNotEmpty() && (inner.first().isWhitespace() != inner.last().isWhitespace())
+                    val tight = inner.isNotEmpty() && !inner.first().isWhitespace() && !inner.last().isWhitespace()
                     if (asymmetric && trimmed.isNotEmpty() && looksLikeMathBody(trimmed)) {
-                        out.append('$').append(trimmed).append('$')
+                        out.append('$').append(sanitizeLatexForRenderer(trimmed)).append('$')
+                        i = close + 1
+                        continue
+                    } else if (tight && '\\' in inner) {
+                        out.append('$').append(sanitizeLatexForRenderer(inner)).append('$')
                         i = close + 1
                         continue
                     }

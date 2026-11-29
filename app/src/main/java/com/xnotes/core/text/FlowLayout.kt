@@ -16,12 +16,20 @@ import com.xnotes.core.pal.TextMeasurer
  * sets in its own faces anyway, so this only shows when the LaTeX behind it
  * does, which is exactly when it should not look like the prose around it.
  */
-fun resolveFont(flow: TextFlow, para: Paragraph, style: CharStyle): FontSpec = FontSpec(
-    pointSize = style.sizePt ?: para.textSizePt(flow),
-    face = if (para.codeLang != null || style.code || style.math) flow.monoFace else style.face ?: flow.defaultFace,
-    bold = style.bold,
-    italic = style.italic,
-)
+fun resolveFont(flow: TextFlow, para: Paragraph, style: CharStyle): FontSpec {
+    val rawPt = style.sizePt ?: para.textSizePt(flow)
+    // [FORK:markdown] Monospace inline code runs optically slightly larger than proportional prose;
+    // scale to 0.90x (matching standard editorial Markdown CSS 0.875em) so badges sit seamlessly inline.
+    val isInlineCode = style.code && para.codeLang == null && !style.math
+    return FontSpec(
+        pointSize = if (isInlineCode) rawPt * INLINE_CODE_SCALE else rawPt,
+        face = if (para.codeLang != null || style.code || style.math) flow.monoFace else style.face ?: flow.defaultFace,
+        bold = style.bold,
+        italic = style.italic,
+    )
+}
+
+private const val INLINE_CODE_SCALE = 0.90
 
 /**
  * One wrapped line of a paragraph: characters [startChar, endChar) of its plain
@@ -652,11 +660,61 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
             var rect = contentRects.getOrElse(page) { spare }
             var avail = (rect.w - indentPx).coerceAtLeast(MIN_LINE_WIDTH)
             var lines = breakLines(flow, para, avail)
+            val lineMult = flow.lineSpacing.coerceIn(TextFlow.MIN_LINE_SPACING, TextFlow.MAX_LINE_SPACING)
+            val paraShape = shapeOf(flow, para, maxMathWidth = avail)
+            val baseH = paraShape.emptyMetrics.height
+            val prevPara = flow.paragraphs.getOrNull(paraIndex - 1)
+            val nextPara = flow.paragraphs.getOrNull(paraIndex + 1)
+
+            // [FORK:markdown] Keep headings united and attached to the first line of their content
+            // (eliminates mid-heading page splits and orphan headings stranded at the bottom of a page).
+            if (para.headingLevel > 0 && y > rect.top + EPS) {
+                val headingH = lines.sumOf { lineAdvance(para, prevPara, nextPara, it, baseH, lineMult) }
+                val keepWithH = headingKeepWithHeight(flow, cells, paraIndex, rect, lineMult)
+                val needed = headingH + keepWithH
+                if (y + needed > rect.bottom + EPS && needed <= rect.h + EPS) {
+                    page++
+                    if (page > throughPage) break
+                    rect = contentRects.getOrElse(page) { spare }
+                    y = rect.top
+                    val widthNow = (rect.w - indentPx).coerceAtLeast(MIN_LINE_WIDTH)
+                    if (widthNow != avail) {
+                        avail = widthNow
+                        lines = breakLines(flow, para, avail)
+                    }
+                }
+            }
+
+            // [FORK:markdown] Add clean inter-item breathing room between consecutive list items
+            // and before a heading that directly follows non-empty prose without a blank spacer.
+            if (y > rect.top + EPS) {
+                val preGap = when {
+                    prevPara != null && prevPara.list != ListKind.NONE && para.list != ListKind.NONE ->
+                        baseH * LIST_ITEM_GAP_FRAC
+                    para.headingLevel > 0 && prevPara != null && prevPara.length > 0 &&
+                        !prevPara.rule && prevPara.headingLevel == 0 && prevPara.table == null ->
+                        baseH * PRE_HEADING_GAP_FRAC
+                    else -> 0.0
+                }
+                if (preGap > 0.0 && y + preGap + lines.first().height <= rect.bottom + EPS) {
+                    y += preGap
+                }
+            }
+
             var li = 0
             var firstLine = true
             while (li < lines.size) {
                 val bl = lines[li]
-                if (y + bl.height > rect.bottom + EPS && y > rect.top + EPS) {
+                val curShape = shapeOf(flow, para, maxMathWidth = avail)
+                val curBaseH = curShape.emptyMetrics.height
+                val curBaseAscent = curShape.emptyMetrics.ascent
+                // Gentle top clearance when a tall inline formula rises above prose ascent
+                val topClearance = if (y > rect.top + EPS && bl.ascent > curBaseAscent + 2.0) {
+                    minOf(bl.ascent - curBaseAscent, curBaseH * TALL_MATH_TOP_CAP_FRAC)
+                } else {
+                    0.0
+                }
+                if (y + topClearance + bl.height > rect.bottom + EPS && y > rect.top + EPS) {
                     page++
                     rect = contentRects.getOrElse(page) { spare }
                     y = rect.top
@@ -667,18 +725,18 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
                         li = 0
                         continue
                     }
+                } else if (topClearance > 0.0) {
+                    y += topClearance
                 }
                 val placed = placeLine(
-                    flow, para, paraIndex, shapeOf(flow, para, maxMathWidth = avail), bl, rect, indentPx, avail, y,
+                    flow, para, paraIndex, curShape, bl, rect, indentPx, avail, y,
                     lastLineOfPara = li == lines.lastIndex,
                     firstLineOfPara = firstLine && bl.startChar == 0,
                     ordinal = ordinal,
                     quoteId = if (quote != null) quoteId else -1,
                 )
                 pageLines.getOrNull(page)?.add(placed)
-                // [FORK:markdown] Apply user line spacing to prose/headings/lists (keep code blocks compact)
-                val lineMult = if (para.codeLang != null || para.rule) 1.0 else flow.lineSpacing.coerceIn(TextFlow.MIN_LINE_SPACING, TextFlow.MAX_LINE_SPACING)
-                y += bl.height * lineMult
+                y += lineAdvance(para, prevPara, nextPara, bl, curBaseH, lineMult)
                 firstLine = false
                 li++
             }
@@ -700,6 +758,65 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
     private fun indentOf(para: Paragraph): Double =
         (if (para.quote != null) QUOTE_INSET_PX else 0.0) + para.indent * INDENT_STEP_PX +
             if (para.list != ListKind.NONE) MARKER_GUTTER_PX else 0.0
+
+    /**
+     * Vertical advance after placing [bl] of [para]. Keeps code blocks compact, keeps wrapped
+     * multi-line headings visually cohesive, compacts blank spacers immediately after headings or
+     * around rules, and caps extra leading on tall inline-equation lines so `lineSpacing > 1.0`
+     * never multiplies a fraction's full height into an empty chasm.
+     */
+    private fun lineAdvance(
+        para: Paragraph,
+        prevPara: Paragraph?,
+        nextPara: Paragraph?,
+        bl: BrokenLine,
+        baseH: Double,
+        lineMult: Double,
+    ): Double {
+        val extraLead = (lineMult - 1.0) * baseH
+        return when {
+            para.codeLang != null -> bl.height
+            para.rule -> bl.height * RULE_HEIGHT_FRAC
+            para.headingLevel > 0 -> bl.height + (lineMult - 1.0) * minOf(bl.height, baseH) * HEADING_LEAD_FACTOR
+            para.length == 0 && para.isDefaultStyle() -> when {
+                prevPara != null && prevPara.headingLevel > 0 -> baseH * POST_HEADING_BLANK_FRAC
+                (prevPara != null && prevPara.rule) || (nextPara != null && nextPara.rule) -> baseH * RULE_BLANK_FRAC
+                else -> bl.height + extraLead * BLANK_LEAD_FACTOR
+            }
+            bl.height > baseH + 1.0 -> bl.height + minOf(extraLead, baseH * TALL_MATH_LEAD_CAP_FRAC)
+            else -> bl.height * lineMult
+        }
+    }
+
+    /**
+     * Height of the first line of content immediately following heading [paraIndex] (including an
+     * optional single blank spacer paragraph between them), so a heading stays with what it introduces.
+     */
+    private fun headingKeepWithHeight(
+        flow: TextFlow,
+        cells: CellIndex,
+        paraIndex: Int,
+        rect: Rect,
+        lineMult: Double,
+    ): Double {
+        var idx = paraIndex + 1
+        var extra = 0.0
+        val next = flow.paragraphs.getOrNull(idx) ?: return 0.0
+        if (next.breakBefore) return 0.0
+        if (next.length == 0 && next.isDefaultStyle() && cells.blockAt(idx) == null) {
+            val blankH = shapeOf(flow, next, maxMathWidth = rect.w).emptyMetrics.height
+            extra += blankH * POST_HEADING_BLANK_FRAC
+            idx++
+        }
+        val target = flow.paragraphs.getOrNull(idx) ?: return 0.0
+        if (target.breakBefore) return 0.0
+        if (cells.blockAt(idx) != null) {
+            return extra + defaultSlotHeight(flow) * 2.0
+        }
+        val targetAvail = (rect.w - indentOf(target)).coerceAtLeast(MIN_LINE_WIDTH)
+        val firstLine = breakLines(flow, target, targetAvail).firstOrNull() ?: return extra
+        return extra + firstLine.height * (if (target.headingLevel > 0) 1.0 + (lineMult - 1.0) * HEADING_LEAD_FACTOR else 1.0)
+    }
 
     /** The mark for a break whose page's text ends at [y]: just [below] it, or else just above it. */
     private fun breakMark(flow: TextFlow, rect: Rect, y: Double, below: Boolean): BreakMark {
@@ -999,6 +1116,8 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
             quoteBar = contentRect.left,
             callout = para.quote?.kind,
             isHeading = para.headingLevel > 0,
+            textAscent = shape.emptyMetrics.ascent,
+            textDescent = shape.emptyMetrics.descent,
         )
     }
 
@@ -1127,6 +1246,16 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         private const val EPS = 0.01
         // [FORK:anchor] Top & bottom breathing room around inline push-text images (content px)
         const val INLINE_BLOCK_PAD_PX = 12.0
+        // [FORK:markdown] Editorial typography spacing proportions
+        private const val HEADING_LEAD_FACTOR = 0.28
+        private const val BLANK_LEAD_FACTOR = 0.35
+        private const val POST_HEADING_BLANK_FRAC = 0.42
+        private const val RULE_BLANK_FRAC = 0.48
+        private const val RULE_HEIGHT_FRAC = 0.72
+        private const val LIST_ITEM_GAP_FRAC = 0.24
+        private const val PRE_HEADING_GAP_FRAC = 0.35
+        private const val TALL_MATH_LEAD_CAP_FRAC = 0.30
+        private const val TALL_MATH_TOP_CAP_FRAC = 0.22
 
         /** The wand hands out the spare width in steps of about this fraction of it. */
         private const val FIT_STEPS = 200.0

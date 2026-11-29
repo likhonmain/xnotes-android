@@ -153,10 +153,9 @@ class Paragraph(
         const val MAX_INDENT = 6
         const val MAX_HEADING = 6
 
-        // A geometric run at about 1.125 a step, so every level is visibly its own and
-        // h1 lands on twice the body size. The tail has to stay above 1.0: a heading
-        // that measures the same as body text is only bold, which is not a level.
-        private val HEADING_SCALE = doubleArrayOf(2.0, 1.75, 1.55, 1.4, 1.25, 1.1)
+        // [FORK:markdown] Refined study heading hierarchy: keeps h1 (2.0x) and h2 (1.75x, preserved
+        // for older-reader XML compatibility) while tuning h3..h6 for crisp editorial readability.
+        private val HEADING_SCALE = doubleArrayOf(2.0, 1.75, 1.32, 1.18, 1.10, 1.04)
 
         /** A heading's own text: bold, its size left to the level so it follows the base. */
         val HEADING_STYLE = CharStyle(bold = true)

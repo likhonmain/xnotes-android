@@ -470,8 +470,19 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             runCatching { com.xnotes.format.HelixTheme.parse(java.io.File(path).readText()) }.getOrNull()
         }
 
-    private fun activeCodeTheme(): com.xnotes.core.text.HighlightTheme = customCodeTheme
-        ?: if (resolvedAppearance(settings.prefs) != "light") {
+    // [FORK:markdown] Determine whether the active/exported document uses dark paper rather than
+    // relying on app UI dark chrome, so light/white pages in dark mode never get dark code boxes.
+    private fun isDarkPaper(doc: Document? = null): Boolean {
+        val d = doc ?: state.document
+        val page = (if (d === state.document) d.pages.getOrNull(state.currentPageIndex()) else null)
+            ?: d.pages.firstOrNull()
+        val paper = page?.resolvedPageColor(d, if (d === state.document) state.pageColorOverride else null)
+            ?: state.palette.paper
+        return paper.luminance() < 0.5
+    }
+
+    private fun activeCodeTheme(doc: Document? = null): com.xnotes.core.text.HighlightTheme = customCodeTheme
+        ?: if (isDarkPaper(doc)) {
             com.xnotes.core.text.HighlightTheme.DARK
         } else {
             com.xnotes.core.text.HighlightTheme.LIGHT
@@ -3404,12 +3415,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      */
     private fun themedFlowLayout(flow: com.xnotes.core.text.TextFlow, doc: Document? = null): FlowLayout {
         val layout = FlowLayout(textMeasurer, com.xnotes.platform.MathRendering.Blocking)
-        val theme = activeCodeTheme()
+        val theme = activeCodeTheme(doc)
         layout.codeBackground = { theme.background }
-        layout.autoColor = { defaultTextColor() }
+        val textInk = defaultTextColor(doc)
+        layout.autoColor = { textInk }
         val accent = palette.accent
         layout.accentColor = { accent }
-        val rule = tableRuleColor()
+        val rule = tableRuleColor(doc)
         layout.ruleColor = { rule }
         // [FORK:anchor] Preserve inline push-text image gaps in PDF exports too
         if (doc != null) {
@@ -9613,11 +9625,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * The flow's base text colour for the active paper: checks the actual resolved paper
      * colour so light/white pages in dark mode always get legible dark ink instead of white-on-white.
      */
-    private fun defaultTextColor(): Rgba {
+    private fun defaultTextColor(doc: Document? = null): Rgba {
         // [FORK:markdown] Resolve against actual page paper colour, not just UI dark theme
-        val doc = state.document
-        val page = doc.pages.getOrNull(state.currentPageIndex()) ?: doc.pages.firstOrNull()
-        val paper = page?.resolvedPageColor(doc, state.pageColorOverride) ?: state.palette.paper
+        val d = doc ?: state.document
+        val page = (if (d === state.document) d.pages.getOrNull(state.currentPageIndex()) else null)
+            ?: d.pages.firstOrNull()
+        val paper = page?.resolvedPageColor(d, if (d === state.document) state.pageColorOverride else null)
+            ?: state.palette.paper
         return com.xnotes.custom.markdown.AiMarkdownNormalizer.contrastInkForPaper(paper)
     }
 
@@ -10153,8 +10167,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         settingsRepo.save(settings)
     }
 
-    /** A table's Auto rule colour: a grey, lighter on dark paper and darker on light paper. */
-    fun tableRuleColor(): Rgba = if (palette.isDark) Rgba(140, 140, 140) else Rgba(100, 100, 100)
+    /** A table's Auto rule colour: crisp paper-adaptive grey (subtle light grey on white paper, medium on dark). */
+    fun tableRuleColor(doc: Document? = null): Rgba =
+        if (isDarkPaper(doc)) Rgba(120, 126, 138, 255) else Rgba(205, 210, 218, 255)
 
     /** The table the caret or selection start sits in, or null. */
     fun flowCaretTable(): FlowTable? = flowCaretParagraph()?.table

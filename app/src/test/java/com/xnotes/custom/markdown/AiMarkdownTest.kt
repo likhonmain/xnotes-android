@@ -277,4 +277,95 @@ class AiMarkdownTest {
         assertTrue("1.75x line spacing must significantly increase prose line spacing", proseGap2 > proseGap1 + 10.0)
         assertEquals("Code blocks should remain compact regardless of prose line spacing", codeGap1, codeGap2, 0.5)
     }
+
+    @Test
+    fun sanitizesUnsupportedLatexAliasesWithoutTouchingLineBreaksOrCode() {
+        // Direct sanitizer checks (used by MathRendering for existing notes too)
+        assertEquals("0 < s < 1", AiMarkdownNormalizer.sanitizeLatexForRenderer("0 \\lt s \\lt 1"))
+        assertEquals("s > 1", AiMarkdownNormalizer.sanitizeLatexForRenderer("s \\gt 1"))
+        assertEquals("N_r < N_s", AiMarkdownNormalizer.sanitizeLatexForRenderer("N_r \\lt N_s"))
+        assertEquals("R = 10 \\Omega", AiMarkdownNormalizer.sanitizeLatexForRenderer("R = 10 \\ohm"))
+        assertEquals("A \\Leftarrow B", AiMarkdownNormalizer.sanitizeLatexForRenderer("A \\impliedby B"))
+        assertEquals("f: X \\to Y", AiMarkdownNormalizer.sanitizeLatexForRenderer("f\\colon X \\to Y"))
+        assertEquals("\\square \\diamond \\cancel{x} \\angle 30^\\circ", AiMarkdownNormalizer.sanitizeLatexForRenderer("\\Box \\Diamond \\sout{x} \\phase 30^\\circ"))
+        // Must NOT corrupt `\\` LaTeX line break followed by letters `lt`, nor prefixes like `\lty`, nor supported `\le`/`\ge`
+        assertEquals("a &= b \\\\lt &= c", AiMarkdownNormalizer.sanitizeLatexForRenderer("a &= b \\\\lt &= c"))
+        assertEquals("\\lty + \\le + \\ge", AiMarkdownNormalizer.sanitizeLatexForRenderer("\\lty + \\le + \\ge"))
+
+        // Full normalize pipeline sanitizes inline & display math while preserving code & currency
+        val md = """
+            Motoring (${'$'}0 \lt s \lt 1${'$'}), Braking (${'$'}s \gt 1${'$'}), cost ${'$'}5 and ${'$'}10, code `\lt \gt`.
+            $$
+            N_r \lt N_s \impliedby s \gt 0
+            $$
+        """.trimIndent()
+        val norm = AiMarkdownNormalizer.normalize(md)
+        assertTrue(norm.contains("\$0 < s < 1\$"))
+        assertTrue(norm.contains("\$s > 1\$"))
+        assertTrue(norm.contains("\$5 and \$10"))
+        assertTrue(norm.contains("`\\lt \\gt`"))
+        assertTrue(norm.contains("N_r < N_s \\Leftarrow s > 0"))
+    }
+
+    @Test
+    fun typographyPolishKeepsHeadingsWithContentAndAvoidsTallMathChasms() {
+        val measurer = com.xnotes.core.FakeTextMeasurer()
+        val math = com.xnotes.core.FakeMathTypesetter()
+        val layout = com.xnotes.core.text.FlowLayout(measurer, math)
+
+        // 1. Tall inline math at 1.5x lineSpacing must NOT multiply full formula height by 1.5x
+        val mathFlow = TextFlow().apply {
+            margins = com.xnotes.core.text.FlowMargins(0.0, 0.0, 0.0, 0.0)
+            lineSpacing = 1.5
+            paragraphs.add(
+                com.xnotes.core.text.Paragraph(
+                    mutableListOf(
+                        com.xnotes.core.text.Run("a "),
+                        com.xnotes.core.text.Run("x/y", com.xnotes.core.text.CharStyle(math = true)),
+                    ),
+                ),
+            )
+            paragraphs.add(com.xnotes.core.text.Paragraph(mutableListOf(com.xnotes.core.text.Run("next line"))))
+        }
+        val mf = layout.layout(mathFlow, listOf(com.xnotes.core.text.PageBox(400.0, 400.0)), 150)
+        val line0 = mf.pages[0].lines[0]
+        val line1 = mf.pages[0].lines[1]
+        val gapBelowFormula = line1.top - line0.bottom
+        // Naive `bl.height * 1.5` would leave 0.5 * 39.6 = 19.8px empty chasm; capped leading keeps it <= 0.30 * 15.6 = 4.68px
+        assertTrue("Tall inline math gap ($gapBelowFormula) should be capped tightly", gapBelowFormula < 6.0)
+        // Prose textAscent stays at 12.0 even though inline math raised line ascent to 36.0
+        assertEquals(12.0, line0.textAscent, 1e-6)
+
+        // 2. Keep-with-next prevents orphan heading at page bottom
+        val orphanFlow = TextFlow().apply {
+            margins = com.xnotes.core.text.FlowMargins(0.0, 0.0, 0.0, 0.0)
+            paragraphs.add(com.xnotes.core.text.Paragraph(mutableListOf(com.xnotes.core.text.Run("line 1"))))
+            paragraphs.add(com.xnotes.core.text.Paragraph(mutableListOf(com.xnotes.core.text.Run("line 2"))))
+            paragraphs.add(com.xnotes.core.text.Paragraph(mutableListOf(com.xnotes.core.text.Run("Heading", com.xnotes.core.text.Paragraph.HEADING_STYLE)), headingLevel = 3))
+            paragraphs.add(com.xnotes.core.text.Paragraph(mutableListOf(com.xnotes.core.text.Run("Body under heading"))))
+        }
+        // Page height 55px holds line1 (15.6) + line2 (15.6) = 31.2, leaving 23.8px (fits H3=19.65 alone, NOT H3+Body=35.25)
+        val of = layout.layout(orphanFlow, listOf(com.xnotes.core.text.PageBox(400.0, 55.0), com.xnotes.core.text.PageBox(400.0, 200.0)), 150)
+        assertEquals("Heading must move off page 0 rather than being orphaned", 2, of.pages[0].lines.size)
+        assertEquals("Heading and its body must stay together on page 1", listOf(2, 3), of.pages[1].lines.map { it.paraIndex })
+
+        // 3. Consecutive sibling list items get subtle inter-item breathing room
+        val listFlow = TextFlow().apply {
+            margins = com.xnotes.core.text.FlowMargins(0.0, 0.0, 0.0, 0.0)
+            paragraphs.add(com.xnotes.core.text.Paragraph(mutableListOf(com.xnotes.core.text.Run("item 1")), list = com.xnotes.core.text.ListKind.BULLET))
+            paragraphs.add(com.xnotes.core.text.Paragraph(mutableListOf(com.xnotes.core.text.Run("item 2")), list = com.xnotes.core.text.ListKind.BULLET))
+        }
+        val lf = layout.layout(listFlow, listOf(com.xnotes.core.text.PageBox(400.0, 200.0)), 150)
+        val listGap = lf.pages[0].lines[1].top - lf.pages[0].lines[0].bottom
+        assertTrue("Consecutive bullets should have clean breathing room ($listGap)", listGap > 2.0)
+
+        // 4. Inline code resolves optically smaller (0.90x) in mono face
+        val inlineCodeFont = com.xnotes.core.text.resolveFont(
+            TextFlow(),
+            com.xnotes.core.text.Paragraph(),
+            com.xnotes.core.text.CharStyle(code = true),
+        )
+        assertEquals(FontFace.MONO, inlineCodeFont.face)
+        assertEquals(12.0 * 0.90, inlineCodeFont.pointSize, 1e-6)
+    }
 }

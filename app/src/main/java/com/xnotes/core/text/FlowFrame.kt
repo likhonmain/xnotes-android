@@ -101,6 +101,9 @@ class PlacedLine(
     val callout: CalloutKind? = null,
     // [FORK:markdown] Marks heading lines so FlowPainter can apply optional headingColor
     val isHeading: Boolean = false,
+    // [FORK:markdown] Prose font metrics of this paragraph (unaffected by tall inline math) so bullets & code chips stay proportional
+    val textAscent: Double = baseline - top,
+    val textDescent: Double = bottom - baseline,
 ) {
     val height: Double get() = bottom - top
 

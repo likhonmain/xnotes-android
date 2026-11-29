@@ -115,8 +115,7 @@ object FlowPainter {
      * apart by the text colour the frame resolved: light text means dark paper.
      */
     fun calloutColor(kind: CalloutKind, frame: FlowFrame): Rgba {
-        val c = frame.defaultColor
-        val darkPaper = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 128
+        val darkPaper = isDarkPaper(frame)
         return when (kind) {
             CalloutKind.NOTE -> if (darkPaper) Rgba(68, 147, 248, 255) else Rgba(9, 105, 218, 255)
             CalloutKind.TIP -> if (darkPaper) Rgba(63, 185, 80, 255) else Rgba(26, 127, 55, 255)
@@ -269,9 +268,11 @@ object FlowPainter {
                 r.fillRect(Rect(deco.x0, line.top, deco.x1 - deco.x0, line.height), it)
             }
             if (deco.style.code && !line.codeLine) {
+                val chipTop = (line.baseline - line.textAscent * 0.94).coerceAtLeast(line.top)
+                val chipBottom = (line.baseline + line.textDescent * 0.94).coerceAtMost(line.bottom)
                 r.fillRect(
-                    Rect(deco.x0 - CHIP_PAD, line.top, deco.x1 - deco.x0 + 2 * CHIP_PAD, line.height),
-                    frame.codeBg ?: CHIP_BG,
+                    Rect(deco.x0 - CHIP_PAD, chipTop, deco.x1 - deco.x0 + 2 * CHIP_PAD, (chipBottom - chipTop).coerceAtLeast(1.0)),
+                    if (isDarkPaper(frame)) CHIP_BG_DARK else CHIP_BG_LIGHT,
                 )
             }
             // A formula showing its LaTeX: the chip is the only thing telling the
@@ -374,13 +375,16 @@ object FlowPainter {
 
     private fun paintMarker(r: Renderer, frame: FlowFrame, line: PlacedLine, m: Marker) {
         val color = frame.defaultColor
-        val ascent = line.baseline - line.top
+        // [FORK:markdown] Anchor marker scale & vertical position to the paragraph's prose ascent
+        // rather than a tall inline equation's line ascent so bullets never blow up or float high.
+        val ascent = line.textAscent
         when (m.kind) {
             ListKind.BULLET -> {
-                val radius = (ascent * 0.16).coerceIn(2.0, 6.0)
+                val radius = (ascent * 0.13).coerceIn(2.2, 4.2)
                 val cx = m.rect.right - FlowLayout.MARKER_GAP - radius
-                val cy = line.baseline - ascent * 0.32
-                r.drawBullet(Pt(cx, cy), radius, line.baseline, m.font, color)
+                val cy = line.baseline - ascent * 0.34
+                val bulletColor = color.withAlpha((color.a * 0.78).toInt().coerceIn(0, 255))
+                r.drawBullet(Pt(cx, cy), radius, line.baseline, m.font, bulletColor)
             }
             ListKind.ORDERED -> {
                 m.text?.let { r.drawTextRun(it, m.textX, line.baseline, m.font, color) }
@@ -396,6 +400,11 @@ object FlowPainter {
         if (r.writesText) r.drawTextRun(" ", m.rect.right - FlowLayout.MARKER_GAP, line.baseline, m.font, color)
     }
 
+    private fun isDarkPaper(frame: FlowFrame): Boolean {
+        val c = frame.defaultColor
+        return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 128
+    }
+
     /** What [style]'s text draws in: its own colour, else math/heading study tint, else a link's, else the flow's. */
     private fun inkOf(style: CharStyle, frame: FlowFrame, isHeading: Boolean = false): Rgba =
         style.color ?: when {
@@ -408,9 +417,11 @@ object FlowPainter {
     /** A link's look unless its text picks a colour: this blue, underlined. */
     val LINK_COLOR = Rgba(100, 160, 255, 255)
 
-    /** Code line/chip backgrounds: neutral translucent grey, legible on light and dark paper. */
-    val CODE_BG = Rgba(128, 128, 128, 42)
-    val CHIP_BG = Rgba(128, 128, 128, 56)
+    /** Code line/chip backgrounds: soft paper-adaptive tints legible on light, cream, and dark paper. */
+    val CODE_BG = Rgba(128, 128, 128, 24)
+    val CHIP_BG = Rgba(128, 128, 128, 42)
+    val CHIP_BG_LIGHT = Rgba(15, 23, 42, 18)
+    val CHIP_BG_DARK = Rgba(255, 255, 255, 28)
 
     /**
      * Chips behind a formula showing its source. Both are translucent tints so
@@ -435,10 +446,10 @@ object FlowPainter {
     private const val BREAK_GAP = 6.0
     private const val BREAK_LABEL_PAD = 10.0
 
-    /** A horizontal rule: a fraction of a line thick, in the text colour toned down. */
-    private const val RULE_THICKNESS_PER_LINE = 10.0
-    private const val RULE_ALPHA = 90
+    /** A horizontal rule: subtle hairline divider in the text colour toned down. */
+    private const val RULE_THICKNESS_PER_LINE = 22.0
+    private const val RULE_ALPHA = 52
 
     const val CODE_PAD = 6.0
-    const val CHIP_PAD = 3.0
+    const val CHIP_PAD = 3.5
 }
