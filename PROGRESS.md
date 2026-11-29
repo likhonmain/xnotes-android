@@ -1,0 +1,193 @@
+# XNotes MD — Progress & Edit Log (`PROGRESS.md`)
+
+> **Purpose:** Complete chronological record of every phase, commit, bug fix, feature, and modified file in **XNotes MD** so any AI assistant (or developer) starting a fresh session immediately understands the full project context, architecture, build commands, and exact current state.
+>
+> **Companion Blueprint:** See [`XNOTES_MD_ECOSYSTEM.md`](./XNOTES_MD_ECOSYSTEM.md) for deep architecture details, user device workflow (Galaxy Tab S9 + S Pen), and upstream sync instructions.
+
+---
+
+## 1. Quick Orientation (Start Here in a Fresh Session)
+
+| Item | Value |
+| :--- | :--- |
+| **Local Repo Root** | `d:\Antigravity\Xnotes-integration\xnotes-android` |
+| **GitHub Fork (`origin`)** | `https://github.com/likhonmain/xnotes-android` |
+| **Upstream (`upstream`)** | `https://github.com/shardulvs/xnotes-android` (MIT License, v0.9.11 base) |
+| **Branches** | `master` = clean upstream mirror (never edit directly) · `custom/main` = active fork branch |
+| **App Package / Label** | `com.xnotes.md.debug` / **XNotes MD** (installs side-by-side with official XNotes) |
+| **Local APK Output** | `app/build/outputs/apk/debug/app-debug.apk` |
+| **Auto-Release CI** | `.github/workflows/build-apk-release.yml` — runs unit tests, builds & signs APK with persistent `DEBUG_KEYSTORE_BASE64`, and publishes to [GitHub Releases](https://github.com/likhonmain/xnotes-android/releases) on every push to `custom/main` |
+| **Reference Webapp** | `D:\Deepseek\Markdown` (`https://likhonmain.github.io/markdown-render-studio/`) |
+| **Upstream Sync Script** | `.\scripts\sync-upstream.ps1` (see `SYNC_UPSTREAM.md`) |
+
+### Mandatory Local Build & Test Commands (Windows PowerShell)
+
+```powershell
+# 1. Always set JDK 17 first (default system Java may be 11, which AGP rejects)
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.8-hotspot'
+$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+Set-Location 'd:\Antigravity\Xnotes-integration\xnotes-android'
+
+# 2. Run unit test suite (custom + affected upstream suites)
+.\gradlew.bat testDebugUnitTest --tests "com.xnotes.custom.*" --tests "com.xnotes.canvas.*" --tests "com.xnotes.format.*" --tests "com.xnotes.core.model.*" --tests "com.xnotes.core.text.*" --no-configuration-cache
+
+# 3. Build side-by-side debug APK
+.\gradlew.bat assembleDebug --no-configuration-cache
+
+# 4. Push to GitHub (HTTP/1.1 avoids occasional Windows HTTP/2 stream resets; triggers Release CI)
+git -c http.version=HTTP/1.1 push origin custom/main
+```
+
+---
+
+## 2. Current Snapshot
+
+- **Last Code Commit:** `5e4a67e` (2026-11-29) — Phase 7 completed & pushed.
+- **Completed Phases:** Phases 1, 2, 3, 4, 5, CI Auto-Release, Phase 6, Phase 7.
+- **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0; 678+ tests).
+- **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, ~59.7 MB).
+- **Custom Isolated Packages:**
+  - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog
+  - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
+  - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
+- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`.
+
+---
+
+## 3. Chronological Progress & Edit Log
+
+### Phase 1 — Fork Setup, Side-by-Side Identity & Upstream Sync Workflow
+- **Commit:** `201a795` (`2026-11-28 19:42`)
+- **Goal:** Fork `shardulvs/xnotes-android` so custom features evolve cleanly on `custom/main` while pulling official upstream releases without conflicts, and install alongside official XNotes on Galaxy Tab S9.
+- **Files Created / Edited:**
+  - `app/build.gradle.kts` — configured `applicationIdSuffix = ".md.debug"` and `versionNameSuffix = "-md-debug"`.
+  - `app/src/debug/res/values/strings.xml` — set launcher label to `XNotes MD`.
+  - `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md` — repeatable upstream fetch/merge workflow.
+
+### Phase 2 & Phase 3 — AI Markdown + LaTeX Engine, Paper-Contrast Ink, Select All & Permanent Flow-Anchored Ink/Images
+- **Commit:** `ead8b2e` (`2026-11-28 19:42`)
+- **Goal:** Enable direct Obsidian-style paste/edit of AI responses (ChatGPT, DeepSeek, Gemini, Claude) with full LaTeX/tables, fix invisible white-on-white paste in dark mode, honor bottom-bar font/color, and keep handwritten ink & images permanently locked to their text across reflows and page boundaries.
+- **New Custom Files:**
+  - `app/src/main/java/com/xnotes/custom/markdown/AiMarkdownNormalizer.kt` — normalizes `\[...\]`, `\(...\)`, display math inside list items, `%` comments, `<br>`, asymmetric `$ ...$`, `looksLikeMarkdown()`, `applyPasteStyle()`, `contrastInkForPaper()`.
+  - `app/src/main/java/com/xnotes/custom/markdown/FlowToMarkdown.kt` — converts `TextFlow` back to Markdown for source editing.
+  - `app/src/main/java/com/xnotes/custom/markdown/MarkdownSourceDialog.kt` — Obsidian-style raw Markdown editor dialog.
+  - `app/src/main/java/com/xnotes/custom/anchor/FlowAnchor.kt` — `AnchorKind` (`CHAR`, `PARA`, `INLINE_BLOCK`), `AnchorRegistry`, `AnchorLink`, `WritingSpacer`.
+  - `app/src/main/java/com/xnotes/custom/anchor/AnchorEngine.kt` — stroke/image binding, multi-stroke clustering, image-overlay stroke inheritance, cross-page migration (`syncToFrame`), undo/redo stability.
+  - `app/src/main/java/com/xnotes/custom/anchor/AnchorCodec.kt` — optional `anchors.json` sidecar inside `.xnote` ZIP (100% backward compatible with official XNotes).
+  - `app/src/main/java/com/xnotes/custom/anchor/AnchorCommands.kt` — undoable anchor/pin commands.
+  - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt` & `app/src/test/java/com/xnotes/custom/anchor/AnchorEngineTest.kt`.
+- **Modified Upstream Files:**
+  - `EditorActivity.kt`, `FlowTextController.kt`, `InteractionController.kt`, `Document.kt`, `FlowEditor.kt`, `FlowLayout.kt`, `TextFlow.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `CanvasMenus.kt`, `Editor.kt`, `TextFormatBar.kt`, `TextToolConfigPopup.kt`, `strings.xml`.
+  - Key behaviors added: wide display-equation auto-fit scaling in `FlowLayout`, paper-luminance contrast ink, 1-tap Paste MD, 1-tap Select All + atomic restyle, `Ctrl+V` / IME auto-paste Markdown, `Edit text here` from any tool, Pin/Unpin in selection menu + global anchor toggle.
+
+### Phase 4 — Margins Controls, Lasso Finger Markdown Editing, Push-Text vs. Overlay Images & Ecosystem Skill
+- **Commit:** `fbc5545` (`2026-11-28 21:50`)
+- **Goal:** Give user direct margin control, allow finger-driven Markdown editing/pasting while staying in Lasso mode (S Pen still lassoes drawings), support both **Push-Text (inline block)** and **Overlay (floating)** image insertion, and create the persistent ecosystem blueprint.
+- **Files Created / Edited:**
+  - `XNOTES_MD_ECOSYSTEM.md` (and global skill copy) — architecture & context reference.
+  - `TextFormatBar.kt`, `TextToolConfigPopup.kt` — uniform "All sides", quick presets (5/10/15/20/30 mm), and per-side L/R/T/B margin controls.
+  - `InteractionController.kt`, `FlowTextController.kt`, `CanvasMenus.kt`, `Editor.kt`, `EditorActivity.kt` — Lasso S Pen vs. finger separation (finger taps/edits/scrolls/long-presses Markdown & images; S Pen lassoes ink).
+  - `FlowFrame.kt`, `FlowLayout.kt`, `AnchorEngine.kt`, `FlowAnchor.kt` — `InlineBlockSpec` / `InlineBlockSlot` reservations for push-text images (reflows text cleanly above/below, exports to PDF, migrates with overlay strokes across pages).
+  - `AnchorEngineTest.kt` — push-text reservation, migration, and undo tests.
+
+### Phase 5 — 1-Tap Image Selection, Instant Margin Refresh, Study Typography, Auto-TOC, Copy/Export MD & Writing Spaces
+- **Commit:** `39d993f` (`2026-11-29 00:07`)
+- **Goal:** Fix image tap-selection with finger/S Pen in both Text & Lasso modes, fix delayed margin UI refresh, and add high-impact study features (#1, #2, #4, #5 from roadmap).
+- **Files Edited:**
+  - `InteractionController.kt` — 1-tap image select for both finger & S Pen in Text and Lasso modes (even with strokes on top; finger drags still pan smoothly).
+  - `TextFormatBar.kt`, `TextToolConfigPopup.kt`, `Editor.kt` — fixed instant live margin refresh (`focusable = false`, local reactive state, `flow.touch()` + `republishFlow` + `refreshInk` + `onRender()`).
+  - `TextFlow.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `FlowXml.kt`, `Settings.kt` — study typography controls: `lineSpacing` (`1×..2×`), `headingColor`, `mathColor` (persisted in `flow.xml`, omitted when default).
+  - `Editor.kt` — auto-generated Markdown Table of Contents in the side-panel `Contents` tab from `#..######` headings with 1-tap page jumps.
+  - `FlowToMarkdown.kt`, `CanvasMenus.kt`, `MarkdownSourceDialog.kt`, `EditorActivity.kt` — `Copy as Markdown` for exact sub-paragraph selections + SAF `Export .md`.
+  - `FlowAnchor.kt`, `AnchorEngine.kt`, `AnchorCodec.kt`, `AnchorCommands.kt`, `FlowPainter.kt` — 1-tap anchored & resizable **Writing Spaces** (`isSpacer = true`, screen-only dashed guide lines, drag-to-resize pill, `×` remove button, automatic stroke capture).
+  - `AiMarkdownTest.kt`, `AnchorEngineTest.kt` — unit tests for range Markdown copy, study typography XML round-trip, line spacing, and writing spaces.
+
+### CI Automation — GitHub Actions Auto-Build & Release APK on Every Push
+- **Commits:** `0823fda`, `c72a112`, `75788fb` (`2026-11-29 02:07–02:10`)
+- **Goal:** Automatically test, build, sign (with persistent keystore so tablet upgrades install cleanly in-place), and publish `XNotes-MD-debug.apk` to GitHub Releases on every push to `custom/main`.
+- **Files Created / Edited:**
+  - `.github/workflows/build-apk-release.yml` — runs targeted Gradle unit tests, installs NDK/CMake via preinstalled runner `sdkmanager`, restores persistent debug keystore from `DEBUG_KEYSTORE_BASE64` secret, builds `assembleDebug`, and creates a GitHub Release tagged `md-b<run_number>-<sha>`.
+  - **Verified Live:** Run `46184990032` succeeded (`16m 28s`) and published `md-b3-75788fb`.
+
+### Phase 6 — Editorial Rendering Polish, Compact Inline LaTeX, Paper-Aware Code Chips & KaTeX Alias Fixes
+- **Commit:** `65f202b` (`2026-11-29 11:45`)
+- **Goal:** Match the clean readability of the user's web app (`Markdown Render Studio`) after side-by-side PDF comparison and fix broken `\lt` / `\gt` equations (Phase 2 Part 1, Phase 3 Part 2, Phase 4 Part 5).
+- **Root Causes Diagnosed (via `com.hrm.latex` bytecode disassembly) & Fixed:**
+  - `AiMarkdownNormalizer.kt`, `MathRendering.kt` — added character-by-character `sanitizeLatexForRenderer()` mapping unsupported `com.hrm.latex.parser` aliases (`\lt`→`<`, `\gt`→`>`, `\impliedby`→`\Leftarrow`, `\ohm`→`\Omega`, `\colon`→`:`, `\Box`→`\square`, `\Diamond`→`\diamond`, `\sout`→`\cancel`, `\phase`→`\angle`, `\newline`→`\\`) while preserving `\\` line breaks, currency, and code spans. Applied on both new pastes AND render-time (fixes existing notes automatically).
+  - `LatexInternals.kt`, `MathRendering.kt` — switched inline math from `RenderContext`'s default `MathStyle.DISPLAY` to `MathStyle.TEXT` (compact KaTeX-sized fractions & limits) and trimmed standalone-widget `0.15em`/`0.10em` padding down to ~1px AA margin for inline formulas (eliminates awkward `( Y -connected)` / `( R_2 )` gaps across screen, raster, and PDF vector export).
+  - `Editor.kt` — added `isDarkPaper(doc)` so `activeCodeTheme(doc)` and `tableRuleColor(doc)` follow actual paper luminance instead of app dark chrome (fixes pitch-black inline code boxes and heavy table grids on white paper).
+  - `TextFlow.kt` — tuned `HEADING_SCALE` to `[2.0, 1.75, 1.32, 1.18, 1.10, 1.04]` (preserving `H1=2.0×` & `H2=1.75×` for upstream `FlowXmlTest` compatibility while making `H3..H6` sleek).
+  - `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt` — `0.90×` inline code optical sizing; soft paper-adaptive inline code chips bounded to prose `textAscent`/`textDescent`; heading keep-with-next (eliminates split & orphan headings across page breaks); capped extra leading on tall inline-math lines and wrapped headings; compact post-heading & rule spacers; inter-bullet breathing room (`0.24×`); bullets/checkboxes anchored to `textAscent` (no giant floating bullets on fraction lines); hairline `---` rules.
+  - `AiMarkdownTest.kt` — added unit tests for alias sanitization and typography/pagination invariants (**678/678 tests passing**).
+
+### Phase 7 — PDF/Image Custom Template Importer, Unified Page Color System & Direct In-Canvas All/Single Page Color Switcher
+- **Commit:** `5e4a67e` (`2026-11-29 12:25`)
+- **Goal:** Fix `"Could not import the template: Unexpected character '%'"` when importing a PDF notebook template, fix imported PDFs (`power.pdf`) turning black despite White page color preference, unify the fragmented page color system app-wide, and add a direct 1-tap All-Pages / Single-Page colour changer on the canvas/note toolbar.
+- **New Custom Files:**
+  - `app/src/main/java/com/xnotes/custom/pagecolor/UnifiedPageColor.kt` — `isPdfMagic()`, `isRasterImageMagic()`, `shouldUseDarkViewDefaults()`, `hasExplicitColorFilters()`, `effectivePdfFilterForPage()` (pure white → `PdfPageFilter.NONE`; light tint → multiply tint; dark paper → invert + screen tint with images kept true; manual PDF Filter sliders still win when explicitly set), `defaultUnfollowedPaper()`.
+  - `app/src/main/java/com/xnotes/ui/PageColorControl.kt` — 1-tap `NotePageColorButton` (All Pages / Current Page segmented switcher, Default chip, 5 editable paper swatches, Custom full picker, "Default for new notes" checkbox) and `CanvasPageColorButton` for infinite canvases.
+  - `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt` — unit tests for magic-byte detection, white-paper anti-inversion, per-page/all-pages PDF tinting/inversion, manual override precedence, and dark-theme unfollow default.
+- **Modified Files:**
+  - `TemplateLibrary.kt` — added `packageFromPdf()` (renders page 1 via `PdfSource` at crisp 2400px lossless PNG with `PdfPageFilter.NONE`, packages into `.xtemplate` ZIP with `fit: "stretch"` for page templates so headers & edge-to-edge lines never crop).
+  - `Editor.kt` — updated `importTemplate()` to auto-detect PDF/PNG/JPEG/WebP by magic bytes; removed broken `defaultTemplate == "color"` gate on `pageColorOverride`; keyed `viewDefaultsDark`/`useViewDefaultsFor` on effective paper luminance instead of dark UI chrome; added `defaultPaperColor()`, `currentPagePaperColor()`, `setAllPagesColor()` (clears stale per-page overrides + conflicting PDF filter overrides), `setCurrentPageColor()`; unified per-page PDF filter across `paintBackground`, `markupOverlay`, and all thumbnail pipelines (`renderThumbnail`, `noteTileThumbnail`, `pageThumbnail`, `pageStrip`, `regenerateClosedNoteThumb`); fixed `applyStyleChange` to invalidate PDF backgrounds & thumbnails on colour change.
+  - `InfiniteEditor.kt` — added `globalPaperOverride`, `defaultPaperColor()`, `backgroundVersion`; fixed stale paper-color leak on canvas switch (`replaceDocument`) and broken "Theme/Default" reset (`setBackground`).
+  - `Toolbar.kt`, `InfiniteToolbar.kt` — mounted `NotePageColorButton` and `CanvasPageColorButton` beside the settings gear.
+  - `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt` — unified all default-paper previews to `defaultPaperColor()`, wired `StylesPage` to `setAllPagesColor`/`setCurrentPageColor` + auto-select freshly imported templates, and defaulted unchecking "Page colour follows theme" in dark mode to pure White.
+
+---
+
+## 4. Master File Edit Map
+
+### Custom Files (Zero Upstream Merge Conflicts)
+- `app/src/main/java/com/xnotes/custom/markdown/AiMarkdownNormalizer.kt`
+- `app/src/main/java/com/xnotes/custom/markdown/FlowToMarkdown.kt`
+- `app/src/main/java/com/xnotes/custom/markdown/MarkdownSourceDialog.kt`
+- `app/src/main/java/com/xnotes/custom/anchor/FlowAnchor.kt`
+- `app/src/main/java/com/xnotes/custom/anchor/AnchorEngine.kt`
+- `app/src/main/java/com/xnotes/custom/anchor/AnchorCodec.kt`
+- `app/src/main/java/com/xnotes/custom/anchor/AnchorCommands.kt`
+- `app/src/main/java/com/xnotes/custom/pagecolor/UnifiedPageColor.kt`
+- `app/src/main/java/com/xnotes/ui/PageColorControl.kt`
+- `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
+- `app/src/test/java/com/xnotes/custom/anchor/AnchorEngineTest.kt`
+- `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt`
+- `.github/workflows/build-apk-release.yml`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, `XNOTES_MD_ECOSYSTEM.md`, `PROGRESS.md`
+
+### Modified Upstream Files (Keep Diffs Minimal & Marked with `// [FORK:...]`)
+- **Build & Identity:** `app/build.gradle.kts`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
+- **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`
+- **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
+- **Templates & Interaction:** `TemplateLibrary.kt`, `FlowTextController.kt`, `InteractionController.kt`
+- **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
+
+---
+
+## 5. Critical Invariants (Never Break These!)
+
+1. **Upstream Unit Tests Must Stay 100% Green:**
+   - `FlowXmlTest.plainContentStaysUnstyledInTheMarkup`: never emit `xnotes:uid` on unanchored paragraphs, and omit `xnotes:line-spacing` / `xnotes:heading-color` / `xnotes:math-color` when at defaults.
+   - `FlowXmlTest.aHeadingWritesTheSizeItsLevelSetsForOlderReaders`: `HEADING_SCALE[0]` MUST stay `2.0` and `HEADING_SCALE[1]` MUST stay `1.75` (`12pt * 1.75 = 21.0pt`).
+   - `MarkdownParserTest`: keep AI normalization inside `AiMarkdownNormalizer`, never alter raw CommonMark rules directly.
+2. **S Pen Low-Latency Ink Untouched:** Never modify `FrontInk`, `StylusButtons`, or `StrokeEngine`.
+3. **Anchor Dirty-Page Invalidation:** Always invalidate `anchorSync.dirtyPages` inside `Editor.republishFlow(invalidate)` even when `invalidate == false`, and keep `flowStamp()` sensitive to `AnchorEngine.inlineBlocksStamp(doc)` (returning `0L` when empty).
+4. **Scaled Display Math Pending State:** In `FlowLayout.kt`, if a scaled display formula returns `MathSize.Pending`, `showState` MUST stay `MathShow.PENDING`.
+5. **PDF Color Precedence:** Manual per-note PDF filter sliders (`ViewOverrides`) take priority unless cleared by an explicit `setAllPagesColor` / `setCurrentPageColor` action; otherwise `page.resolvedPageColor(doc, globalPageColor)` drives PDF tinting/anti-inversion cleanly.
+
+---
+
+## 6. Roadmap / Open Ideas
+
+- [ ] **Release-Signed Build (`assembleRelease`)**: Dedicated release keystore + R8-shrunk `com.xnotes.md` build.
+- [ ] **Inline Image Alignment & Mode Toggle**: Left/Center/Right alignment + 1-tap Push-Text ↔ Overlay switch inside `SelectionMenu`.
+- [ ] **Optional Visual Anchor Indicator**: Subtle pin badge / tether preview when selecting anchored strokes or images.
+- [ ] **Periodic Upstream Syncs**: Run `.\scripts\sync-upstream.ps1` when `shardulvs/xnotes-android` ships v0.9.12+.
+
+---
+
+## 7. Protocol for Future AI Sessions
+
+After completing any new phase or notable fix on `custom/main`:
+1. Append a new `### Phase N — ...` entry under **Section 3** with commit hash, goal, root cause/fix, and exact files created/modified.
+2. Update **Section 2 (Current Snapshot)** and **Section 4 (Master File Edit Map)** if new files were added.
+3. Keep `XNOTES_MD_ECOSYSTEM.md` (both repo root and skill reference) in sync for architectural changes.
+4. For docs-only commits (no code changes), include `[skip ci]` in the commit message so GitHub Actions does not publish a duplicate APK release.
