@@ -147,7 +147,7 @@
 
 ---
 
-## 4. Completed Features Summary (Phases 1–7)
+## 4. Completed Features Summary (Phases 1–10)
 
 - **Phase 1 — GitHub Fork, Upstream Sync & Side-by-Side Build**: Forked repo, `upstream` remote, clean `master`, `custom/main`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, side-by-side `com.xnotes.md.debug` (`XNotes MD`).
 - **Phase 2 — AI Markdown + LaTeX, Paper-Contrast Colors, Fonts, Select All & Obsidian Source Mode**:
@@ -188,6 +188,11 @@
   - **Manifest Multi-Instance (`AndroidManifest.xml`)**: Switched `EditorActivity` to `launchMode="singleInstancePerTask"` with `resizeableActivity="true"`, `maxRecents="10"`, `android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI="true"`, and Samsung multi-instance meta-data so Samsung Taskbar drag-to-split-screen, floating/pop-up windows, and Android Desktop Windowing spawn independent windows seamlessly.
   - **Concurrency-Safe Window Coordinator (`com.xnotes.custom.multiwindow.WindowRegistry`)**: Enforces hard limit of 10 windows (`0..9`), gates shared temp-dir (`pdfsrc`, `noteimg`, `savetmp`, `batchpdf`) & clipboard purges to cold-start first window only (preventing Window #2 from wiping Window #1's open PDFs/images and enabling cross-window copy/paste), isolates per-window session dirs (`session`, `session-w1`..`session-w9`) & cache subdirs (`cache/export/w<slot>`, `cache/share/w<slot>`), synchronizes `JsonStore` per canonical path, preserves warm `MathRendering` caches, guards `AudioPlayback.pause()` on `onStop()`, and opens an already-open document read-only in a second window to prevent concurrent autosave clobbering.
   - **In-App Shortcuts & Window Titles**: Added **New window** to Backstage sidebar/rail, **Open in new window** to Explorer `⋮` menu / selection menu / `FilePreview`, and dynamic Recents/Taskbar labels (`"<Title> — XNotes MD"`).
+- **Phase 10 — Floating Page-Jump Pill, Keyboard-Safe Format Popups, Floating Text Style Presets & Proportional Select-All Scaling**:
+  - **Notewise-Style Floating Page Indicator (`com.xnotes.custom.ui.FloatingPageIndicator`)**: Bottom-left floating pill showing stacked `current / total` page counter beside `zoomPercent%` (lifts cleanly above floating toolbars & `TextFormatBar`); tapping page count opens a centered `"Go to page"` dialog with tinted underlined pre-selected numeric input and range validation; tapping zoom snaps to fit-width.
+  - **Keyboard-Safe Text Formatting Popups (`ColorPicker.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`)**: Added `keepKeyboardOpen = true` (`PopupProperties(focusable = false)` + `ColorFooterReadOnly` with opt-in HEX edit) and non-focus-stealing popups across every text control (Swatches, Spectrum, Highlight, Font face, Heading, Code language, Margins, Spacing & Study style) so opening menus never collapses the soft keyboard or shifts `TextFormatBar`.
+  - **Floating Customizable Text Style Presets (`com.xnotes.custom.markdown.TextStylePreset`, `TextPresetsBar.kt`, `Settings.kt`, `Editor.kt`)**: Top-floating scrollable preset strip visible whenever in text format mode (`Tool.TEXT` or live Markdown editing); 1-tap applies to the entire current line without selecting text (or to selection when selected) without closing the keyboard; any property left as Default (`null`) remains untouched; full create/edit/reorder/delete/reset dialogs persisted in `settings.json`.
+  - **Proportional Select-All Font Scaling (`com.xnotes.custom.markdown.FlowFontScaler`, `Editor.kt`)**: Fixes both the flat heading collapse and single-shrink stall — `Select All` + `-`/`+` atomically steps `flow.defaultSizePt` while preserving `H1..H6` relative heading ratios and scaling explicit run overrides proportionally, and partial multi-size selections also scale proportionally with clean repeated stepping and Undo/Redo.
 
 ---
 

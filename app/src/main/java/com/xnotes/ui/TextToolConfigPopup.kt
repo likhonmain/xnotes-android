@@ -31,6 +31,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
 import com.xnotes.R
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.text.FlowDefaults
@@ -65,6 +66,7 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
 
     ToolMenu(
         stringResource(R.string.tool_text), onDismiss,
+        focusable = false,
         action = { PanelChip(stringResource(R.string.reset)) { apply(editor.factoryFlow) } },
     ) {
         MenuCard(buildList<MenuGroup> {
@@ -78,7 +80,7 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
             add {
                 MenuRow(stringResource(R.string.colour)) {
                     ColorOrNone(stringResource(R.string.auto), config.color, editor.flowDefaultColor(), onChange = { apply(config.copy(color = it)) }) { d, p ->
-                        ColorPickerPopup(config.color ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                        ColorPickerPopup(config.color ?: editor.flowDefaultColor(), editor.recentColors, d, p, keepKeyboardOpen = true)
                     }
                 }
             }
@@ -86,14 +88,14 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
             add {
                 MenuRow(stringResource(R.string.heading_colour)) {
                     ColorOrNone(stringResource(R.string.auto), config.headingColor, editor.flowDefaultColor(), onChange = { apply(config.copy(headingColor = it)) }) { d, p ->
-                        ColorPickerPopup(config.headingColor ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                        ColorPickerPopup(config.headingColor ?: editor.flowDefaultColor(), editor.recentColors, d, p, keepKeyboardOpen = true)
                     }
                 }
             }
             add {
                 MenuRow(stringResource(R.string.math_colour)) {
                     ColorOrNone(stringResource(R.string.auto), config.mathColor, editor.flowDefaultColor(), onChange = { apply(config.copy(mathColor = it)) }) { d, p ->
-                        ColorPickerPopup(config.mathColor ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                        ColorPickerPopup(config.mathColor ?: editor.flowDefaultColor(), editor.recentColors, d, p, keepKeyboardOpen = true)
                     }
                 }
             }
@@ -227,7 +229,11 @@ internal fun FaceDropdown(current: FontFace, monoOnly: Boolean = false, onPick: 
             )
             Icon(XnotesIcons.chevronDown, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            properties = PopupProperties(focusable = false),
+        ) {
             FontMenuItems(current = current, monoOnly = monoOnly) {
                 if (it != null) onPick(it)
                 open = false

@@ -912,6 +912,32 @@
     <string name="opened_readonly_other_window">Already open in another window — opened read-only.</string>
     <string name="canvas_open_other_window">Already open in another window — autosave paused here.</string>
     <string name="err_edit_open_other_window">Close this note in the other window to edit it here.</string>
+    <!-- [FORK:ui][FORK:markdown] Floating page jump pill, keyboard-safe picker, and text style presets -->
+    <string name="close">Close</string>
+    <string name="fit_width">Fit width</string>
+    <string name="go_to_page_ok">OK</string>
+    <string name="go_to_page_range_hint">Enter a page between 1 and %1$d</string>
+    <string name="preset_new">New preset</string>
+    <string name="preset_edit">Edit preset</string>
+    <string name="presets_manage">Manage presets</string>
+    <string name="presets_empty">No presets yet. Tap New preset to create one.</string>
+    <string name="preset_name">Preset name</string>
+    <string name="preset_name_hint">e.g. Definition, Key Point, Red Note</string>
+    <string name="preset_preview_sample">Sample text preview</string>
+    <string name="preset_default">Default</string>
+    <string name="preset_default_short">Auto</string>
+    <string name="preset_default_hint">Leave any property as Default to keep the text\'s existing style unchanged.</string>
+    <string name="preset_font_size">Font size</string>
+    <string name="preset_font_background">Font background</string>
+    <string name="align_left">Left</string>
+    <string name="align_center">Center</string>
+    <string name="align_right">Right</string>
+    <string name="align_justify">Justify</string>
+    <string name="preset_on">On</string>
+    <string name="preset_off">Off</string>
+    <string name="preset_move_up">Move up</string>
+    <string name="preset_move_down">Move down</string>
+    <string name="preset_tap_line_hint">Tap a line to apply this preset</string>
 
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>

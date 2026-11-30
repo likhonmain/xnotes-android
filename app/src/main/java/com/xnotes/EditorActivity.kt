@@ -2137,6 +2137,28 @@ private fun EditorPane(
                                 com.xnotes.ui.TextEditorOverlay(editor, field)
                             }
                             floatingBar()
+                            // [FORK:markdown] Floating text style presets strip at the top while in text format mode
+                            com.xnotes.custom.markdown.TextPresetsBar(
+                                editor = editor,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(com.xnotes.ui.LocalToolbarCover.current)
+                                    .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                            )
+                            // [FORK:ui] Notewise-style floating page number (1 / N) + zoom pill at bottom-left
+                            val floatingStripClearance = if (com.xnotes.ui.LocalToolbarLook.current.floating) {
+                                val stripPx = com.xnotes.ui.LocalToolbarMove.current?.strip ?: 0
+                                if (stripPx > 0) with(LocalDensity.current) { stripPx.toDp() } + 8.dp else 0.dp
+                            } else {
+                                0.dp
+                            }
+                            com.xnotes.custom.ui.FloatingPageIndicator(
+                                editor = editor,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(com.xnotes.ui.LocalToolbarCover.current)
+                                    .padding(start = 12.dp, bottom = 12.dp + floatingStripClearance),
+                            )
                             com.xnotes.ui.SelectionMenu(
                                 editor,
                                 onSaveAudio = { actions.onSaveAudio(editor, it) },

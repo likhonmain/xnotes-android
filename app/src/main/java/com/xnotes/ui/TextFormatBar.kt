@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
 import com.xnotes.R
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.pal.FontFace
@@ -201,10 +202,33 @@ private fun shortLangLabel(lang: String): String = when (lang) {
  * toggling, since no one level is the obvious default, and each entry trails its
  * markdown marker so the bar also teaches the shortcut it duplicates.
  */
+// [FORK:markdown] Shared non-focus-stealing popup properties + clean toggle helper so opening any
+// TextFormatBar menu/picker never dismisses the soft keyboard or shifts the format bar.
+private val KEEP_IME_POPUP = PopupProperties(focusable = false)
+
+@Composable
+private fun rememberNonFocusableToggle(): Triple<Boolean, () -> Unit, () -> Unit> {
+    var open by remember { mutableStateOf(false) }
+    var dismissedAt by remember { mutableStateOf(0L) }
+    val dismiss = {
+        open = false
+        dismissedAt = android.os.SystemClock.uptimeMillis()
+    }
+    val toggle = {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (open) {
+            dismiss()
+        } else if (now - dismissedAt > 180L) {
+            open = true
+        }
+    }
+    return Triple(open, toggle, dismiss)
+}
+
 @Composable
 private fun HeadingButton(editor: Editor, level: Int, enabled: Boolean) {
     val palette = LocalPalette.current
-    var menuOpen by remember { mutableStateOf(false) }
+    val (menuOpen, toggleMenu, dismissMenu) = rememberNonFocusableToggle()
     // The letter carries no meaning for a screen reader, so name the control instead.
     val label = stringResource(R.string.heading)
     Box {
@@ -213,7 +237,7 @@ private fun HeadingButton(editor: Editor, level: Int, enabled: Boolean) {
                 Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = enabled) { menuOpen = true }
+                    .clickable(enabled = enabled) { toggleMenu() }
                     .semantics { contentDescription = label },
                 contentAlignment = Alignment.Center,
             ) {
@@ -230,7 +254,11 @@ private fun HeadingButton(editor: Editor, level: Int, enabled: Boolean) {
                 )
             }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = dismissMenu,
+            properties = KEEP_IME_POPUP,
+        ) {
             for (n in 0..Paragraph.MAX_HEADING) {
                 ChoiceMenuItem(
                     n == level,
@@ -255,7 +283,7 @@ private fun HeadingButton(editor: Editor, level: Int, enabled: Boolean) {
                     },
                     onClick = {
                         editor.flowSetHeading(n)
-                        menuOpen = false
+                        dismissMenu()
                     },
                 )
             }
@@ -269,7 +297,7 @@ private fun HeadingButton(editor: Editor, level: Int, enabled: Boolean) {
 @Composable
 private fun CodeBlockButton(editor: Editor, lang: String?, enabled: Boolean) {
     val palette = LocalPalette.current
-    var menuOpen by remember { mutableStateOf(false) }
+    val (menuOpen, toggleMenu, dismissMenu) = rememberNonFocusableToggle()
     Box {
         Tooltip(stringResource(R.string.code_block), hint = stringResource(R.string.tip_hold_for_language)) {
             Box(
@@ -279,7 +307,7 @@ private fun CodeBlockButton(editor: Editor, lang: String?, enabled: Boolean) {
                     .combinedClickable(
                         enabled = enabled,
                         onClick = { editor.flowToggleCode() },
-                        onLongClick = { menuOpen = true },
+                        onLongClick = { toggleMenu() },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -300,7 +328,11 @@ private fun CodeBlockButton(editor: Editor, lang: String?, enabled: Boolean) {
                 }
             }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = dismissMenu,
+            properties = KEEP_IME_POPUP,
+        ) {
             val current = when {
                 lang == null -> editor.lastCodeLanguage()
                 lang.isEmpty() -> "plain"
@@ -318,7 +350,7 @@ private fun CodeBlockButton(editor: Editor, lang: String?, enabled: Boolean) {
                     },
                     onClick = {
                         editor.flowSetCodeLanguage(token)
-                        menuOpen = false
+                        dismissMenu()
                     },
                 )
             }
@@ -363,13 +395,13 @@ private fun BarDivider() {
 @Composable
 private fun FontColorButton(editor: Editor, current: Rgba?) {
     val palette = LocalPalette.current
-    var open by remember { mutableStateOf(false) }
+    val (open, toggle, dismiss) = rememberNonFocusableToggle()
     // [FORK:markdown] Reflect user's chosen paste/typing color even before tapping the canvas
     val shown = current ?: editor.preferredTextColor ?: editor.flowDefaultColor()
     Box {
         Tooltip(stringResource(R.string.text_colour)) {
             Box(
-                Modifier.size(44.dp).clip(CircleShape).clickable { open = true },
+                Modifier.size(44.dp).clip(CircleShape).clickable { toggle() },
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -393,25 +425,30 @@ private fun FontColorButton(editor: Editor, current: Rgba?) {
             ColorPickerPopup(
                 initial = shown,
                 recents = editor.recentColors,
-                onDismiss = { open = false },
-                onPick = { editor.flowSetCharColor(it); open = false },
+                onDismiss = dismiss,
+                onPick = { editor.flowSetCharColor(it) },
+                keepKeyboardOpen = true,
             )
         }
     }
 }
 
 /** Highlight: an "A" on a swatch; tap clears an active highlight, or opens the picker. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HighlightButton(editor: Editor, current: Rgba?) {
     val palette = LocalPalette.current
-    var open by remember { mutableStateOf(false) }
+    val (open, toggle, dismiss) = rememberNonFocusableToggle()
     Box {
         Tooltip(stringResource(if (current != null) R.string.remove_highlight else R.string.markup_highlight)) {
             Box(
                 Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .clickable { if (current != null) editor.flowSetCharHighlight(null) else open = true },
+                    .combinedClickable(
+                        onClick = { if (current != null) editor.flowSetCharHighlight(null) else toggle() },
+                        onLongClick = { toggle() },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -433,10 +470,11 @@ private fun HighlightButton(editor: Editor, current: Rgba?) {
         }
         if (open) {
             ColorPickerPopup(
-                initial = Rgba(255, 235, 59),
+                initial = current ?: Rgba(255, 235, 59),
                 recents = editor.recentColors,
-                onDismiss = { open = false },
-                onPick = { editor.flowSetCharHighlight(it); open = false },
+                onDismiss = dismiss,
+                onPick = { editor.flowSetCharHighlight(it) },
+                keepKeyboardOpen = true,
             )
         }
     }
@@ -451,7 +489,7 @@ private fun swatchInk(c: Rgba): Color =
 @Composable
 private fun FontFaceButton(editor: Editor, current: FontFace?) {
     val palette = LocalPalette.current
-    var open by remember { mutableStateOf(false) }
+    val (open, toggle, dismiss) = rememberNonFocusableToggle()
     // [FORK:markdown] Reflect user's chosen paste/typing font face even before tapping the canvas
     val shown = current ?: editor.preferredTextFace ?: editor.flowDefaultFace()
     Box {
@@ -460,7 +498,7 @@ private fun FontFaceButton(editor: Editor, current: FontFace?) {
                 modifier = Modifier
                     .fillMaxHeight()
                     .clip(MaterialTheme.shapes.small)
-                    .clickable { open = true }
+                    .clickable { toggle() }
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -474,10 +512,14 @@ private fun FontFaceButton(editor: Editor, current: FontFace?) {
                 )
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = dismiss,
+            properties = KEEP_IME_POPUP,
+        ) {
             FontMenuItems(current = current, withDefault = true) {
                 editor.flowSetCharFace(it)
-                open = false
+                dismiss()
             }
         }
     }
@@ -511,7 +553,7 @@ private fun SizeStepper(size: Double, onDelta: (Double) -> Unit) {
 @Composable
 private fun MarginsBarButton(editor: Editor) {
     val palette = LocalPalette.current
-    var open by remember { mutableStateOf(false) }
+    val (open, toggle, dismiss) = rememberNonFocusableToggle()
     val cfg = editor.flowConfigValue()
     val m = cfg.margins
     val isUniform = m.leftMm == m.rightMm && m.leftMm == m.topMm && m.leftMm == m.bottomMm
@@ -522,7 +564,7 @@ private fun MarginsBarButton(editor: Editor) {
                 modifier = Modifier
                     .fillMaxHeight()
                     .clip(MaterialTheme.shapes.small)
-                    .clickable { open = true }
+                    .clickable { toggle() }
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -537,8 +579,8 @@ private fun MarginsBarButton(editor: Editor) {
         }
         DropdownMenu(
             expanded = open,
-            onDismissRequest = { open = false },
-            properties = androidx.compose.ui.window.PopupProperties(focusable = false),
+            onDismissRequest = dismiss,
+            properties = KEEP_IME_POPUP,
         ) {
             // [FORK:markdown] Keep local reactive state + read contentVersion so presets & steppers refresh live!
             editor.contentVersion
@@ -636,7 +678,7 @@ private fun MarginsBarButton(editor: Editor) {
                 ) {
                     PanelChip(stringResource(R.string.default_for_new_notes)) {
                         editor.saveNewNoteFlow(editor.flowConfigValue())
-                        open = false
+                        dismiss()
                     }
                 }
             }
@@ -648,7 +690,7 @@ private fun MarginsBarButton(editor: Editor) {
 @Composable
 private fun StudyStyleBarButton(editor: Editor) {
     val palette = LocalPalette.current
-    var open by remember { mutableStateOf(false) }
+    val (open, toggle, dismiss) = rememberNonFocusableToggle()
     val cfg = editor.flowConfigValue()
     val sp = cfg.lineSpacing
     val label = if (sp == sp.roundToInt().toDouble()) "${sp.roundToInt()}×" else "%.2f".format(sp).trimEnd('0').trimEnd('.') + "×"
@@ -659,7 +701,7 @@ private fun StudyStyleBarButton(editor: Editor) {
                 modifier = Modifier
                     .fillMaxHeight()
                     .clip(MaterialTheme.shapes.small)
-                    .clickable { open = true }
+                    .clickable { toggle() }
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -672,7 +714,11 @@ private fun StudyStyleBarButton(editor: Editor) {
                 )
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = dismiss,
+            properties = KEEP_IME_POPUP,
+        ) {
             editor.contentVersion
             var live by remember(open) { mutableStateOf(editor.flowConfigValue()) }
             fun update(next: com.xnotes.core.text.FlowDefaults) {
@@ -713,7 +759,13 @@ private fun StudyStyleBarButton(editor: Editor) {
                         editor.flowDefaultColor(),
                         onChange = { update(live.copy(headingColor = it)) },
                     ) { d, p ->
-                        ColorPickerPopup(live.headingColor ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                        ColorPickerPopup(
+                            initial = live.headingColor ?: editor.flowDefaultColor(),
+                            recents = editor.recentColors,
+                            onDismiss = d,
+                            onPick = p,
+                            keepKeyboardOpen = true,
+                        )
                     }
                 }
                 Row(
@@ -728,7 +780,13 @@ private fun StudyStyleBarButton(editor: Editor) {
                         editor.flowDefaultColor(),
                         onChange = { update(live.copy(mathColor = it)) },
                     ) { d, p ->
-                        ColorPickerPopup(live.mathColor ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                        ColorPickerPopup(
+                            initial = live.mathColor ?: editor.flowDefaultColor(),
+                            recents = editor.recentColors,
+                            onDismiss = d,
+                            onPick = p,
+                            keepKeyboardOpen = true,
+                        )
                     }
                 }
                 Row(
@@ -737,7 +795,7 @@ private fun StudyStyleBarButton(editor: Editor) {
                 ) {
                     PanelChip(stringResource(R.string.default_for_new_notes)) {
                         editor.saveNewNoteFlow(live)
-                        open = false
+                        dismiss()
                     }
                 }
             }

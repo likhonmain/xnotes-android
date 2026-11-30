@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.PopupProperties
 import com.xnotes.R
 import com.xnotes.core.model.Rgba
 import com.xnotes.ui.icons.XnotesIcons
@@ -137,6 +138,8 @@ internal fun ColorPickerPopup(
     recents: List<Rgba>,
     onDismiss: () -> Unit,
     onPick: (Rgba) -> Unit,
+    // [FORK:markdown] Keep soft keyboard open when opened from text formatting controls
+    keepKeyboardOpen: Boolean = false,
 ) {
     val was = remember { initial?.copy(a = 255) }
     var current by remember { mutableStateOf(was ?: Rgba(255, 255, 255)) }
@@ -148,6 +151,7 @@ internal fun ColorPickerPopup(
     var sat by remember { mutableStateOf(startHsv[1]) }
     var value by remember { mutableStateOf(startHsv[2]) }
     var tab by remember { mutableStateOf(0) }
+    var allowHexEdit by remember(keepKeyboardOpen) { mutableStateOf(!keepKeyboardOpen) }
 
     fun applyLive(c: Rgba) {
         current = c
@@ -158,15 +162,33 @@ internal fun ColorPickerPopup(
     }
     fun commit(c: Rgba) { applyLive(c); onPick(c) }
 
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.large, containerColor = panelColors().sheet) {
+    DropdownMenu(
+        expanded = true,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = allowHexEdit),
+        shape = MaterialTheme.shapes.large,
+        containerColor = panelColors().sheet,
+    ) {
         // Sized text keeps material's 24sp line otherwise, which the fixed rows clip.
         ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
             Column(Modifier.width(DIALOG_WIDTH).padding(horizontal = 10.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
                         PanelSegmented(listOf(stringResource(R.string.swatches), stringResource(R.string.spectrum)), tab, { tab = it }, height = 30.dp, sunken = false)
                     }
                     if (LocalEyedropper.current) EyedropperButton { Eyedropper.arm { commit(it) } }
+                    if (keepKeyboardOpen) {
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .background(panelColors().card)
+                                .clickable(role = Role.Button, onClick = onDismiss),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(XnotesIcons.close, stringResource(R.string.close), tint = LocalPalette.current.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
                 // The matrix is a square of the card's width, and both tabs take its height, so
                 // switching tabs never resizes the dialog.
@@ -190,7 +212,18 @@ internal fun ColorPickerPopup(
                         )
                     }
                 }
-                PanelCard(padding = PaddingValues(10.dp)) { ColorFooter(was, current) { commit(it) } }
+                PanelCard(padding = PaddingValues(10.dp)) {
+                    if (allowHexEdit) {
+                        ColorFooter(was, current) { commit(it) }
+                    } else {
+                        ColorFooterReadOnly(
+                            was = was,
+                            current = current,
+                            onRevert = { was?.let(::commit) },
+                            onEditHex = { allowHexEdit = true },
+                        )
+                    }
+                }
             }
         }
     }
@@ -429,6 +462,57 @@ private fun ColorFooter(was: Rgba?, current: Rgba, onColor: (Rgba) -> Unit) {
         ChannelField("R", current.r) { onColor(current.copy(r = it)) }
         ChannelField("G", current.g) { onColor(current.copy(g = it)) }
         ChannelField("B", current.b) { onColor(current.copy(b = it)) }
+    }
+}
+
+// [FORK:markdown] Non-focus-stealing footer used while keepKeyboardOpen=true so opening the colour
+// picker over the soft keyboard never collapses the IME; tapping the pencil unlocks HEX/RGB editing.
+@Composable
+private fun ColorFooterReadOnly(
+    was: Rgba?,
+    current: Rgba,
+    onRevert: () -> Unit,
+    onEditHex: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
+    val hex = Rgba.toHex(current).uppercase()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        WasNow(was, current, onRevert)
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = hex,
+                color = palette.text.toComposeColor(),
+                fontSize = 13.sp,
+                maxLines = 1,
+            )
+            Text(
+                text = "R ${current.r} · G ${current.g} · B ${current.b}",
+                color = palette.textDim.toComposeColor(),
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+        }
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(shape)
+                .background(palette.bg.toComposeColor())
+                .border(1.dp, palette.border.toComposeColor(), shape)
+                .clickable(role = Role.Button, onClick = onEditHex),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                XnotesIcons.edit,
+                contentDescription = stringResource(R.string.hex),
+                tint = palette.textDim.toComposeColor(),
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 

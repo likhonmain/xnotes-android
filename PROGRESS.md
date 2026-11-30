@@ -42,17 +42,18 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ## 2. Current Snapshot
 
-- **Last Code Commit:** Phase 9 — Multi-Instance Window Support (up to 10 concurrent windows for Samsung Taskbar, Split Screen, Floating/Pop-up Windows & Android Desktop Windowing) (2026-11-30).
-- **Completed Phases:** Phases 1–9 + CI Auto-Release.
+- **Last Code Commit:** Phase 10 — Floating Page-Jump Pill (`1 / N` + `Go to page`), Keyboard-Safe Text Formatting Popups, Floating Customizable Text Style Presets Bar & Proportional Select-All Font Scaling (2026-12-01).
+- **Completed Phases:** Phases 1–10 + CI Auto-Release.
 - **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0).
 - **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`).
 - **Custom Isolated Packages:**
-  - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog
+  - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog, proportional font scaler (`FlowFontScaler.kt`), floating customizable text style presets (`TextStylePreset.kt`, `TextPresetsBar.kt`)
+  - `com.xnotes.custom.ui` — Notewise-style floating page-number pill & "Go to page" jump dialog (`FloatingPageIndicator.kt`)
   - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
   - `com.xnotes.custom.export` — Page-range parser/formatter (`PageRangeParser.kt`) & Selective Export modal dialog (`SelectiveExportDialog.kt`)
   - `com.xnotes.custom.multiwindow` — Multi-instance slot manager, hard cap of 10 windows, open-document conflict guard & launcher (`WindowRegistry.kt`)
-- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`.
+- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`, `// [FORK:ui]`.
 - **Prepared Upstream PR Branches (pushed to `origin`, NOT submitted yet — awaiting user confirmation):**
   - `fix/inline-math-and-flow-layout` (3 commits off `master`: `151038f`, `fb63c60`, `ac3aa85`)
   - `fix/paper-color-theme-and-canvas-reset` (2 commits off `master`: `d6d25aa`, `22b09c4`)
@@ -168,6 +169,23 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `EditorActivity.kt` — acquired/released `WindowRegistry` slots with hard cap of 10 (graceful toast + `finishAndRemoveTask()` on overflow), preserved slot across recreation, updated Recents/Taskbar window title (`"<Note> — XNotes MD"`), isolated per-window `cache/export/w<slot>` & `cache/share/w<slot>`, guarded `AudioPlayback.pause()` on `onStop()` so minimizing one window never stops audio in another, refreshed Explorer on window focus, and handled `EXTRA_OPEN_URI` for direct **Open in new window**.
   - `ui/Backstage.kt`, `ui/ExplorerTiles.kt`, `ui/FilePreview.kt`, `res/values/strings.xml` — added **New window** to the Backstage sidebar & rail and **Open in new window** to Explorer file `⋮` menus, single-file selection `⋮` menu, and `FilePreview`.
 
+### Phase 10 — Floating Page-Jump Pill, Keyboard-Safe Format Popups, Floating Text Style Presets & Proportional Select-All Scaling
+- **Date:** `2026-12-01`
+- **Goal:** Add Notewise-style bottom-left page indicator + "Go to page" jump dialog, stop the soft keyboard from closing when opening color swatches/spectrum/font/heading/style menus in Markdown text format mode, add a customizable persistent floating text style presets bar at the top of the canvas (applies to the current line without selecting text, with strict "Default = leave unchanged" semantics), and fix Select-All `+/-` font sizing so headings scale proportionally and repeated `+/-` taps work every time.
+- **New Custom Files:**
+  - `app/src/main/java/com/xnotes/custom/ui/FloatingPageIndicator.kt` — bottom-left floating pill showing stacked `current / total` page counter (tapping opens centered `"Go to page"` dialog with tinted underlined pre-selected numeric input + range validation + Cancel/OK) beside `zoomPercent%` (tapping snaps to fit-width), automatically lifting above floating toolbars and `TextFormatBar`.
+  - `app/src/main/java/com/xnotes/custom/markdown/FlowFontScaler.kt` — proportional font-size readout (`shownSizePt`) and `+/-` scaler (`adjustSize`): on Select All (`coversAll`), atomically steps `flow.defaultSizePt` while keeping inherited headings `sizePt = null` (preserving exact `HEADING_SCALE` hierarchy) and scaling explicit per-run overrides proportionally; on partial selections, skips empty leading lines and scales multi-size selections proportionally without flattening.
+  - `app/src/main/java/com/xnotes/custom/markdown/TextStylePreset.kt` — immutable persistent preset model (`id`, `name`, nullable `sizePt`, `textColor`, `backgroundColor`, `align`, `bold`, `italic`), JSON serializer, and `applyToFlow()` (collapsed caret styles the entire current paragraph + updates `pendingStyle`; active selection styles the selection; every `null`/Default property remains completely untouched).
+  - `app/src/main/java/com/xnotes/custom/markdown/TextPresetsBar.kt` — top-floating scrollable preset pill bar visible whenever entering text format mode (`Tool.TEXT` or live Markdown editing), with 1-tap apply (never steals IME focus), long-press edit, `+` new preset dialog (live preview, Default chips for every property, quick swatches + full `ColorPickerPopup`, alignment, bold/italic), and `✎` preset manager dialog (edit, reorder, delete, reset to defaults).
+  - `app/src/test/java/com/xnotes/custom/markdown/FlowFontScalerAndPresetsTest.kt` — unit tests for repeated Select-All `-`/`+` scaling with empty leading paragraphs, proportional heading hierarchy, explicit run override scaling, partial multi-size selection scaling, single-line no-selection preset application with null-field preservation, undo/redo, and `Settings` JSON round-trip (including empty list).
+- **Modified Files:**
+  - `ui/ColorPicker.kt` — added `keepKeyboardOpen: Boolean = false` to `ColorPickerPopup`: uses `PopupProperties(focusable = false)`, non-focus-stealing `ColorFooterReadOnly` (with opt-in edit button for HEX/RGB typing), and compact close icon so opening Swatches or Spectrum never closes the soft keyboard or shifts `TextFormatBar`.
+  - `ui/TextFormatBar.kt`, `ui/TextStyleBar.kt`, `ui/TextToolConfigPopup.kt` — switched all dropdown/picker popups (`FontColorButton`, `HighlightButton`, `FontFaceButton`, `HeadingButton`, `CodeBlockButton`, `MarginsBarButton`, `StudyStyleBarButton`, `FacePicker`, `TextToolConfigPopup`) to non-focus-stealing popups (`PopupProperties(focusable = false)` / `keepKeyboardOpen = true`) with debounced toggle so the keyboard stays rock-solid open across every text formatting action.
+  - `settings/Settings.kt` — persisted `textStylePresets` under `"text_style_presets"` (omitted when equal to `TextStylePreset.DEFAULTS`, preserves empty list when user deletes all presets).
+  - `ui/Editor.kt` — exposed `textStylePresets` + `saveTextStylePreset` / `deleteTextStylePreset` / `moveTextStylePreset` / `resetTextStylePresets` / `applyTextStylePreset` (synced across split panes & settings backups); replaced flat `flowShownSizePt()` and `flowAdjustSize(delta)` with `FlowFontScaler`.
+  - `EditorActivity.kt` — mounted `TextPresetsBar` (`Alignment.TopCenter`, clear of `LocalToolbarCover`) and `FloatingPageIndicator` (`Alignment.BottomStart`, clear of `LocalToolbarCover` + floating `TextFormatBar` height) inside paged-note `EditorPane`.
+  - `res/values/strings.xml` — added `// [FORK:ui][FORK:markdown]` strings for Go-to-page and Text Style Presets.
+
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
 - **Goal:** Prepare clean, minimal, `CONTRIBUTING.md`-compliant bug-fix branches directly off `upstream/master` (`96357d8`) for the highest-acceptance upstream fixes (zero fork bloat, zero `[FORK:...]` comments, plain imperative commit messages wrapped <= 72 columns, no AI commit trailers), verified with upstream unit tests and Kotlin compilation, pushed to `origin` without submitting upstream yet.
@@ -190,6 +208,10 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/markdown/AiMarkdownNormalizer.kt`
 - `app/src/main/java/com/xnotes/custom/markdown/FlowToMarkdown.kt`
 - `app/src/main/java/com/xnotes/custom/markdown/MarkdownSourceDialog.kt`
+- `app/src/main/java/com/xnotes/custom/markdown/FlowFontScaler.kt`
+- `app/src/main/java/com/xnotes/custom/markdown/TextStylePreset.kt`
+- `app/src/main/java/com/xnotes/custom/markdown/TextPresetsBar.kt`
+- `app/src/main/java/com/xnotes/custom/ui/FloatingPageIndicator.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/FlowAnchor.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/AnchorEngine.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/AnchorCodec.kt`
@@ -200,6 +222,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/export/SelectiveExportDialog.kt`
 - `app/src/main/java/com/xnotes/custom/multiwindow/WindowRegistry.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
+- `app/src/test/java/com/xnotes/custom/markdown/FlowFontScalerAndPresetsTest.kt`
 - `app/src/test/java/com/xnotes/custom/anchor/AnchorEngineTest.kt`
 - `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt`
 - `app/src/test/java/com/xnotes/custom/export/PageRangeParserTest.kt`
@@ -211,7 +234,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`, `JsonStore.kt`
 - **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
 - **Templates & Interaction:** `TemplateLibrary.kt`, `FlowTextController.kt`, `InteractionController.kt`
-- **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
+- **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `ColorPicker.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
 - **Tools Model:** `ToolbarLayout.kt`
 
 ---

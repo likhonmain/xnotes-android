@@ -98,6 +98,8 @@ data class Settings(
     val fingerDrawAutoChecked: Boolean = false,
     /** One-shot flag: the first edit of a PDF has asked whether its saving may show a notification. */
     val pdfNotificationsAsked: Boolean = false,
+    // [FORK:markdown] User-customizable floating text style presets
+    val textStylePresets: List<com.xnotes.custom.markdown.TextStylePreset> = com.xnotes.custom.markdown.TextStylePreset.DEFAULTS,
 ) {
     fun configFor(tool: Tool): ToolConfig = tools[tool] ?: ToolDefaults.configFor(tool)
 
@@ -163,6 +165,12 @@ data class Settings(
             .put("view_defaults_dark", com.xnotes.platform.ViewSettingsJson.write(JSONObject(), viewDefaultsDark, com.xnotes.canvas.ViewSettings.factory(dark = true)))
             .put("finger_draw_auto_checked", fingerDrawAutoChecked)
             .put("pdf_notifications_asked", pdfNotificationsAsked)
+            .apply {
+                // [FORK:markdown] Persist customized text style presets (omitted when still at defaults)
+                if (textStylePresets != com.xnotes.custom.markdown.TextStylePreset.DEFAULTS) {
+                    put("text_style_presets", com.xnotes.custom.markdown.TextStylePreset.listToJson(textStylePresets))
+                }
+            }
     }
 
     companion object {
@@ -221,6 +229,8 @@ data class Settings(
                 prefs = Preferences.fromJson(o.optJSONObject("prefs")),
                 fingerDrawAutoChecked = o.optBoolean("finger_draw_auto_checked", false),
                 pdfNotificationsAsked = o.optBoolean("pdf_notifications_asked", false),
+                // [FORK:markdown] Load customized floating text style presets
+                textStylePresets = com.xnotes.custom.markdown.TextStylePreset.listFromJson(o.optJSONArray("text_style_presets")),
             )
         }
 

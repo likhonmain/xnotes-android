@@ -31,6 +31,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
 import com.xnotes.R
 import com.xnotes.core.pal.FontFace
 import com.xnotes.platform.FontCatalog
@@ -141,7 +142,12 @@ private fun FacePicker(current: FontFace, onPick: (FontFace) -> Unit) {
                 Text(" ▾", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        // [FORK:markdown] Keep soft keyboard open when switching font family on a text box
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            properties = PopupProperties(focusable = false),
+        ) {
             FontMenuItems(current = current) {
                 if (it != null) onPick(it)
                 open = false

@@ -654,6 +654,9 @@ class Editor(
     /** Folders pinned to the home sidebar on this device, in pin order. */
     var pinnedFolders by mutableStateOf(settings.pinnedFolders)
         private set
+    // [FORK:markdown] Floating text style presets shown at the top in text format mode
+    var textStylePresets by mutableStateOf(settings.textStylePresets)
+        private set
     /** Names given to colour codes (only named colours reach the sidebar), read from the root's sidecar. */
     var colorNames by mutableStateOf<Map<Rgba, String>>(emptyMap())
         private set
@@ -3559,6 +3562,7 @@ class Editor(
         toolbarColorCount = settings.toolbarColorCount
         toolbarLayout = settings.toolbarLayout
         canvasToolbarLayout = settings.canvasToolbarLayout
+        textStylePresets = settings.textStylePresets
         activeColorIndex = settings.activeColor.coerceIn(0, toolbarColorCount - 1)
         // Render always at 1x (the DPI/supersampling control was removed).
         renderScale = 1.0
@@ -4100,6 +4104,67 @@ class Editor(
         newNoteFlow = defaults
         settings = settings.copy(newNoteFlow = defaults.takeIf { it != factoryFlow })
         settingsRepo.save(settings)
+    }
+
+    // [FORK:markdown] Customizable floating text style presets: CRUD, reorder, reset, and line/selection apply
+    fun saveTextStylePreset(preset: com.xnotes.custom.markdown.TextStylePreset) {
+        val current = textStylePresets.toMutableList()
+        val idx = current.indexOfFirst { it.id == preset.id }
+        if (idx >= 0) current[idx] = preset else current += preset
+        persistTextStylePresets(current)
+    }
+
+    fun deleteTextStylePreset(id: String) {
+        val next = textStylePresets.filterNot { it.id == id }
+        if (next.size == textStylePresets.size) return
+        persistTextStylePresets(next)
+    }
+
+    fun moveTextStylePreset(index: Int, delta: Int) {
+        val target = index + delta
+        if (index !in textStylePresets.indices || target !in textStylePresets.indices) return
+        val next = textStylePresets.toMutableList()
+        val item = next.removeAt(index)
+        next.add(target, item)
+        persistTextStylePresets(next)
+    }
+
+    fun resetTextStylePresets() {
+        persistTextStylePresets(com.xnotes.custom.markdown.TextStylePreset.DEFAULTS)
+    }
+
+    private fun persistTextStylePresets(next: List<com.xnotes.custom.markdown.TextStylePreset>) {
+        textStylePresets = next
+        sibling?.textStylePresets = next
+        settings = settings.copy(textStylePresets = next)
+        settingsRepo.save(settings)
+    }
+
+    fun applyTextStylePreset(preset: com.xnotes.custom.markdown.TextStylePreset) {
+        if (readOnly) return
+        if (!flowText.active) {
+            if (state.document.flow.isEmpty) {
+                flowText.startSession(FlowRange.caret(FlowPos.START))
+            } else {
+                say(appContext.getString(R.string.preset_tap_line_hint))
+                return
+            }
+        }
+        flowText.flushBurst()
+        val (cmd, nextPending) = com.xnotes.custom.markdown.TextStylePreset.applyToFlow(
+            flow = liveFlow,
+            selection = flowText.selection,
+            preset = preset,
+            currentCaretStyle = flowCaretStyle(),
+        )
+        if (cmd != null) {
+            flowText.commitEdit(cmd, null)
+        }
+        if (nextPending != null) {
+            flowText.pendingStyle = nextPending
+        }
+        flowSelTick++
+        onRender()
     }
 
     /** The saved background stamped onto newly created canvases (null ⇒ app built-ins). */
@@ -10331,18 +10396,65 @@ class Editor(
         flowSetChar { it.copy(face = f) }
     }
 
-    /** The size the bar shows: the caret style's own, else the one its paragraph sets text at. */
-    fun flowShownSizePt(): Double =
-        flowCaretStyle().sizePt ?: flowCaretParagraph()?.textSizePt(barFlow()) ?: flowDefaultSizePt()
+    /** The size the bar shows: proportional-aware readout (base size on Select All, skips empty leading lines). */
+    // [FORK:markdown] Uses FlowFontScaler so Select All and multi-heading selections report accurate step sizes
+    fun flowShownSizePt(): Double {
+        styledBox()?.let { box ->
+            return flowCaretStyle().sizePt ?: flowCaretParagraph()?.textSizePt(box.flow) ?: box.flow.defaultSizePt
+        }
+        if (!flowText.active) return state.document.flow.defaultSizePt
+        return com.xnotes.custom.markdown.FlowFontScaler.shownSizePt(
+            flow = liveFlow,
+            range = flowText.selection,
+            pendingStyle = flowText.pendingStyle,
+        )
+    }
 
-    /** Step the bar's shown size by [delta] and apply that one size across the selection. */
+    /**
+     * Step font size by [delta]:
+     * - Text box: rebases box point size.
+     * - Collapsed caret: steps pending typing size cleanly.
+     * - Full or partial selection: scales proportionally via [FlowFontScaler] so headings preserve
+     *   their relative hierarchy over body text and repeated +/- clicks step smoothly every time.
+     */
+    // [FORK:markdown] Proportional +/- font size scaling across headings and body text
     fun flowAdjustSize(delta: Double) {
         styledBox()?.let { box ->
             val target = (box.pointSize + delta).coerceIn(6.0, 96.0)
             return rebaseBox(box) { it.copy(sizePt = target) }
         }
-        val target = (flowShownSizePt() + delta).coerceIn(6.0, 96.0)
-        flowSetChar { it.copy(sizePt = target) }
+        if (!flowText.active) {
+            if (state.document.flow.isEmpty) {
+                val next = (state.document.flow.defaultSizePt + delta).coerceIn(
+                    com.xnotes.custom.markdown.FlowFontScaler.MIN_PT,
+                    com.xnotes.custom.markdown.FlowFontScaler.MAX_PT,
+                )
+                if (kotlin.math.abs(next - state.document.flow.defaultSizePt) >= 1e-6) {
+                    state.document.flow.defaultSizePt = next
+                    state.document.flow.reshapeAll()
+                    republishFlow(invalidate = true)
+                    flowSelTick++
+                }
+            }
+            return
+        }
+        val sel = flowText.selection.normalized()
+        if (sel.collapsed) {
+            val target = (flowShownSizePt() + delta).coerceIn(
+                com.xnotes.custom.markdown.FlowFontScaler.MIN_PT,
+                com.xnotes.custom.markdown.FlowFontScaler.MAX_PT,
+            )
+            flowText.pendingStyle = flowCaretStyle().copy(sizePt = target)
+            flowSelTick++
+            onRender()
+            return
+        }
+        flowText.flushBurst()
+        val cmd = com.xnotes.custom.markdown.FlowFontScaler.adjustSize(liveFlow, sel, delta)
+        if (cmd != null) {
+            flowText.commitEdit(cmd, null)
+            flowSelTick++
+        }
     }
 
     /** Apply a paragraph-property change over the selection as one undo step. */
