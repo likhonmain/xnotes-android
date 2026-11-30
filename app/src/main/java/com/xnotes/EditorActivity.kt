@@ -153,11 +153,39 @@ class EditorActivity : ComponentActivity() {
     private var editor: Editor? = null
     // A PDF or markdown file handed to us by another app ("Open with" / Share); consumed once the editor is ready.
     private var pendingImport by mutableStateOf<Uri?>(null)
+    // [FORK:multiwindow] Optional stored document URI requested by "Open in new window".
+    private var pendingOpenUri by mutableStateOf<String?>(null)
+    // [FORK:multiwindow] Per-window slot (0..9), unique token, cold-start flag, and lifecycle guards.
+    private var windowToken: String = ""
+    private var windowSlot: Int = 0
+    private var isFirstWindow: Boolean = true
+    private var slotAcquired: Boolean = false
+    private var rebuiltActivity: Boolean = false
     // Whether the editor has composed; the first frame, and with it the system splash, waits for it.
     private var launched = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // [FORK:multiwindow] Enforce hard cap of 10 concurrent windows and assign an isolated slot.
+        rebuiltActivity = savedInstanceState != null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        windowToken = savedInstanceState?.getString(com.xnotes.custom.multiwindow.WindowRegistry.STATE_WINDOW_TOKEN)
+            ?: intent.getStringExtra(com.xnotes.custom.multiwindow.WindowRegistry.EXTRA_WINDOW_TOKEN)
+            ?: com.xnotes.custom.multiwindow.WindowRegistry.newToken()
+        val savedSlot = savedInstanceState?.getInt(com.xnotes.custom.multiwindow.WindowRegistry.STATE_WINDOW_SLOT, -1)?.takeIf { it >= 0 }
+        val acq = com.xnotes.custom.multiwindow.WindowRegistry.slots.acquire(windowToken, savedSlot)
+        if (acq == null) {
+            android.widget.Toast.makeText(
+                this,
+                getString(R.string.err_max_windows, com.xnotes.custom.multiwindow.WindowRegistry.MAX_INSTANCES),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            finishAndRemoveTask()
+            return
+        }
+        windowSlot = acq.slot
+        isFirstWindow = acq.isFirstWindow
+        slotAcquired = true
+
         com.xnotes.platform.FontCatalog.init(this)
         com.xnotes.platform.TemplateLibrary.init(this)
         com.xnotes.ui.AudioPlayback.init(this)
@@ -166,8 +194,10 @@ class EditorActivity : ComponentActivity() {
         applyFullscreen(!deviceHasDisplayCutout(this)) // provisional; reconciled once the editor loads prefs
         // The intent that started the task comes back whenever Android rebuilds it, from a saved state
         // or from Recents after the process died or the app was updated; it was handled the first time.
-        val rebuilt = savedInstanceState != null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-        if (!rebuilt) pendingImport = importUri(intent)
+        if (!rebuiltActivity) {
+            pendingImport = importUri(intent)
+            pendingOpenUri = intent.getStringExtra(com.xnotes.custom.multiwindow.WindowRegistry.EXTRA_OPEN_URI)
+        }
         // An editor that a destroyed activity left behind may still be saving. This activity's is
         // built once that is done; on a cold start nothing is pending and the content is set at once.
         lifecycleScope.launch {
@@ -186,11 +216,24 @@ class EditorActivity : ComponentActivity() {
     private fun compose() {
         setContent {
             val context = LocalContext.current
-            val ed = remember { Editor(context).also { editor = it } }
+            // [FORK:multiwindow] Isolate session slot & prevent secondary windows from purging shared temp dirs
+            val ed = remember {
+                Editor(
+                    context = context,
+                    pane = com.xnotes.ui.Pane.PRIMARY,
+                    windowSlot = windowSlot,
+                    windowToken = windowToken,
+                    purgeSharedTemps = isFirstWindow,
+                ).also { editor = it }
+            }
             LaunchedEffect(ed.fullscreen) { applyFullscreen(ed.fullscreen) }
+            LaunchedEffect(ed.noteOpen, ed.title, ed.canvasOpen) { updateTaskDescription(ed) }
             var ready by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
-                ed.restoreSession() // heavy load off-thread; the system splash stays up meanwhile
+                // Only true first-window cold start (slot 0, no explicit file URI) or a recreated window restores its session;
+                // fresh extra windows open cleanly on Home (or directly into pendingOpenUri).
+                val shouldRestore = rebuiltActivity || (windowSlot == 0 && isFirstWindow && pendingOpenUri == null)
+                ed.restoreSession(restoreSaved = shouldRestore)
                 com.xnotes.platform.PdfExports.resume() // PDFs the last run left with pages behind, or half copied
                 ready = true
                 ed.prewarmBackstage() // warm recents/explorer caches so the first backstage open is instant
@@ -205,12 +248,38 @@ class EditorActivity : ComponentActivity() {
                                 onToggleFullscreen = ed::toggleFullscreen,
                                 importUri = pendingImport,
                                 onImportConsumed = { pendingImport = null },
+                                initialOpenUri = pendingOpenUri,
+                                onInitialOpenConsumed = { pendingOpenUri = null },
+                                onNewWindow = { openAnotherWindow(null) },
+                                onOpenInNewWindow = { uri -> openAnotherWindow(uri) },
                             )
                             SideEffect { launched = true }
                         }
                         com.xnotes.ui.EyedropperOverlay()
                     }
                 }
+            }
+        }
+    }
+
+    // [FORK:multiwindow] Launch a new multi-instance window (respecting the hard cap of 10).
+    private fun openAnotherWindow(openUri: String?) {
+        val launchedOk = com.xnotes.custom.multiwindow.WindowRegistry.launchNewWindow(this, openUri, adjacent = true)
+        if (!launchedOk) {
+            editor?.say(getString(R.string.err_max_windows, com.xnotes.custom.multiwindow.WindowRegistry.MAX_INSTANCES))
+        }
+    }
+
+    // [FORK:multiwindow] Label each Recents / Taskbar window with its open note title.
+    private fun updateTaskDescription(ed: Editor) {
+        val appLabel = getString(R.string.app_name)
+        val label = if (ed.noteOpen) "${ed.title} — $appLabel" else appLabel
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                setTaskDescription(android.app.ActivityManager.TaskDescription.Builder().setLabel(label).build())
+            } else {
+                @Suppress("DEPRECATION")
+                setTaskDescription(android.app.ActivityManager.TaskDescription(label))
             }
         }
     }
@@ -247,11 +316,20 @@ class EditorActivity : ComponentActivity() {
         }
     }
 
-    // A file arriving while we're already running: singleTask reuses this instance via onNewIntent.
+    // A file arriving while we're already running: singleInstancePerTask delivers to this task via onNewIntent.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         importUri(intent)?.let { pendingImport = it }
+        intent.getStringExtra(com.xnotes.custom.multiwindow.WindowRegistry.EXTRA_OPEN_URI)?.let { pendingOpenUri = it }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (slotAcquired) {
+            outState.putInt(com.xnotes.custom.multiwindow.WindowRegistry.STATE_WINDOW_SLOT, windowSlot)
+            outState.putString(com.xnotes.custom.multiwindow.WindowRegistry.STATE_WINDOW_TOKEN, windowToken)
+        }
     }
 
     // The PDF or markdown uri carried by an inbound VIEW ("Open with") or SEND ("Share") intent, else null.
@@ -276,27 +354,44 @@ class EditorActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) StylusButtonLatch.releaseKey() // a held pen key's key-up may not come back to this window
         if (hasFocus && editor?.fullscreen == true) applyFullscreen(true) // re-hide transient bars after they swipe in
+        // [FORK:multiwindow] Refresh Explorer when switching focus back from a side-by-side window
+        if (hasFocus) editor?.refreshExplorerIfVisible()
     }
 
     override fun onPause() {
         super.onPause()
-        editor?.persist()
+        // [FORK:multiwindow] Skip writing throwaway session-wN snapshots when a secondary window is explicitly finishing
+        editor?.persist(saveWorkingSession = (windowSlot == 0 || !isFinishing))
     }
 
     override fun onDestroy() {
+        if (!slotAcquired) {
+            super.onDestroy()
+            return
+        }
         editor?.retire() // the next activity waits for the saves this one began on pause
+        if (!isChangingConfigurations) {
+            if (windowSlot > 0 && isFinishing) editor?.clearWindowSessionDir()
+            com.xnotes.custom.multiwindow.WindowRegistry.slots.release(windowToken)
+        }
         super.onDestroy()
     }
 
     // Playback never goes on with xnotes off screen; a split window that only lost focus is still on it.
     override fun onStart() {
         super.onStart()
+        if (slotAcquired) com.xnotes.custom.multiwindow.WindowRegistry.slots.markStarted(windowToken)
         editor?.returnedToApp()
+        editor?.refreshExplorerIfVisible()
     }
 
     override fun onStop() {
         super.onStop()
-        com.xnotes.ui.AudioPlayback.pause()
+        if (slotAcquired) com.xnotes.custom.multiwindow.WindowRegistry.slots.markStopped(windowToken)
+        // [FORK:multiwindow] Only pause audio playback if this window owns it or no other window remains visible.
+        if (editor?.ownsAudioPlayback() == true || !com.xnotes.custom.multiwindow.WindowRegistry.slots.hasAnyStartedWindows()) {
+            com.xnotes.ui.AudioPlayback.pause()
+        }
         // The last moment Android lets a foreground service start, which a PDF's export runs under.
         editor?.leftApp()
     }
@@ -331,6 +426,11 @@ private fun EditorScreen(
     onToggleFullscreen: () -> Unit,
     importUri: Uri? = null,
     onImportConsumed: () -> Unit = {},
+    // [FORK:multiwindow] Initial stored note URI and new-window callbacks
+    initialOpenUri: String? = null,
+    onInitialOpenConsumed: () -> Unit = {},
+    onNewWindow: () -> Unit = {},
+    onOpenInNewWindow: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -925,6 +1025,10 @@ private fun EditorScreen(
     // write stream, so the half-written temp is discarded. A fresh export first aborts and joins any
     // previous one, so they never overlap. [shareDir] picks the cache subdir: FileProvider only
     // exposes cache/share, so shares render there; plain "save" exports use cache/export.
+    // [FORK:multiwindow] Per-window cache subdirs so simultaneous exports/shares across windows never wipe each other's temp files.
+    fun windowCacheDir(kind: String): java.io.File =
+        java.io.File(context.cacheDir, "$kind/w${editor.windowSlot}").apply { mkdirs() }
+
     fun runPdfExport(
         stem: String,
         shareDir: Boolean,
@@ -945,7 +1049,7 @@ private fun EditorScreen(
                 // wait for it to fully unwind before we touch the shared temp dir — no overlapping saves.
                 prevCancel?.set(true)
                 prevJob?.join()
-                val dir = java.io.File(context.cacheDir, if (shareDir) "share" else "export").apply { mkdirs() }
+                val dir = windowCacheDir(if (shareDir) "share" else "export")
                 dir.listFiles()?.forEach { it.delete() } // keep only the file this export produces
                 val temp = java.io.File(dir, "$stem.pdf")
                 val ok = runCatching {
@@ -1017,7 +1121,7 @@ private fun EditorScreen(
         if (kindOf(uriStr) == com.xnotes.core.util.DocumentKind.PDF) {
             freshenThen(listOf(uriStr)) {
                 val file = runCatching {
-                    val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+                    val dir = windowCacheDir("share")
                     dir.listFiles()?.forEach { it.delete() }
                     java.io.File(dir, "$stem.pdf").also { f -> java.io.FileOutputStream(f).use { o -> editor.copyFileTo(uriStr, o) } }
                 }.getOrNull()
@@ -1038,7 +1142,7 @@ private fun EditorScreen(
             // Sharing the bundle itself is just a fast byte copy — no render, no dialog needed. It
             // keeps the source's own extension, so a canvas is shared as a canvas.
             runCatching {
-                val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+                val dir = windowCacheDir("share")
                 dir.listFiles()?.forEach { it.delete() } // keep only the file we're about to share
                 val file = java.io.File(dir, "$stem${kindOf(uriStr).suffix}")
                 java.io.FileOutputStream(file).use { o -> editor.copyFileTo(uriStr, o) }
@@ -1053,7 +1157,7 @@ private fun EditorScreen(
         // The PDFs among them have their pages drawn again first, where they are behind.
         freshenThen(uris) {
             val intent = runCatching {
-                val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+                val dir = windowCacheDir("share")
                 dir.listFiles()?.forEach { it.delete() }
                 val auth = "${context.packageName}.fileprovider"
                 val taken = HashSet<String>()
@@ -1096,7 +1200,7 @@ private fun EditorScreen(
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val auth = "${context.packageName}.fileprovider"
             val intent = runCatching {
-                val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+                val dir = windowCacheDir("share")
                 dir.listFiles()?.forEach { it.delete() }
                 val uris = ArrayList<Uri>()
                 for (index in pages) {
@@ -1183,6 +1287,13 @@ private fun EditorScreen(
         }
     }
 
+    // [FORK:multiwindow] Open a specific stored note/PDF/canvas immediately when launched via "Open in new window".
+    LaunchedEffect(initialOpenUri) {
+        val uriStr = initialOpenUri ?: return@LaunchedEffect
+        onInitialOpenConsumed()
+        openInto(editor, uriStr)
+    }
+
     // In fullscreen the window runs edge to edge and the swipe-in system bars are transient, so
     // zero the content insets: otherwise their inset animates 0 -> N -> 0 and resizes the canvas,
     // forcing a re-render every time the bars hide. Non-fullscreen keeps the normal bar insets.
@@ -1229,6 +1340,9 @@ private fun EditorScreen(
                 onSelectiveExportFile = { uri, name ->
                     selectiveExportTarget = SelectiveExportTarget.ClosedFile(uri, name)
                 },
+                // [FORK:multiwindow] Spawn a new multi-instance window or open a file directly in one
+                onNewWindow = onNewWindow,
+                onOpenInNewWindow = onOpenInNewWindow,
                 onOpenSplit = { first, second -> guardedAll { openSplit(first, second) } },
                 onShareFiles = { uris -> shareFiles(uris) },
                 onOpenBeside = { uri ->
@@ -1306,7 +1420,7 @@ private fun EditorScreen(
                     scope.launch {
                         val shared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             runCatching {
-                                val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+                                val dir = windowCacheDir("share")
                                 java.io.File(dir, audioFileName(item)).also { item.audio.file.copyTo(it, overwrite = true) }
                             }.getOrNull()
                         }

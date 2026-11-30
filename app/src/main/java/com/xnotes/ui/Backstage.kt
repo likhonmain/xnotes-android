@@ -188,6 +188,9 @@ fun Backstage(
     onExportFilePdf: (String) -> Unit,
     // [FORK:export] Selective page & format (PDF / Image) export for a stored file
     onSelectiveExportFile: (String, String) -> Unit = { _, _ -> },
+    // [FORK:multiwindow] Launch a new independent window or open a file directly in a new window
+    onNewWindow: () -> Unit = {},
+    onOpenInNewWindow: (String) -> Unit = {},
     /** Home is the app's root: back from here leaves the app rather than dropping into the editor. */
     onExitApp: () -> Unit,
     /** Preferences asked to import a Helix code theme. */
@@ -221,6 +224,8 @@ fun Backstage(
         saveCopyFile = onSaveCopyFile,
         exportFilePdf = onExportFilePdf,
         selectiveExportFile = onSelectiveExportFile,
+        openInNewWindow = onOpenInNewWindow,
+        newWindow = onNewWindow,
         openSplit = onOpenSplit,
         openBeside = onOpenBeside,
         exportPdfs = onExportPdfs,
@@ -330,6 +335,7 @@ private fun BackstageContent(
             onForgetColor = { c -> scope.launch { withContext(Dispatchers.IO) { editor.setColorName(c, null) } } },
             onOpenPin = { selectView(BackstageView.HOME); explorerNav = ExplorerNav(it.uri) },
             onUnpin = { editor.unpinFolder(it.uri) },
+            onNewWindow = calls.newWindow,
         )
     }
     renamingColor?.let { c -> ColorNameDialog(editor, c) { renamingColor = null } }
@@ -449,6 +455,8 @@ private class SidebarNav(
     val onForgetColor: (Rgba) -> Unit,
     val onOpenPin: (PinnedFolder) -> Unit,
     val onUnpin: (PinnedFolder) -> Unit,
+    // [FORK:multiwindow] Spawn a new multi-instance window from the sidebar/rail
+    val onNewWindow: () -> Unit = {},
 )
 
 /** The full sidebar, drawn on the surface its caller gives it: a floating sheet on wide screens, a slide-over drawer on phones. */
@@ -493,6 +501,8 @@ private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, onCollapse: ()
             }
         }
         RailDivider()
+        // [FORK:multiwindow] Open another independent XNotes MD window
+        Command(XnotesIcons.split, stringResource(R.string.new_window), selected = false) { nav.onNewWindow() }
         if (nav.trashCount >= 0) {
             Command(XnotesIcons.trash, stringResource(R.string.trash), selected = nav.view == BackstageView.TRASH, count = nav.trashCount.takeIf { it > 0 }?.toString()) {
                 nav.onSelectView(BackstageView.TRASH)
@@ -533,6 +543,8 @@ private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> U
                 }
             }
         }
+        // [FORK:multiwindow] Open another independent XNotes MD window from the rail
+        RailItem(XnotesIcons.split, stringResource(R.string.new_window), selected = false) { nav.onNewWindow() }
         if (nav.trashCount >= 0) RailItem(XnotesIcons.trash, stringResource(R.string.trash), selected = nav.view == BackstageView.TRASH) { nav.onSelectView(BackstageView.TRASH) }
         RailItem(XnotesIcons.sliders, stringResource(R.string.preferences), selected = nav.view == BackstageView.PREFERENCES) { nav.onSelectView(BackstageView.PREFERENCES) }
         RailItem(XnotesIcons.info, stringResource(R.string.about), selected = nav.view == BackstageView.ABOUT) { nav.onSelectView(BackstageView.ABOUT) }
@@ -829,6 +841,9 @@ private class ExplorerCalls(
     val exportFilePdf: (String) -> Unit,
     // [FORK:export] Selective export (PDF / Image) for a stored file
     val selectiveExportFile: (String, String) -> Unit = { _, _ -> },
+    // [FORK:multiwindow] Open a stored file in a new independent window / open blank new window
+    val openInNewWindow: (String) -> Unit = {},
+    val newWindow: () -> Unit = {},
     val openSplit: (String, String) -> Unit,
     /** Opens a file beside the note last open, or null when there is none to pair it with. */
     val openBeside: (String) -> (() -> Unit)?,
@@ -1303,6 +1318,7 @@ private fun ExplorerSection(
                 saveCopy = { callsNow.value.saveCopyFile(it.documentUri) },
                 exportPdf = { callsNow.value.exportFilePdf(it.documentUri) },
                 selectiveExport = { callsNow.value.selectiveExportFile(it.documentUri, it.name) },
+                openInNewWindow = { callsNow.value.openInNewWindow(it.documentUri) },
                 convert = { e -> editor.convertDocument(e.documentUri) { refreshKey++ } },
                 preview = { previewing = it },
             ),
@@ -1350,6 +1366,7 @@ private fun ExplorerSection(
         share = { calls.shareFile(e.documentUri) },
         exportPdf = { calls.exportFilePdf(e.documentUri) },
         selectiveExport = { calls.selectiveExportFile(e.documentUri, e.name) },
+        openInNewWindow = { previewing = null; calls.openInNewWindow(e.documentUri) },
         color = { c -> recolor(listOf(e), c) },
     )
 
@@ -1800,6 +1817,8 @@ private fun ExplorerSection(
                                 val one = selection.singleOrNull()
                                 if (one != null && !one.isDir) {
                                     MenuItem(stringResource(R.string.preview), XnotesIcons.eye, onClick = { moreOpen = false; selection.clear(); previewing = one })
+                                    // [FORK:multiwindow] Open file directly in a new independent window
+                                    MenuItem(stringResource(R.string.open_in_new_window), XnotesIcons.split, onClick = { moreOpen = false; selection.clear(); calls.openInNewWindow(one.documentUri) })
                                 }
                                 MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = {
                                     moreOpen = false
@@ -2216,6 +2235,8 @@ internal fun EntryMenu(
     onNameColor: (() -> Unit)? = null,
     onMoveTo: (() -> Unit)? = null,
     onPreview: (() -> Unit)? = null,
+    // [FORK:multiwindow] Open file directly in a new independent window
+    onOpenInNewWindow: (() -> Unit)? = null,
     deleteLabel: String = stringResource(R.string.delete),
 ) {
     val palette = LocalPalette.current
@@ -2228,6 +2249,7 @@ internal fun EntryMenu(
             ColorCodeMenuContent({ showColors = false }) { c -> onDismiss(); onColor?.invoke(c) }
         } else {
             if (onPreview != null) MenuItem(stringResource(R.string.preview), XnotesIcons.eye, onClick = { onDismiss(); onPreview() })
+            if (onOpenInNewWindow != null) MenuItem(stringResource(R.string.open_in_new_window), XnotesIcons.split, onClick = { onDismiss(); onOpenInNewWindow() })
             MenuItem(stringResource(R.string.rename), XnotesIcons.edit, onClick = { onDismiss(); onRename?.invoke() })
             if (onMoveTo != null) MenuItem(stringResource(R.string.move_to_folder_ellipsis), XnotesIcons.moveToFolder, onClick = { onDismiss(); onMoveTo() })
             MenuItem(stringResource(R.string.copy), XnotesIcons.copy, onClick = { onDismiss(); onCopy?.invoke() })

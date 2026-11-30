@@ -312,7 +312,14 @@ private val sharedRecents = androidx.compose.runtime.mutableStateOf<List<com.xno
 enum class Pane { PRIMARY, SECONDARY }
 
 @Stable
-class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, SelectionMenuHost, LongPressMenuHost, TextEditHost, SwatchStore, ColorDropHost, AudioHost, CropHost {
+class Editor(
+    context: Context,
+    val pane: Pane = Pane.PRIMARY,
+    // [FORK:multiwindow] Per-window slot (0..9), unique token, and cold-start temp-purge guard
+    val windowSlot: Int = 0,
+    val windowToken: String = "w0",
+    private val purgeSharedTemps: Boolean = (pane == Pane.PRIMARY),
+) : ToolPopupHost, SelectionMenuHost, LongPressMenuHost, TextEditHost, SwatchStore, ColorDropHost, AudioHost, CropHost {
 
     private val appContext = context.applicationContext
 
@@ -358,7 +365,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private fun tempDir(name: String): java.io.File =
         java.io.File(appContext.filesDir, name).apply {
             mkdirs()
-            if (pane == Pane.PRIMARY) listFiles()?.forEach { it.delete() }
+            // [FORK:multiwindow] Only purge shared temp dirs on true cold launch (first live window in process)
+            if (pane == Pane.PRIMARY && purgeSharedTemps) listFiles()?.forEach { it.delete() }
         }
 
     /** Private dir holding each note's source PDF as a file, so a large PDF is never held whole in
@@ -382,7 +390,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     init {
         // The purge above took the files of what an earlier editor in this process copied.
-        if (pane == Pane.PRIMARY) {
+        // [FORK:multiwindow] Preserve clipboards across concurrent windows so items/pages copy between windows!
+        if (pane == Pane.PRIMARY && purgeSharedTemps) {
             PageClipboard.put(null)
             com.xnotes.canvas.ItemClipboard.clip = null
         }
@@ -398,11 +407,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     init {
         com.xnotes.platform.PdfExports.init(appContext)
         com.xnotes.platform.PdfExports.listen(pdfReplaced)
-        // The exports the queue runs are drawn by the primary editor, in its theme and with its fonts.
+        // [FORK:multiwindow] Register primary editor and delegate background PDF exports to any live primary window.
         if (pane == Pane.PRIMARY) {
+            com.xnotes.custom.multiwindow.WindowRegistry.registerPrimaryEditor(this)
             com.xnotes.platform.PdfExports.exporter = com.xnotes.platform.PdfExports.Exporter { note, pdfName, to, temp, onProgress, isCancelled ->
-                // Pages first, then the write: half the ring each, since only one of the two is slow for any one note.
-                exportNoteFile(note, pdfName, to, { done, total ->
+                val runner = com.xnotes.custom.multiwindow.WindowRegistry.anyLivePrimaryEditor() ?: this
+                runner.exportNoteFile(note, pdfName, to, { done, total ->
                     onProgress(if (total < 0) 0.5f + done / 2000f else if (total > 0) done / (2f * total) else 0f)
                 }, isCancelled, temp)
             }
@@ -510,9 +520,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         private set
     private var publishedFlowStamp = -1L
     private var publishedPageList: List<Page> = emptyList()
-    /** Each pane keeps its working session in its own slot, so two open notes never overwrite
+    /** Each window and pane keeps its working session in its own slot, so multiple open windows never overwrite
      *  each other's saved document. */
-    private val sessionDir = java.io.File(appContext.filesDir, if (pane == Pane.PRIMARY) "session" else "session-b")
+    // [FORK:multiwindow] Per-window isolated session directory
+    private val sessionDir = java.io.File(
+        appContext.filesDir,
+        com.xnotes.custom.multiwindow.WindowRegistry.slots.sessionDirName(windowSlot, pane == Pane.SECONDARY),
+    )
     private val session = com.xnotes.platform.SessionStore(sessionDir, codec, pdfDir, imageDir)
     private val canvasSession = com.xnotes.platform.CanvasSessionStore(sessionDir, canvasCodec, imageDir)
     private val viewStates = com.xnotes.platform.ViewStateStore(com.xnotes.platform.JsonStore.viewStates(appContext))
@@ -745,6 +759,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun toggleReadOnly() {
         val on = !readOnly
         if (canvasOpen || (on && !canReadOnly)) return
+        // [FORK:multiwindow] Keep note read-only while another live window already has the same document open
+        if (!on) {
+            val uri = currentUri
+            if (uri != null && com.xnotes.custom.multiwindow.WindowRegistry.slots.isDocumentOpenElsewhere(windowToken, pane.name, documentKey(uri))) {
+                say(appContext.getString(R.string.err_edit_open_other_window))
+                return
+            }
+        }
         if (on) {
             commitText()
             flowText.endSession()
@@ -758,6 +780,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         expectBarSpace()
         controller.readOnly = on
         readOnly = on
+        // [FORK:multiwindow] Once unlocked after the other window closed the file, resume autosave cleanly
+        if (!on && autosaveUri == null) maybeBindAutosave(currentUri)
         view.requestRender()
     }
 
@@ -945,10 +969,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         canvas.applyInputPrefs(settings.prefs.fingerDraws, controller.penButtonTool, settings.prefs.zoomLockPan, settings.prefs.detectShapes)
         canvas.applyZoomRange(settings.prefs.canvasMinZoomPercent, settings.prefs.canvasMaxZoomPercent)
         canvas.onContentChanged = { scheduleCanvasAutosave() }
-        // Only a canvas living under the granted folder autosaves; anything else is left alone,
-        // matching how a note opened from outside the root behaves.
-        canvasAutosaveUri = if (uri != null && browseRoot?.let { isUnderTree(uri, it) } == true) uri else null
+        // [FORK:multiwindow] Avoid concurrent autosave clobbering if another window already holds this canvas open.
+        val canvasDocKey = uri?.let { documentKey(it) }
+        val openElsewhere = canvasDocKey != null &&
+            com.xnotes.custom.multiwindow.WindowRegistry.slots.isDocumentOpenElsewhere(windowToken, pane.name, canvasDocKey)
+        com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, canvasDocKey)
+        canvasAutosaveUri = if (!openElsewhere && uri != null && browseRoot?.let { isUnderTree(uri, it) } == true) uri else null
         canvasAutosaveUri?.let { rememberStamp(it) }
+        if (openElsewhere) say(appContext.getString(R.string.canvas_open_other_window))
         setAutoScroll(false)
         canvasOpen = true
         noteOpen = true
@@ -3806,7 +3834,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     /** Snapshot live state into settings and save (call on pause/stop). */
-    fun persist() {
+    fun persist(saveWorkingSession: Boolean = true) {
         // A style tuned on the canvas is the same style, so whichever surface was last used wins.
         val fromCanvas = infiniteOrNull
         if (fromCanvas != null && canvasOpen) {
@@ -3838,9 +3866,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // editing bounds any loss on an immediate hard kill.
         flushThen(showOverlay = false) {}
         flushCanvasAutosave()
-        saveSession()
-        saveCanvasSession()
-        secondary?.persist() // the other pane's note has to be flushed on pause too
+        if (saveWorkingSession) {
+            saveSession()
+            saveCanvasSession()
+        }
+        secondary?.persist(saveWorkingSession) // the other pane's note has to be flushed on pause too
     }
 
     /**
@@ -3850,6 +3880,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      */
     fun retire() {
         secondary?.retire()
+        // [FORK:multiwindow] Release tracked open-document locks and primary editor registration on window exit
+        com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, null)
+        if (pane == Pane.PRIMARY) com.xnotes.custom.multiwindow.WindowRegistry.unregisterPrimaryEditor(this)
         com.xnotes.platform.PdfExports.forget(pdfReplaced)
         RetiredEditors.inProcess.add(background)
     }
@@ -3890,8 +3923,17 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     /** Reopen the last session (document + view state). The heavy load runs off the
      *  main thread; the apply runs on the caller's (main) dispatcher. A no-op when
-     *  there is no saved session. Drives the launch loader, so it's safe to await. */
-    suspend fun restoreSession() {
+     *  there is no saved session or [restoreSaved] is false (new secondary window). */
+    suspend fun restoreSession(restoreSaved: Boolean = true) {
+        if (!restoreSaved) {
+            // [FORK:multiwindow] Brand-new extra windows open fresh on Home rather than duplicating Window 1's session
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                session.clear()
+                canvasSession.clear()
+            }
+            sessionLoaded = true
+            return
+        }
         // A canvas was open last time: it takes precedence, since only one document is ever on top.
         val canvasDoc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             if (canvasSession.exists()) canvasSession.load() else null
@@ -3926,7 +3968,17 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             // Resume autosave if the restored note is in the folder. A PDF another app has appended to
             // since is left alone: its edits stay unsaved until the user says to save over it.
             val path = state.document.path
-            if (path == null || !isPdfFile(path) || inspectPdf(path) !is XnotesPdf.Inspection.Appended) maybeBindAutosave(path)
+            val docKey = path?.let { documentKey(it) }
+            val openElsewhere = docKey != null &&
+                com.xnotes.custom.multiwindow.WindowRegistry.slots.isDocumentOpenElsewhere(windowToken, pane.name, docKey)
+            com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, docKey)
+            if (openElsewhere) {
+                autosaveUri = null
+                controller.readOnly = true
+                readOnly = true
+            } else if (path == null || !isPdfFile(path) || inspectPdf(path) !is XnotesPdf.Inspection.Appended) {
+                maybeBindAutosave(path)
+            }
             refreshContent()
             view.requestRender()
             recoverRecordings(fromSession = true)
@@ -4707,7 +4759,18 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             replaceDocument(doc)
             state.openFileBytes = fileBytes
             state.lastSaveBytes = fileBytes // the on-disk size, until the first autosave rewrites it
-            maybeBindAutosave(uri) // resume autosaving if this note lives in the granted folder
+            // [FORK:multiwindow] If another live window already has this document open, open read-only to prevent concurrent clobbering.
+            val docKey = documentKey(uri)
+            val openElsewhere = com.xnotes.custom.multiwindow.WindowRegistry.slots.isDocumentOpenElsewhere(windowToken, pane.name, docKey)
+            com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, docKey)
+            if (openElsewhere) {
+                autosaveUri = null
+                controller.readOnly = true
+                readOnly = true
+                say(appContext.getString(R.string.opened_readonly_other_window))
+            } else {
+                maybeBindAutosave(uri) // resume autosaving if this note lives in the granted folder
+            }
             noteOpen = true // push the editor on top of backstage (only on a successful open)
             opened = true
             rememberOpened(uri, name)
@@ -5029,7 +5092,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /** The open note's file, when it is a PDF, is off the screen: its export may run. */
     private fun releaseOpenPdf(afterMs: Long = 0L) {
         val uri = state.document.path ?: return
-        if (openIsPdf) com.xnotes.platform.PdfExports.release(uri, afterMs)
+        // [FORK:multiwindow] Keep PDF held if another live window still has the same PDF open
+        if (openIsPdf && !com.xnotes.custom.multiwindow.WindowRegistry.slots.isDocumentOpenElsewhere(windowToken, pane.name, documentKey(uri))) {
+            com.xnotes.platform.PdfExports.release(uri, afterMs)
+        }
     }
 
     /**
@@ -11745,6 +11811,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         endReadOnly()
         saveViewState()
         flushAutosave()
+        // [FORK:multiwindow] Release previous open-document lock when starting a blank note
+        com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, null)
         autosaveUri = null
         state.document = blankDocument().also { stampNewNoteDefaults(it) }
         rebuildPdfSource() // close the outgoing note's PDF source (a blank note has none)
@@ -11802,7 +11870,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     /** Build the second pane on first use. It shares the temp dirs and the live settings with this
      *  one, and keeps its own document, history, canvas and session slot. */
-    fun secondaryPane(): Editor = secondary ?: Editor(viewContext, Pane.SECONDARY).also {
+    fun secondaryPane(): Editor = secondary ?: Editor(viewContext, Pane.SECONDARY, windowSlot = windowSlot, windowToken = windowToken, purgeSharedTemps = false).also {
         it.keyActions = keyActions // the shortcuts already resolve their target pane themselves
         it.sibling = this
         sibling = it
@@ -11867,6 +11935,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 canvasAutosaveUri = null
                 canvasOpen = false
                 noteOpen = false
+                // [FORK:multiwindow] Release document lock once canvas closes back to Home
+                com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, null)
             }
             return
         }
@@ -11880,9 +11950,33 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             autosaveUri = null
             noteOpen = false
             endReadOnly()
+            // [FORK:multiwindow] Release document lock once note closes back to Home
+            com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, null)
             // Off the screen, with its last save in the file: a PDF's pages are drawn again now.
             releaseOpenPdf()
             com.xnotes.platform.PdfExports.kick()
+        }
+    }
+
+    // [FORK:multiwindow] Multi-instance window helpers
+
+    /** True if the active audio playback session belongs to this window's note, canvas, or split pane. */
+    fun ownsAudioPlayback(): Boolean {
+        val owner = AudioPlayback.session?.owner ?: return false
+        return owner === this || owner === infiniteOrNull || secondary?.ownsAudioPlayback() == true
+    }
+
+    /** Refresh the Explorer listing when this window is on Home so edits made in other windows appear. */
+    fun refreshExplorerIfVisible() {
+        if (!noteOpen) treeVersion++
+    }
+
+    /** Remove temporary session folders for secondary windows (slot > 0) when the user explicitly closes them. */
+    fun clearWindowSessionDir() {
+        if (windowSlot <= 0) return
+        runCatching {
+            java.io.File(appContext.filesDir, com.xnotes.custom.multiwindow.WindowRegistry.slots.sessionDirName(windowSlot, false)).deleteRecursively()
+            java.io.File(appContext.filesDir, com.xnotes.custom.multiwindow.WindowRegistry.slots.sessionDirName(windowSlot, true)).deleteRecursively()
         }
     }
 }

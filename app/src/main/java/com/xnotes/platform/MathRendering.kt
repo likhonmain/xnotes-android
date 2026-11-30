@@ -182,6 +182,12 @@ object MathRendering : MathTypesetter {
     fun install(density: Density, text: TextMeasurer, fonts: LatexFontFamilies) {
         val spPx = with(density) { 1.sp.toPx() }
         synchronized(this) {
+            // [FORK:multiwindow] Keep warm formula caches when another window installs with matching density/fonts,
+            // and never downgrade an already-loaded font engine to a transient null-bytes copy.
+            val existing = engine
+            if (existing != null && existing.spPx == spPx && (existing.fonts == fonts || (existing.fonts.mainBytes != null && fonts.mainBytes == null))) {
+                return
+            }
             engine = Engine(spPx, density, text, fonts, LatexInternals.metrics(fonts))
             settings.evictAll()
             layouts.evictAll()

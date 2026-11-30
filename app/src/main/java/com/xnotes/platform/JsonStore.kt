@@ -3,6 +3,7 @@ package com.xnotes.platform
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Reads and atomically writes a single UTF-8 JSON file (PAL §11). Failure
@@ -11,13 +12,20 @@ import java.io.File
  */
 class JsonStore(private val file: File) {
 
-    fun read(): JSONObject = try {
-        if (file.exists()) JSONObject(file.readText(Charsets.UTF_8)) else JSONObject()
-    } catch (_: Exception) {
-        JSONObject()
+    // [FORK:multiwindow] Synchronize reads/writes per file across concurrent windows so
+    // simultaneous onPause() saves never collide on the same .tmp file.
+    private val fileLock: Any
+        get() = locks.computeIfAbsent(runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)) { Any() }
+
+    fun read(): JSONObject = synchronized(fileLock) {
+        try {
+            if (file.exists()) JSONObject(file.readText(Charsets.UTF_8)) else JSONObject()
+        } catch (_: Exception) {
+            JSONObject()
+        }
     }
 
-    fun write(obj: JSONObject) {
+    fun write(obj: JSONObject) = synchronized(fileLock) {
         try {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, "${file.name}.tmp")
@@ -32,6 +40,7 @@ class JsonStore(private val file: File) {
     }
 
     companion object {
+        private val locks = ConcurrentHashMap<String, Any>()
         /** The app's per-user settings file under the private config directory. */
         fun settings(context: Context): JsonStore =
             JsonStore(File(File(context.filesDir, "config"), "settings.json"))

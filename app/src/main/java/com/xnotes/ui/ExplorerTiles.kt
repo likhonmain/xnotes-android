@@ -110,6 +110,8 @@ internal class EntryActions(
     val exportPdf: (BrowseEntry) -> Unit,
     // [FORK:export] Selective page & format export callback for overflow menu
     val selectiveExport: (BrowseEntry) -> Unit = {},
+    // [FORK:multiwindow] Open file directly in a new independent window
+    val openInNewWindow: (BrowseEntry) -> Unit = {},
     val convert: (BrowseEntry) -> Unit,
     val preview: (BrowseEntry) -> Unit,
 )
@@ -332,6 +334,7 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onNameColor = e.color?.let { c -> { m.nameColor(c) } },
         onMoveTo = { m.moveTo(e) },
         onPreview = if (e.isDir) null else ({ m.preview(e) }),
+        onOpenInNewWindow = if (e.isDir) null else ({ m.openInNewWindow(e) }),
         deleteLabel = b.deleteLabel,
     )
 }

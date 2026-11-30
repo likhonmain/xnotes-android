@@ -905,6 +905,13 @@
     <string name="selective_export_err_range">Enter pages between 1 and %1$d.</string>
     <string name="selective_export_err_reversed">Range \"%1$s\" must go from lower to higher page.</string>
     <string name="selective_export_err_syntax">Invalid page range. Use e.g. 2-5, 8.</string>
+    <!-- [FORK:multiwindow] Multi-instance window UI strings -->
+    <string name="new_window">New window</string>
+    <string name="open_in_new_window">Open in new window</string>
+    <string name="err_max_windows">Maximum of %1$d windows already open.</string>
+    <string name="opened_readonly_other_window">Already open in another window — opened read-only.</string>
+    <string name="canvas_open_other_window">Already open in another window — autosave paused here.</string>
+    <string name="err_edit_open_other_window">Close this note in the other window to edit it here.</string>
 
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>

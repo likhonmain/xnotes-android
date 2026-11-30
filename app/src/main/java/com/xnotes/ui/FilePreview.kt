@@ -62,6 +62,8 @@ internal class PreviewActions(
     val exportPdf: () -> Unit,
     // [FORK:export] Selective page & format export in file preview panel
     val selectiveExport: () -> Unit = {},
+    // [FORK:multiwindow] Open file directly in a new independent window
+    val openInNewWindow: () -> Unit = {},
     val color: (Rgba?) -> Unit,
 )
 
@@ -102,6 +104,8 @@ internal fun FilePreview(b: ExplorerBody, e: BrowseEntry, where: String?, action
                     Column(Modifier.widthIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PreviewButton(XnotesIcons.edit, stringResource(R.string.open), filled = true, onClick = actions.open)
                         PreviewButton(XnotesIcons.split, stringResource(R.string.open_side_by_side), filled = false, enabled = actions.openBeside != null) { actions.openBeside?.invoke() }
+                        // [FORK:multiwindow] Open this file straight into a separate multi-instance window
+                        PreviewButton(XnotesIcons.split, stringResource(R.string.open_in_new_window), filled = false, onClick = actions.openInNewWindow)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         ExplorerIcon(XnotesIcons.share, stringResource(R.string.share), palette.accent.toComposeColor(), onClick = actions.share)

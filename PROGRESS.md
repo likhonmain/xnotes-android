@@ -42,8 +42,8 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ## 2. Current Snapshot
 
-- **Last Code Commit:** Phase 8 — Selective Export (Pages + Range + PDF/Image) across Explorer, Customizable Toolbars & Settings Panels (2026-11-30).
-- **Completed Phases:** Phases 1, 2, 3, 4, 5, CI Auto-Release, Phase 6, Phase 7, Phase 8.
+- **Last Code Commit:** Phase 9 — Multi-Instance Window Support (up to 10 concurrent windows for Samsung Taskbar, Split Screen, Floating/Pop-up Windows & Android Desktop Windowing) (2026-11-30).
+- **Completed Phases:** Phases 1–9 + CI Auto-Release.
 - **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0).
 - **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`).
 - **Custom Isolated Packages:**
@@ -51,7 +51,8 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
   - `com.xnotes.custom.export` — Page-range parser/formatter (`PageRangeParser.kt`) & Selective Export modal dialog (`SelectiveExportDialog.kt`)
-- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`.
+  - `com.xnotes.custom.multiwindow` — Multi-instance slot manager, hard cap of 10 windows, open-document conflict guard & launcher (`WindowRegistry.kt`)
+- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`.
 - **Prepared Upstream PR Branches (pushed to `origin`, NOT submitted yet — awaiting user confirmation):**
   - `fix/inline-math-and-flow-layout` (3 commits off `master`: `151038f`, `fb63c60`, `ac3aa85`)
   - `fix/paper-color-theme-and-canvas-reset` (2 commits off `master`: `d6d25aa`, `22b09c4`)
@@ -139,7 +140,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt` — unified all default-paper previews to `defaultPaperColor()`, wired `StylesPage` to `setAllPagesColor`/`setCurrentPageColor` + auto-select freshly imported templates, and defaulted unchecking "Page colour follows theme" in dark mode to pure White.
 
 ### Phase 8 — Selective Export (Page Thumbnails + Range Input + PDF / Image) Everywhere
-- **Date:** `2026-11-30`
+- **Commit:** `e84797d` (`2026-11-30`)
 - **Goal:** Add a dedicated **Export selectively…** flow (separate from the existing full-file **Export to PDF**) supporting 1-tap page thumbnail selection (all selected by default with Select all / Deselect all), standard page-range input (`2-5, 8`), and clean **PDF** or **Image** output only (no page scale, invert, rasterization, Notewise, or `.xnote` clutter), accessible from both the customizable Note & Canvas toolbars (Settings → Toolbar), the Note/Canvas settings gear panels (including Read-Only mode), and outside in the Explorer (file `⋮` overflow menu, single-file selection `⋮` menu, and file preview bar).
 - **New Custom Files:**
   - `app/src/main/java/com/xnotes/custom/export/PageRangeParser.kt` — pure JVM 1-based range parser (`2-5, 8`, en/em dashes, semicolons, deduplication, sorting, live incomplete-input handling, out-of-range/reversed/syntax errors) and canonical range formatter.
@@ -152,6 +153,20 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `ui/Editor.kt` — added `openSelectiveExportSource()`, `exportOpenCanvasToPdf()`, `openCanvasImagePng()`, and disposable `ClosedExportSession` (lazy per-page thumbnails, subset vector PDF export, crisp high-res PNG export for `.xnote`, `.pdf`, and `.xcanvas`); fixed `renderThumbnail(..., forExport = true)` to suppress screen-only writing-space chrome and wait synchronously on LaTeX math (`MathRendering.Pace.WAIT`); preserved `doc.margins` in subset PDF exports and preserved exact aspect ratio on high-res PNG scaling.
   - `EditorActivity.kt` — hosted `SelectiveExportDialog` with cancellation-safe session cleanup, SAF `CreateDocument` (PDF / single PNG) and `OpenDocumentTree` (multi-page PNG folder) launchers, cancellable image export progress dialog, and uncommitted text flush before open-note export.
   - `res/values/strings.xml` — added `// [FORK:export]` UI strings.
+
+### Phase 9 — Multi-Instance Window Support (Hard Limit of 10 Concurrent Windows)
+- **Date:** `2026-11-30`
+- **Goal:** Enable opening multiple independent XNotes MD windows simultaneously — via Samsung One UI Taskbar drag into Split Screen or Pop-up/Floating Window, Android 15/16 System UI multi-instance controls, or in-app **New window** / **Open in new window** actions — with a hard limit of 10 concurrent windows and full multi-window concurrency safety.
+- **New Custom Files:**
+  - `app/src/main/java/com/xnotes/custom/multiwindow/WindowRegistry.kt` — `WindowSlotManager` (hard cap of 10 slots `0..9`, cold-start temp-purge gating, per-window session dir naming, open-document cross-window lock tracking, started-window tracking) + process-wide `WindowRegistry` (live primary editor delegation for `PdfExports`, `launchNewWindow`).
+  - `app/src/test/java/com/xnotes/custom/multiwindow/WindowSlotManagerTest.kt` — unit tests covering 10-window hard cap, slot reclamation, cold-start purge gating, cross-window document conflict detection, started-window audio tracking, and session isolation.
+- **Modified Files:**
+  - `app/src/main/AndroidManifest.xml` — switched `EditorActivity` from `launchMode="singleTask"` to `launchMode="singleInstancePerTask"` with `resizeableActivity="true"`, `maxRecents="10"`, Android 15/16 `android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI="true"`, and Samsung multi-instance `<meta-data>` flags.
+  - `platform/JsonStore.kt` — synchronized reads/writes per canonical file path with per-thread `.tmp` names so concurrent window `onPause()` saves never collide.
+  - `platform/MathRendering.kt` — preserved warm LaTeX formula caches when additional windows install with matching density & fonts.
+  - `ui/Editor.kt` — gated shared temp-dir (`pdfsrc`, `noteimg`, `savetmp`, `batchpdf`) & clipboard purges to cold-start first window only (preventing Window #2 from wiping Window #1's open PDFs/images and enabling cross-window copy/paste); isolated per-window session directories (`session`, `session-w1`..`session-w9`); delegated `PdfExports.exporter` to any live primary editor; added cross-window same-document conflict guard (automatically opens an already-open file read-only so two windows can view different pages of the same PDF side-by-side without autosave corruption); guarded `releaseOpenPdf` while another window still holds the PDF; added `ownsAudioPlayback()`, `refreshExplorerIfVisible()`, `clearWindowSessionDir()`, and `persist(saveWorkingSession)`.
+  - `EditorActivity.kt` — acquired/released `WindowRegistry` slots with hard cap of 10 (graceful toast + `finishAndRemoveTask()` on overflow), preserved slot across recreation, updated Recents/Taskbar window title (`"<Note> — XNotes MD"`), isolated per-window `cache/export/w<slot>` & `cache/share/w<slot>`, guarded `AudioPlayback.pause()` on `onStop()` so minimizing one window never stops audio in another, refreshed Explorer on window focus, and handled `EXTRA_OPEN_URI` for direct **Open in new window**.
+  - `ui/Backstage.kt`, `ui/ExplorerTiles.kt`, `ui/FilePreview.kt`, `res/values/strings.xml` — added **New window** to the Backstage sidebar & rail and **Open in new window** to Explorer file `⋮` menus, single-file selection `⋮` menu, and `FilePreview`.
 
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
@@ -183,15 +198,17 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/ui/PageColorControl.kt`
 - `app/src/main/java/com/xnotes/custom/export/PageRangeParser.kt`
 - `app/src/main/java/com/xnotes/custom/export/SelectiveExportDialog.kt`
+- `app/src/main/java/com/xnotes/custom/multiwindow/WindowRegistry.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
 - `app/src/test/java/com/xnotes/custom/anchor/AnchorEngineTest.kt`
 - `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt`
 - `app/src/test/java/com/xnotes/custom/export/PageRangeParserTest.kt`
+- `app/src/test/java/com/xnotes/custom/multiwindow/WindowSlotManagerTest.kt`
 - `.github/workflows/build-apk-release.yml`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, `XNOTES_MD_ECOSYSTEM.md`, `PROGRESS.md`
 
 ### Modified Upstream Files (Keep Diffs Minimal & Marked with `// [FORK:...]`)
-- **Build & Identity:** `app/build.gradle.kts`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
-- **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`
+- **Build & Identity:** `app/build.gradle.kts`, `app/src/main/AndroidManifest.xml`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
+- **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`, `JsonStore.kt`
 - **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
 - **Templates & Interaction:** `TemplateLibrary.kt`, `FlowTextController.kt`, `InteractionController.kt`
 - **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
