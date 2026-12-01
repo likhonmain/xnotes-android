@@ -75,6 +75,8 @@ import com.xnotes.R
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
+import com.xnotes.custom.ui.SwatchContrast
+import com.xnotes.custom.ui.swatchOuterGlow
 import com.xnotes.settings.ExplorerLayout
 import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.ToolbarItem
@@ -815,7 +817,14 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun ColorDot(color: Color, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val label = Rgba.toHex(Rgba.fromArgb(color.toArgb()))
+    val swatchRgba = Rgba.fromArgb(color.toArgb())
+    val label = Rgba.toHex(swatchRgba)
+    // [FORK:ui] Contrast-adaptive disc hairline, selection ring, outer halo, and active dot
+    val surface = Rgba.fromArgb(panelColors().card.toArgb())
+    val discBorder = SwatchContrast.discBorderColor(swatchRgba, surface).toComposeColor()
+    val ringColor = SwatchContrast.selectionRingColor(palette.accent, surface).toComposeColor()
+    val glowAlpha = SwatchContrast.outerGlowAlpha(surface)
+    val centerDot = SwatchContrast.centerIndicatorColor(swatchRgba).toComposeColor()
     Box(
         Modifier
             .size(30.dp)
@@ -824,13 +833,26 @@ internal fun ColorDot(color: Color, selected: Boolean, enabled: Boolean = true, 
                 this.selected = selected
                 contentDescription = label
             }
-            .then(if (selected) Modifier.border(2.dp, palette.accent.toComposeColor(), CircleShape) else Modifier)
+            .then(
+                if (selected) {
+                    Modifier
+                        .swatchOuterGlow(ringColor, glowAlpha, spread = 4.dp)
+                        .border(2.dp, ringColor, CircleShape)
+                } else {
+                    Modifier
+                },
+            )
             .padding(4.dp)
             .clip(CircleShape)
             .background(color)
-            .border(1.dp, palette.border.toComposeColor(), CircleShape)
+            .border(1.dp, discBorder, CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Box(Modifier.size(4.5.dp).clip(CircleShape).background(centerDot))
+        }
+    }
 }
 
 /** A spectrum wheel signals that this dot opens the full picker. */
@@ -859,18 +881,44 @@ internal fun ColorPickerDot(
     val label = stringResource(R.string.material_custom_colour)
     var open by remember { mutableStateOf(false) }
     Box {
+        val surface = Rgba.fromArgb(panelColors().card.toArgb())
+        val discBorder = if (custom && current != null) {
+            SwatchContrast.discBorderColor(current, surface).toComposeColor()
+        } else {
+            palette.border.toComposeColor()
+        }
+        val ringColor = SwatchContrast.selectionRingColor(palette.accent, surface).toComposeColor()
+        val glowAlpha = SwatchContrast.outerGlowAlpha(surface)
         Box(
             Modifier
                 .size(30.dp)
                 .alpha(if (enabled) 1f else 0.4f)
                 .semantics { contentDescription = label }
-                .then(if (custom) Modifier.border(2.dp, palette.accent.toComposeColor(), CircleShape) else Modifier)
+                .then(
+                    if (custom) {
+                        Modifier
+                            .swatchOuterGlow(ringColor, glowAlpha, spread = 4.dp)
+                            .border(2.dp, ringColor, CircleShape)
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(4.dp)
                 .clip(CircleShape)
                 .then(if (custom && current != null) Modifier.background(current.toComposeColor()) else Modifier.background(spectrumBrush))
-                .border(1.dp, palette.border.toComposeColor(), CircleShape)
+                .border(1.dp, discBorder, CircleShape)
                 .clickable(enabled = enabled) { open = true },
-        )
+            contentAlignment = Alignment.Center,
+        ) {
+            if (custom && current != null) {
+                Box(
+                    Modifier
+                        .size(4.5.dp)
+                        .clip(CircleShape)
+                        .background(com.xnotes.custom.ui.SwatchContrast.centerIndicatorColor(current).toComposeColor()),
+                )
+            }
+        }
         // A live picker (e.g. the page/ink popup) edits across several taps, so it stays open until a
         // tap outside; a one-shot grid (the accent swatches) closes the moment a colour is chosen.
         if (open) grid({ open = false }, { onPick(it); if (dismissOnPick) open = false })

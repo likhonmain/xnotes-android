@@ -30,7 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
+import com.xnotes.custom.ui.SwatchContrast
+import com.xnotes.custom.ui.swatchOuterGlow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
@@ -219,10 +222,27 @@ private fun FillColourRow(chosen: Rgba?, ink: Rgba, host: SwatchHost, onPick: (R
 @Composable
 private fun Swatch(color: Rgba, selected: Boolean, label: String?, mark: Boolean = false, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val surface = Rgba.fromArgb(panelColors().card.toArgb())
+    val discBorder = SwatchContrast.discBorderColor(color, surface).toComposeColor()
+    val ringColor = SwatchContrast.selectionRingColor(palette.accent, surface).toComposeColor()
+    val glowAlpha = SwatchContrast.outerGlowAlpha(surface)
     val body = @Composable {
         Box(
-            Modifier.size(26.dp).clip(CircleShape).background(color.toComposeColor())
-                .border(if (selected) 2.dp else 1.dp, (if (selected) palette.accent else palette.border).toComposeColor(), CircleShape)
+            Modifier
+                .size(28.dp)
+                .then(
+                    if (selected) {
+                        Modifier
+                            .swatchOuterGlow(ringColor, glowAlpha, spread = 4.dp)
+                            .border(2.dp, ringColor, CircleShape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(3.dp)
+                .clip(CircleShape)
+                .background(color.toComposeColor())
+                .border(1.dp, discBorder, CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -232,6 +252,13 @@ private fun Swatch(color: Rgba, selected: Boolean, label: String?, mark: Boolean
                     contentDescription = label,
                     tint = (if (color.luminance() > 0.55) Rgba(0, 0, 0) else Rgba(255, 255, 255)).toComposeColor(),
                     modifier = Modifier.size(14.dp),
+                )
+            } else if (selected) {
+                Box(
+                    Modifier
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(com.xnotes.custom.ui.SwatchContrast.centerIndicatorColor(color).toComposeColor()),
                 )
             }
         }

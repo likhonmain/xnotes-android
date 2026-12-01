@@ -56,7 +56,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import com.xnotes.custom.ui.SwatchContrast
+import com.xnotes.custom.ui.swatchOuterGlow
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -262,15 +265,42 @@ private fun SwatchesTab(recents: List<Rgba>, current: Rgba, modifier: Modifier =
     }
 }
 
-/** A recent colour; the one in use shrinks inside a ring. */
+/** A recent colour; the one in use shrinks inside a high-contrast ring with subtle halo. */
+// [FORK:ui] Contrast-adaptive disc hairline & active indicator for black/white recent dots
 @Composable
 private fun RecentDot(color: Rgba, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val base = Modifier.size(RECENT_SIZE).clip(CircleShape).clickable(onClick = onClick)
+    val surface = Rgba.fromArgb(panelColors().card.toArgb())
+    val discBorder = SwatchContrast.discBorderColor(color, surface).toComposeColor()
+    val ringColor = SwatchContrast.selectionRingColor(palette.text, surface).toComposeColor()
+    val glowAlpha = SwatchContrast.outerGlowAlpha(surface)
+    val base = Modifier.size(RECENT_SIZE).clickable(onClick = onClick)
     Box(
-        if (selected) base.border(2.dp, palette.text.toComposeColor(), CircleShape).padding(5.dp).background(color.toComposeColor(), CircleShape)
-        else base.background(color.toComposeColor()).border(1.dp, palette.border.toComposeColor(), CircleShape),
-    )
+        if (selected) {
+            base
+                .swatchOuterGlow(ringColor, glowAlpha, spread = 4.dp)
+                .border(2.dp, ringColor, CircleShape)
+                .padding(4.dp)
+                .clip(CircleShape)
+                .background(color.toComposeColor())
+                .border(1.dp, discBorder, CircleShape)
+        } else {
+            base
+                .clip(CircleShape)
+                .background(color.toComposeColor())
+                .border(1.dp, discBorder, CircleShape)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Box(
+                Modifier
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(com.xnotes.custom.ui.SwatchContrast.centerIndicatorColor(color).toComposeColor()),
+            )
+        }
+    }
 }
 
 /** The whole matrix as one drawing: flush cells, rounded outer corners, the chosen cell raised in a ring. */

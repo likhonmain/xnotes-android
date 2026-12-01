@@ -52,7 +52,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.xnotes.custom.ui.SwatchContrast
+import com.xnotes.custom.ui.swatchOuterGlow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -499,6 +502,8 @@ internal fun BarEndGap() {
 }
 
 /** A toolbar ink swatch; given a [drag] host and its [ink], it can also be pulled off the bar onto the page to fill. */
+// [FORK:ui] Contrast-guaranteed selection ring, outer halo glow, adaptive disc hairline, and active center dot
+// so dark swatches on OLED/dark toolbars and white swatches on light toolbars stay unmistakably visible.
 @Composable
 internal fun Swatch(
     color: androidx.compose.ui.graphics.Color,
@@ -508,18 +513,43 @@ internal fun Swatch(
     onClick: () -> Unit,
 ) {
     val bar = LocalBar.current
+    val palette = LocalPalette.current
+    val surface = if (LocalToolbarLook.current.floating) palette.menuBg else palette.panel
+    val swatchRgba = ink ?: Rgba.fromArgb(color.toArgb())
+    val ringColor = SwatchContrast.selectionRingColor(swatchRgba, surface).toComposeColor()
+    val discBorder = SwatchContrast.discBorderColor(swatchRgba, surface).toComposeColor()
+    val glowAlpha = SwatchContrast.outerGlowAlpha(surface)
+    val centerDot = SwatchContrast.centerIndicatorColor(swatchRgba).toComposeColor()
     Box(
         modifier = Modifier
             .then(if (bar.vertical) Modifier.padding(vertical = 3.dp) else Modifier.padding(horizontal = 3.dp))
             .size(bar.swatch)
             .then(if (drag != null && ink != null) Modifier.colorDragSource(drag, ink, bar.vertical) else Modifier)
-            // The selection ring takes the swatch's own colour, not the theme accent.
-            .then(if (active) Modifier.border(2.dp, color, CircleShape) else Modifier)
-            .padding(4.dp)
+            .then(
+                if (active) {
+                    Modifier
+                        .swatchOuterGlow(ringColor, glowAlpha)
+                        .border(2.dp, ringColor, CircleShape)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(3.5.dp)
             .clip(CircleShape)
             .background(color)
+            .border(1.dp, discBorder, CircleShape)
             .clickable(onClick = onClick),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        if (active) {
+            Box(
+                Modifier
+                    .size(4.5.dp)
+                    .clip(CircleShape)
+                    .background(centerDot),
+            )
+        }
+    }
 }
 
 @Composable

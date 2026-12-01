@@ -42,13 +42,13 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ## 2. Current Snapshot
 
-- **Last Code Commit:** Phase 11 — Customizable Hold-to-Shape Style Defaults ("Apply to this" vs "Make default" in Change style) & Expanded Hold-to-Shape Recognizer (Parabolas, Sine/Cosine Waves, Multi-Bend Curves & Reliable Rectangles/Squares/Circles/Ellipses) (2026-12-01).
-- **Completed Phases:** Phases 1–11 + CI Auto-Release.
-- **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0, 1,834 tests).
+- **Last Code Commit:** Phase 12 — Contrast-Guaranteed Luminous Swatch Selection Rings & Halo Glow across OLED, Dark, and Light Themes (2026-12-01).
+- **Completed Phases:** Phases 1–12 + CI Auto-Release.
+- **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0).
 - **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`).
 - **Custom Isolated Packages:**
   - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog, proportional font scaler (`FlowFontScaler.kt`), floating customizable text style presets (`TextStylePreset.kt`, `TextPresetsBar.kt`)
-  - `com.xnotes.custom.ui` — Notewise-style floating page-number pill & "Go to page" jump dialog (`FloatingPageIndicator.kt`)
+  - `com.xnotes.custom.ui` — Notewise-style floating page-number pill & "Go to page" jump dialog (`FloatingPageIndicator.kt`), WCAG contrast-adaptive swatch rings & outer halo glow (`SwatchContrast.kt`)
   - `com.xnotes.custom.shapes` — Persistent hold-to-shape default style (`HoldShapeStyle.kt`) + extended curve/closed-shape fitter for parabolas, sine/cosine waves, multi-bend curves, lap trimming, moment-based circles/ellipses, and soft-corner boxes (`CurveShapeFitter.kt`)
   - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
@@ -200,6 +200,15 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `settings/Settings.kt`, `ui/Editor.kt`, `ui/InfiniteEditor.kt` — persisted `hold_shape_style`, synced across primary/secondary panes, infinite canvas, and `ShapeConfig`.
   - `ui/CanvasMenus.kt`, `res/values/strings.xml` — expanded **Change style** (`SelectionStylePopup`) for selected shapes with Fill (toggle + colour + opacity), Dashed (toggle + dash/gap), Neon (toggle + intensity), and explicit **Apply to this** / **Make default** checkmark chips (+ **Follow pen colour** & **Reset**).
 
+### Phase 12 — High-Contrast Swatch Selection Rings, Outer Halo Glow & Adaptive Hairlines
+- **Date:** `2026-12-01`
+- **Goal:** Fix invisible swatch selection rings and vanishing colour dots when selecting dark colours (like pure black) on dark/OLED toolbars or light colours (like pure white) on light toolbars.
+- **New Custom Files:**
+  - `app/src/main/java/com/xnotes/custom/ui/SwatchContrast.kt` — WCAG 2.1 sRGB relative-luminance contrast math (`selectionRingColor` switches to `#F2F4F8` on dark surfaces or `#1C1E24` on light surfaces whenever contrast drops below `3.0:1`; `discBorderColor` adds a strong visibility hairline whenever disc contrast is below `2.2:1`; `centerIndicatorColor` adds a crisp contrasting active dot; `Modifier.swatchOuterGlow` paints a clean outer-only radial halo glow around active swatches without clouding the ring-to-disc gap).
+  - `app/src/test/java/com/xnotes/custom/ui/SwatchContrastTest.kt` — unit tests covering pure black on OLED/dark, pure white on white/light, vibrant chromatic swatches keeping their own ring hue, and center dot contrast.
+- **Modified Files:**
+  - `ui/Toolbar.kt` (`Swatch` — powers both paged notes & infinite canvas), `ui/PreferencesPane.kt` (`ColorDot`, `ColorPickerDot` — powers Change style, Preferences, Pen overrides, Page colour), `ui/ColorPicker.kt` (`RecentDot`), `ui/ShapePopup.kt` (`Swatch`) — upgraded all colour swatches uniformly with `SwatchContrast` rings, outer halo glow, adaptive hairlines, and active center dots.
+
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
 - **Goal:** Prepare clean, minimal, `CONTRIBUTING.md`-compliant bug-fix branches directly off `upstream/master` (`96357d8`) for the highest-acceptance upstream fixes (zero fork bloat, zero `[FORK:...]` comments, plain imperative commit messages wrapped <= 72 columns, no AI commit trailers), verified with upstream unit tests and Kotlin compilation, pushed to `origin` without submitting upstream yet.
@@ -226,6 +235,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/markdown/TextStylePreset.kt`
 - `app/src/main/java/com/xnotes/custom/markdown/TextPresetsBar.kt`
 - `app/src/main/java/com/xnotes/custom/ui/FloatingPageIndicator.kt`
+- `app/src/main/java/com/xnotes/custom/ui/SwatchContrast.kt`
 - `app/src/main/java/com/xnotes/custom/shapes/HoldShapeStyle.kt`
 - `app/src/main/java/com/xnotes/custom/shapes/CurveShapeFitter.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/FlowAnchor.kt`
@@ -240,6 +250,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/FlowFontScalerAndPresetsTest.kt`
 - `app/src/test/java/com/xnotes/custom/shapes/HoldShapeAndCurvesTest.kt`
+- `app/src/test/java/com/xnotes/custom/ui/SwatchContrastTest.kt`
 - `app/src/test/java/com/xnotes/custom/anchor/AnchorEngineTest.kt`
 - `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt`
 - `app/src/test/java/com/xnotes/custom/export/PageRangeParserTest.kt`

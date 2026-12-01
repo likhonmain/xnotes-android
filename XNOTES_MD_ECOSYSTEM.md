@@ -147,7 +147,7 @@
 
 ---
 
-## 4. Completed Features Summary (Phases 1–11)
+## 4. Completed Features Summary (Phases 1–12)
 
 - **Phase 1 — GitHub Fork, Upstream Sync & Side-by-Side Build**: Forked repo, `upstream` remote, clean `master`, `custom/main`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, side-by-side `com.xnotes.md.debug` (`XNotes MD`).
 - **Phase 2 — AI Markdown + LaTeX, Paper-Contrast Colors, Fonts, Select All & Obsidian Source Mode**:
@@ -196,6 +196,8 @@
 - **Phase 11 — Customizable Hold-to-Shape Defaults & Expanded Shape/Curve Recognizer**:
   - **Rich Shape Styling + "Apply to this" / "Make default" (`com.xnotes.custom.shapes.HoldShapeStyle`, `CanvasMenus.kt`, `Settings.kt`, `Editor.kt`, `InfiniteEditor.kt`)**: Upgraded **Change style** on selected shapes with Fill (on/off, colour, opacity), Dashed (dash/gap), and Neon (glow intensity), plus checkmark scope chips (**Apply to this** vs. **Make default**, optional **Follow pen colour**, and **Reset**), persisted in `settings.json` and applied to both hold-to-shape and the Shape tool across paged notes and infinite canvases.
   - **Expanded & Reliable Hold-to-Shape Recognition (`com.xnotes.custom.shapes.CurveShapeFitter`, `ShapeRecognizer.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`)**: Scaled hold-to-shape dwell slop with display density (`5 dp`) to prevent tablet nib-tremor timer resets; added overshot closing-lap trimming, closing-gap rescue, scaled fine-pass corner windows, soft-corner rectangle/square fitting + square squaring, moment-based robust circle/ellipse fitting, exact parabola fitting (`y = a x² + b x + c` & `x = a y² + b y + c`), multi-cycle horizontal/vertical sine & cosine wave fitting (C¹ quarter-wave cubic Bézier chains with polyline RMS disambiguation), and 2–4 segment smooth curve fallback.
+- **Phase 12 — Contrast-Guaranteed Luminous Swatch Selection Rings & Halo Glow**:
+  - **WCAG Adaptive Swatch Indicators (`com.xnotes.custom.ui.SwatchContrast`, `Toolbar.kt`, `PreferencesPane.kt`, `ColorPicker.kt`, `ShapePopup.kt`)**: Replaced raw same-colour selection rings with WCAG contrast-checked rings (`≥ 3.0:1`, switching to `#F2F4F8` on dark/OLED and `#1C1E24` on light for black-on-black or white-on-white), added an outer-only radial halo glow (`Modifier.swatchOuterGlow`), contrast-adaptive disc hairlines (so unselected black/white dots never vanish), and a crisp contrasting center dot across every toolbar and colour picker swatch.
 
 ---
 
