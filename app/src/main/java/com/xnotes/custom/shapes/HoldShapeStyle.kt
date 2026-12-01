@@ -1,0 +1,269 @@
+package com.xnotes.custom.shapes
+
+import com.xnotes.core.history.Command
+import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.Page
+import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.shapes.ShapeKind
+import com.xnotes.core.tools.ShapeConfig
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.roundToInt
+
+/**
+ * Persistent default style applied to freehand strokes snapped via hold-to-shape.
+ *
+ * When [enabled] is false (factory default), hold-to-shape follows the active pen's colour, width,
+ * dash, and neon settings plus [ShapeConfig.fillFor]. When the user taps "Make default" in the
+ * Change style popup on any shape, [enabled] turns true and every future hold-to-shape figure uses
+ * this saved style automatically.
+ */
+data class HoldShapeStyle(
+    val enabled: Boolean = false,
+    /** When true (and [enabled]), outline colour still follows the pen colour drawn with while width/fill/dash/neon use these defaults. */
+    val followPenColor: Boolean = false,
+    val strokeColor: Rgba = Rgba(211, 47, 47, 255),
+    val strokeWidth: Double = 3.0,
+    val fill: Boolean = false,
+    /** Custom opaque fill colour, or null to match the resolved outline colour. */
+    val fillColor: Rgba? = null,
+    val fillAlpha: Double = ShapeConfig.FILL_ALPHA,
+    val dashed: Boolean = false,
+    val dashLength: Double = 10.0,
+    val dashGap: Double = 8.0,
+    val neon: Boolean = false,
+    val neonStrength: Double = 0.6,
+) {
+    val isDefault: Boolean get() = this == DEFAULT
+
+    /** Resolve the exact visual properties for a newly hold-snapped shape of [kind]. */
+    fun resolveForHold(
+        kind: ShapeKind,
+        penColor: Rgba,
+        penShapeWidth: Double,
+        penNeon: Boolean,
+        penNeonStrength: Double,
+        penDashed: Boolean,
+        penDashLength: Double,
+        penDashGap: Double,
+        shapeConfig: ShapeConfig,
+    ): ResolvedShapeStyle {
+        if (!enabled) {
+            return ResolvedShapeStyle(
+                color = penColor,
+                width = penShapeWidth,
+                fill = shapeConfig.fillFor(kind, penColor),
+                neon = penNeon,
+                neonStrength = penNeonStrength,
+                dashed = penDashed,
+                dashLength = penDashLength,
+                dashGap = penDashGap,
+            )
+        }
+        val outline = if (followPenColor) penColor else strokeColor
+        val resolvedFill = if (fill && kind.isClosed) {
+            (fillColor ?: outline).scaleAlpha(fillAlpha.coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX))
+        } else {
+            null
+        }
+        return ResolvedShapeStyle(
+            color = outline,
+            width = strokeWidth.coerceIn(1.0, 80.0),
+            fill = resolvedFill,
+            neon = neon,
+            neonStrength = neonStrength.coerceIn(0.0, 1.0),
+            dashed = dashed,
+            dashLength = dashLength.coerceIn(2.0, 40.0),
+            dashGap = dashGap.coerceIn(2.0, 40.0),
+        )
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("enabled", enabled)
+        put("follow_pen_color", followPenColor)
+        put("stroke_color", rgbaArr(strokeColor))
+        put("stroke_width", strokeWidth)
+        put("fill", fill)
+        fillColor?.let { put("fill_color", rgbaArr(it)) }
+        put("fill_alpha", fillAlpha)
+        put("dashed", dashed)
+        put("dash_length", dashLength)
+        put("dash_gap", dashGap)
+        put("neon", neon)
+        put("neon_strength", neonStrength)
+    }
+
+    companion object {
+        val DEFAULT = HoldShapeStyle()
+
+        fun fromSnapshot(snap: ShapeStyleSnapshot, followPenColor: Boolean = false): HoldShapeStyle =
+            HoldShapeStyle(
+                enabled = true,
+                followPenColor = followPenColor,
+                strokeColor = snap.strokeColor.copy(a = 255),
+                strokeWidth = snap.strokeWidth.coerceIn(1.0, 80.0),
+                fill = snap.fill,
+                fillColor = snap.fillColor?.copy(a = 255),
+                fillAlpha = snap.fillAlpha.coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX),
+                dashed = snap.dashed,
+                dashLength = snap.dashLength.coerceIn(2.0, 40.0),
+                dashGap = snap.dashGap.coerceIn(2.0, 40.0),
+                neon = snap.neon,
+                neonStrength = snap.neonStrength.coerceIn(0.0, 1.0),
+            )
+
+        fun fromJson(o: JSONObject?): HoldShapeStyle {
+            if (o == null) return DEFAULT
+            return HoldShapeStyle(
+                enabled = o.optBoolean("enabled", false),
+                followPenColor = o.optBoolean("follow_pen_color", false),
+                strokeColor = parseRgba(o.optJSONArray("stroke_color")) ?: DEFAULT.strokeColor,
+                strokeWidth = o.optDouble("stroke_width", DEFAULT.strokeWidth).coerceIn(1.0, 80.0),
+                fill = o.optBoolean("fill", false),
+                fillColor = parseRgba(o.optJSONArray("fill_color")),
+                fillAlpha = o.optDouble("fill_alpha", ShapeConfig.FILL_ALPHA)
+                    .coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX),
+                dashed = o.optBoolean("dashed", false),
+                dashLength = o.optDouble("dash_length", 10.0).coerceIn(2.0, 40.0),
+                dashGap = o.optDouble("dash_gap", 8.0).coerceIn(2.0, 40.0),
+                neon = o.optBoolean("neon", false),
+                neonStrength = o.optDouble("neon_strength", 0.6).coerceIn(0.0, 1.0),
+            )
+        }
+
+        private fun rgbaArr(c: Rgba): JSONArray = JSONArray().put(c.r).put(c.g).put(c.b).put(c.a)
+
+        private fun parseRgba(a: JSONArray?): Rgba? {
+            if (a == null || a.length() < 3) return null
+            return Rgba(
+                a.optInt(0, 0).coerceIn(0, 255),
+                a.optInt(1, 0).coerceIn(0, 255),
+                a.optInt(2, 0).coerceIn(0, 255),
+                a.optInt(3, 255).coerceIn(0, 255),
+            )
+        }
+    }
+}
+
+data class ResolvedShapeStyle(
+    val color: Rgba,
+    val width: Double,
+    val fill: Rgba?,
+    val neon: Boolean,
+    val neonStrength: Double,
+    val dashed: Boolean,
+    val dashLength: Double,
+    val dashGap: Double,
+)
+
+/**
+ * Editable visual style snapshot for selected [ShapeItem]s in the "Change style" popup.
+ */
+data class ShapeStyleSnapshot(
+    val strokeColor: Rgba,
+    val strokeWidth: Double,
+    val hasClosedShape: Boolean,
+    val fill: Boolean,
+    /** Custom opaque fill colour, or null when fill matches outline colour. */
+    val fillColor: Rgba?,
+    val fillAlpha: Double,
+    val dashed: Boolean,
+    val dashLength: Double,
+    val dashGap: Double,
+    val neon: Boolean,
+    val neonStrength: Double,
+) {
+    /** Apply the shape-specific styling fields (fill, dash, neon) to [item]. */
+    fun applyExtrasTo(item: ShapeItem) {
+        if (item.isFill) return
+        if (item.shape.isClosed) {
+            item.fillRgba = if (fill) {
+                val base = fillColor ?: item.strokeRgba
+                val a = (fillAlpha.coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX) * 255.0).roundToInt().coerceIn(1, 255)
+                base.copy(a = a)
+            } else {
+                null
+            }
+        }
+        item.dashed = dashed
+        item.dashLength = dashLength.coerceIn(2.0, 40.0)
+        item.dashGap = dashGap.coerceIn(2.0, 40.0)
+        item.neon = neon
+        item.neonStrength = neonStrength.coerceIn(0.0, 1.0)
+    }
+
+    companion object {
+        fun fromShapes(shapes: List<ShapeItem>): ShapeStyleSnapshot? {
+            val editable = shapes.filter { !it.isFill }
+            val first = editable.firstOrNull() ?: return null
+            val hasClosed = editable.any { it.shape.isClosed }
+            val filledShape = editable.firstOrNull { it.shape.isClosed && it.fillRgba != null }
+            val existingFill = filledShape?.fillRgba
+            val fillMatchesOutline = existingFill != null &&
+                existingFill.r == filledShape.strokeRgba.r &&
+                existingFill.g == filledShape.strokeRgba.g &&
+                existingFill.b == filledShape.strokeRgba.b
+            return ShapeStyleSnapshot(
+                strokeColor = first.strokeRgba.copy(a = 255),
+                strokeWidth = first.strokeWidth,
+                hasClosedShape = hasClosed,
+                fill = existingFill != null,
+                fillColor = if (existingFill != null && !fillMatchesOutline) existingFill.copy(a = 255) else null,
+                fillAlpha = existingFill?.let { (it.a / 255.0).coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX) }
+                    ?: ShapeConfig.FILL_ALPHA,
+                dashed = first.dashed,
+                dashLength = first.dashLength,
+                dashGap = first.dashGap,
+                neon = first.neon,
+                neonStrength = first.neonStrength,
+            )
+        }
+    }
+}
+
+/** Exact per-shape visual state snapshot used for single-step Undo/Redo of shape style edits. */
+data class ShapeAppearance(
+    val fillRgba: Rgba?,
+    val dashed: Boolean,
+    val dashLength: Double,
+    val dashGap: Double,
+    val neon: Boolean,
+    val neonStrength: Double,
+) {
+    fun applyTo(item: ShapeItem) {
+        item.fillRgba = fillRgba
+        item.dashed = dashed
+        item.dashLength = dashLength
+        item.dashGap = dashGap
+        item.neon = neon
+        item.neonStrength = neonStrength
+    }
+
+    companion object {
+        fun of(item: ShapeItem): ShapeAppearance = ShapeAppearance(
+            fillRgba = item.fillRgba,
+            dashed = item.dashed,
+            dashLength = item.dashLength,
+            dashGap = item.dashGap,
+            neon = item.neon,
+            neonStrength = item.neonStrength,
+        )
+    }
+}
+
+/** Atomic undoable command updating fill, dash, and neon properties on one or more [ShapeItem]s. */
+class RestyleShapeExtras(private val entries: List<Entry>) : Command {
+    class Entry(val shape: ShapeItem, val before: ShapeAppearance, val after: ShapeAppearance)
+
+    override fun redo() {
+        for (e in entries) e.after.applyTo(e.shape)
+    }
+
+    override fun undo() {
+        for (e in entries) e.before.applyTo(e.shape)
+    }
+
+    override fun touched(locate: (CanvasItem) -> Page?): List<Pair<Page, CanvasItem>> =
+        entries.mapNotNull { e -> locate(e.shape)?.let { it to e.shape } }
+}

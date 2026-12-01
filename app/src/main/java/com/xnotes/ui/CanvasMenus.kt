@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -136,6 +137,14 @@ interface SelectionMenuHost : SwatchHost {
 
     /** Set that count, as one undo step. */
     fun setSelectionCount(n: Int)
+
+    // [FORK:shapes] Full shape appearance restyling + "Make default" / "Reset default" for hold-to-shape
+    fun selectionShapeStyle(): com.xnotes.custom.shapes.ShapeStyleSnapshot? = null
+    fun restyleSelectionShapes(style: com.xnotes.custom.shapes.ShapeStyleSnapshot?, preview: Boolean = false) {}
+    val holdShapeDefaultActive: Boolean get() = false
+    val holdShapeFollowsPenColor: Boolean get() = false
+    fun saveHoldShapeDefault(style: com.xnotes.custom.shapes.ShapeStyleSnapshot, followPenColor: Boolean) {}
+    fun resetHoldShapeDefault() {}
 
     /** True when the lone selection is a shape that can take a typed label. */
     fun canLabelSelection(): Boolean
@@ -371,6 +380,58 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
     var color by remember { mutableStateOf(shared ?: first?.color ?: Rgba(0, 0, 0)) }
     var width by remember { mutableStateOf((first?.width ?: 1.0).toFloat()) }
     val fills = remember { host.selectionFills() }
+    // [FORK:shapes] Rich shape styling (fill on/off + opacity, dashed, neon) + Apply to this / Make default
+    val openedShape = remember { host.selectionShapeStyle() }
+    var shapeFill by remember { mutableStateOf(openedShape?.fill ?: false) }
+    var shapeFillColor by remember { mutableStateOf(openedShape?.fillColor) }
+    var shapeFillAlpha by remember { mutableStateOf((openedShape?.fillAlpha ?: com.xnotes.core.tools.ShapeConfig.FILL_ALPHA).toFloat()) }
+    var shapeDashed by remember { mutableStateOf(openedShape?.dashed ?: false) }
+    var shapeDashLen by remember { mutableStateOf((openedShape?.dashLength ?: 10.0).toFloat()) }
+    var shapeDashGap by remember { mutableStateOf((openedShape?.dashGap ?: 8.0).toFloat()) }
+    var shapeNeon by remember { mutableStateOf(openedShape?.neon ?: false) }
+    var shapeNeonStrength by remember { mutableStateOf((openedShape?.neonStrength ?: 0.6).toFloat()) }
+    var makeDefault by remember { mutableStateOf(false) }
+    var followPenColor by remember { mutableStateOf(host.holdShapeFollowsPenColor) }
+    var defaultActive by remember { mutableStateOf(host.holdShapeDefaultActive) }
+
+    fun currentShapeSnapshot(): com.xnotes.custom.shapes.ShapeStyleSnapshot? {
+        val base = openedShape ?: return null
+        return com.xnotes.custom.shapes.ShapeStyleSnapshot(
+            strokeColor = color,
+            strokeWidth = width.toDouble(),
+            hasClosedShape = base.hasClosedShape,
+            fill = shapeFill,
+            fillColor = shapeFillColor,
+            fillAlpha = shapeFillAlpha.toDouble(),
+            dashed = shapeDashed,
+            dashLength = shapeDashLen.toDouble(),
+            dashGap = shapeDashGap.toDouble(),
+            neon = shapeNeon,
+            neonStrength = shapeNeonStrength.toDouble(),
+        )
+    }
+
+    fun syncDefaultIfArmed() {
+        if (!makeDefault) return
+        val snap = currentShapeSnapshot() ?: return
+        host.saveHoldShapeDefault(snap, followPenColor)
+        defaultActive = true
+    }
+
+    fun applyShapeExtras(preview: Boolean = false) {
+        val snap = currentShapeSnapshot() ?: return
+        host.restyleSelectionShapes(snap, preview = preview)
+        if (!preview) syncDefaultIfArmed()
+    }
+
+    // Ensure any active slider preview settles into a single undo step if the popup is dismissed mid-drag.
+    DisposableEffect(Unit) {
+        onDispose {
+            host.restyleSelection(null, null)
+            if (openedShape != null) host.restyleSelectionShapes(null, preview = false)
+        }
+    }
+
     // Only dropped colours selected: they have a fill and nothing else to restyle.
     val fillsOnly = first == null
     if (fillsOnly && fills.isEmpty()) return
@@ -385,12 +446,17 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                             ColorDot(c.toComposeColor(), selected = color == c) {
                                 color = c
                                 host.restyleSelection(c, null)
+                                syncDefaultIfArmed()
                             }
                         }
                         ColorPickerDot(
                             color,
                             custom = color !in host.hostToolbarColors,
-                            onPick = { color = it; host.restyleSelection(it, null) },
+                            onPick = {
+                                color = it
+                                host.restyleSelection(it, null)
+                                syncDefaultIfArmed()
+                            },
                             dismissOnPick = false,
                         ) { dismiss, pick ->
                             ColorPickerPopup(
@@ -413,7 +479,8 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                     }
                 }
             }
-            if (fills.isNotEmpty()) add {
+            // Legacy fill-colour-only row for non-shape fills (e.g. dropped colour areas)
+            if (fills.isNotEmpty() && openedShape == null) add {
                 var fill by remember { mutableStateOf<Rgba?>(fills.first().copy(a = 255)) }
                 var editingFill by remember { mutableStateOf<Int?>(null) }
                 val outline = color
@@ -479,14 +546,203 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                     width,
                     DrawStyle.MIN_WIDTH.toFloat()..DrawStyle.MAX_WIDTH.toFloat(),
                     step = ToolConversions.WIDTH_STEP.toFloat(),
-                    onChangeFinished = { host.restyleSelection(null, null) },
+                    onChangeFinished = {
+                        host.restyleSelection(null, null)
+                        syncDefaultIfArmed()
+                    },
                 ) { w ->
                     width = w
                     host.restyleSelection(null, w.toDouble(), preview = true)
                 }
             }
+            // [FORK:shapes] Full shape controls: Fill (with colour + opacity), Dashed (with dash/gap), Neon (with intensity)
+            if (openedShape != null) {
+                if (openedShape.hasClosedShape) add {
+                    var editingFill by remember { mutableStateOf<Int?>(null) }
+                    MenuSwitch(stringResource(R.string.caption_fill), shapeFill) { on ->
+                        shapeFill = on
+                        applyShapeExtras(preview = false)
+                    }
+                    if (shapeFill) {
+                        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
+                            PanelCaption(stringResource(R.string.caption_fill_colour))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MatchDot(color, selected = shapeFillColor == null) {
+                                    shapeFillColor = null
+                                    applyShapeExtras(preview = false)
+                                }
+                                host.shownSwatches.forEachIndexed { i, c ->
+                                    val opaque = c.copy(a = 255)
+                                    val on = shapeFillColor == opaque
+                                    Box {
+                                        ColorDot(opaque.toComposeColor(), selected = on) {
+                                            if (on) {
+                                                editingFill = i
+                                            } else {
+                                                shapeFillColor = opaque
+                                                applyShapeExtras(preview = false)
+                                            }
+                                        }
+                                        if (editingFill == i) {
+                                            ColorPickerPopup(
+                                                initial = opaque,
+                                                recents = host.hostRecentColors,
+                                                onDismiss = {
+                                                    host.rememberSwatchColor(i)
+                                                    applyShapeExtras(preview = false)
+                                                    editingFill = null
+                                                },
+                                                onPick = { picked ->
+                                                    val p = picked.copy(a = 255)
+                                                    host.recolorSwatch(i, p)
+                                                    shapeFillColor = p
+                                                    applyShapeExtras(preview = true)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val minPct = (com.xnotes.core.tools.ShapeConfig.FILL_ALPHA_MIN * 100).toFloat()
+                        MenuSlider(
+                            stringResource(R.string.caption_opacity),
+                            (shapeFillAlpha * 100f).coerceIn(minPct, 100f),
+                            minPct..100f,
+                            child = true,
+                            onChangeFinished = {
+                                host.restyleSelectionShapes(null, preview = false)
+                                syncDefaultIfArmed()
+                            },
+                        ) { pct ->
+                            shapeFillAlpha = (pct / 100.0).coerceIn(
+                                com.xnotes.core.tools.ShapeConfig.FILL_ALPHA_MIN,
+                                com.xnotes.core.tools.ShapeConfig.FILL_ALPHA_MAX,
+                            ).toFloat()
+                            applyShapeExtras(preview = true)
+                        }
+                    }
+                }
+                add {
+                    MenuSwitch(stringResource(R.string.caption_dashed), shapeDashed) { on ->
+                        shapeDashed = on
+                        applyShapeExtras(preview = false)
+                    }
+                    if (shapeDashed) {
+                        MenuSlider(
+                            stringResource(R.string.caption_dash),
+                            shapeDashLen,
+                            2f..40f,
+                            child = true,
+                            onChangeFinished = {
+                                host.restyleSelectionShapes(null, preview = false)
+                                syncDefaultIfArmed()
+                            },
+                        ) { v ->
+                            shapeDashLen = v
+                            applyShapeExtras(preview = true)
+                        }
+                        MenuSlider(
+                            stringResource(R.string.caption_gap),
+                            shapeDashGap,
+                            2f..40f,
+                            child = true,
+                            onChangeFinished = {
+                                host.restyleSelectionShapes(null, preview = false)
+                                syncDefaultIfArmed()
+                            },
+                        ) { v ->
+                            shapeDashGap = v
+                            applyShapeExtras(preview = true)
+                        }
+                    }
+                }
+                add {
+                    MenuSwitch(stringResource(R.string.caption_neon), shapeNeon) { on ->
+                        shapeNeon = on
+                        applyShapeExtras(preview = false)
+                    }
+                    if (shapeNeon) {
+                        val intensity = ToolConversions.neonStrengthToIntensity(shapeNeonStrength.toDouble()).toFloat()
+                        MenuSlider(
+                            stringResource(R.string.caption_glow_intensity),
+                            intensity,
+                            0f..100f,
+                            child = true,
+                            onChangeFinished = {
+                                host.restyleSelectionShapes(null, preview = false)
+                                syncDefaultIfArmed()
+                            },
+                        ) { v ->
+                            shapeNeonStrength = ToolConversions.intensityToNeonStrength(v.toDouble()).toFloat()
+                            applyShapeExtras(preview = true)
+                        }
+                    }
+                }
+            }
         })
-        if (!fillsOnly) {
+        // [FORK:shapes] Explicit "Apply to this" vs "Make default" selector + optional Follow pen colour / Reset default
+        if (openedShape != null) {
+            MenuCard(buildList<MenuGroup> {
+                add {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ShapeScopeChip(
+                                label = stringResource(R.string.shape_style_apply_this),
+                                selected = !makeDefault,
+                                modifier = Modifier.weight(1f),
+                                onClick = { makeDefault = false },
+                            )
+                            ShapeScopeChip(
+                                label = stringResource(R.string.shape_style_make_default),
+                                selected = makeDefault,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    makeDefault = true
+                                    currentShapeSnapshot()?.let { host.saveHoldShapeDefault(it, followPenColor) }
+                                    defaultActive = true
+                                },
+                            )
+                        }
+                        if (makeDefault) {
+                            MenuSwitch(
+                                stringResource(R.string.shape_style_follow_pen_color),
+                                followPenColor,
+                            ) { on ->
+                                followPenColor = on
+                                currentShapeSnapshot()?.let { host.saveHoldShapeDefault(it, on) }
+                                defaultActive = true
+                            }
+                        }
+                        if (defaultActive) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(R.string.shape_style_default_hint),
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                )
+                                PanelChip(stringResource(R.string.shape_style_reset_default)) {
+                                    host.resetHoldShapeDefault()
+                                    makeDefault = false
+                                    defaultActive = false
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+        } else if (!fillsOnly) {
             Text(
                 stringResource(R.string.change_style_hint),
                 color = palette.textDim.toComposeColor(),
@@ -494,6 +750,47 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 2.dp),
             )
         }
+    }
+}
+
+// [FORK:shapes] Checkmark scope toggle chip ("Apply to this" vs "Make default") in Change style popup
+@Composable
+private fun ShapeScopeChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
+    val bg = if (selected) palette.selectionBackground.toComposeColor() else palette.bg.toComposeColor()
+    val border = if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor()
+    val fg = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor()
+    Row(
+        modifier = modifier
+            .height(34.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selected) {
+            Icon(
+                XnotesIcons.check,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.padding(end = 4.dp).size(14.dp),
+            )
+        }
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 12.sp,
+            maxLines = 1,
+        )
     }
 }
 

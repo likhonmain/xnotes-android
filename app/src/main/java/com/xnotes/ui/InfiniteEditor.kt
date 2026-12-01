@@ -124,6 +124,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         onPendingShape = { publishPendingShape(it) },
         onCommitShape = { commitItem(it) },
         shapeConfig = { shapeConfig },
+        holdShapeStyle = { holdShapeStyle },
         inkColor = { inkColor },
         detectShapes = { detectShapes },
         selection = { selection },
@@ -161,6 +162,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     /** The shape tool's style. */
     var shapeConfig by mutableStateOf(ShapeConfig())
         private set
+
+    // [FORK:shapes] Saved default style applied to hold-to-shape figures on the infinite canvas
+    var holdShapeStyle by mutableStateOf(com.xnotes.custom.shapes.HoldShapeStyle.DEFAULT)
+        private set
+    var onHoldShapeStyleChanged: ((com.xnotes.custom.shapes.HoldShapeStyle) -> Unit)? = null
 
     /** Whether a held freehand stroke may snap to the shape it looks like. */
     private var detectShapes = false
@@ -1023,6 +1029,67 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         publishOverlay()
     }
 
+    // [FORK:shapes] Full shape restyling + "Make default" / "Reset default" for hold-to-shape on infinite canvas
+    private var shapeExtrasBaseline: Map<ShapeItem, com.xnotes.custom.shapes.ShapeAppearance>? = null
+
+    override fun selectionShapeStyle(): com.xnotes.custom.shapes.ShapeStyleSnapshot? =
+        com.xnotes.custom.shapes.ShapeStyleSnapshot.fromShapes(selection.items.mapNotNull { it as? ShapeItem })
+
+    override fun restyleSelectionShapes(style: com.xnotes.custom.shapes.ShapeStyleSnapshot?, preview: Boolean) {
+        val shapes = selection.items.mapNotNull { (it as? ShapeItem)?.takeIf { s -> !s.isFill } }
+        if (shapes.isEmpty()) {
+            shapeExtrasBaseline = null
+            return
+        }
+        val baseline = shapeExtrasBaseline ?: shapes.associateWith { com.xnotes.custom.shapes.ShapeAppearance.of(it) }
+        shapeExtrasBaseline = if (preview) baseline else null
+        if (style != null) {
+            for (s in shapes) style.applyExtrasTo(s)
+            document.itemsChanged(shapes)
+        }
+        if (!preview) {
+            val entries = baseline.mapNotNull { (s, before) ->
+                val after = com.xnotes.custom.shapes.ShapeAppearance.of(s)
+                if (after != before) com.xnotes.custom.shapes.RestyleShapeExtras.Entry(s, before, after) else null
+            }
+            if (entries.isNotEmpty()) {
+                history.push(OnCanvas(document, com.xnotes.custom.shapes.RestyleShapeExtras(entries), entries.map { it.shape }))
+            }
+            style?.fillColor?.let { onColorRemembered?.invoke(it) }
+        }
+        markDirty()
+        refresh()
+        publishOverlay()
+    }
+
+    override val holdShapeDefaultActive: Boolean get() = holdShapeStyle.enabled
+
+    override val holdShapeFollowsPenColor: Boolean get() = holdShapeStyle.followPenColor
+
+    override fun saveHoldShapeDefault(style: com.xnotes.custom.shapes.ShapeStyleSnapshot, followPenColor: Boolean) {
+        val next = com.xnotes.custom.shapes.HoldShapeStyle.fromSnapshot(style, followPenColor)
+        holdShapeStyle = next
+        val synced = shapeConfig.copy(
+            strokeWidth = (style.strokeWidth / InteractionController.SHAPE_PEN_PARITY).coerceIn(1.0, 20.0),
+            fill = style.fill,
+            fillColor = style.fillColor,
+            fillAlpha = style.fillAlpha,
+            dashed = style.dashed,
+            dashLength = style.dashLength,
+            dashGap = style.dashGap,
+            neon = style.neon,
+            neonStrength = style.neonStrength,
+        )
+        updateShapeConfig(synced)
+        onHoldShapeStyleChanged?.invoke(next)
+    }
+
+    override fun resetHoldShapeDefault() {
+        val next = com.xnotes.custom.shapes.HoldShapeStyle.DEFAULT
+        holdShapeStyle = next
+        onHoldShapeStyleChanged?.invoke(next)
+    }
+
     fun armInkColor(color: Rgba) {
         inkColor = color
         restyleLabel { it.copy(rgba = color) }
@@ -1049,6 +1116,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
 
     fun armShapeConfig(config: ShapeConfig) {
         shapeConfig = config
+    }
+
+    fun armHoldShapeStyle(style: com.xnotes.custom.shapes.HoldShapeStyle) {
+        holdShapeStyle = style
     }
 
     fun configFor(forTool: Tool): ToolConfig {

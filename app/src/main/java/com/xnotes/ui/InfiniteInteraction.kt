@@ -90,6 +90,8 @@ class InfiniteInteraction(
     private val onCommitShape: (CanvasItem) -> Unit = {},
     /** The shape tool's style, and the active ink colour it draws in. */
     private val shapeConfig: () -> ShapeConfig = { ShapeConfig() },
+    // [FORK:shapes] Saved default style for hold-to-shape snapping (when enabled)
+    private val holdShapeStyle: () -> com.xnotes.custom.shapes.HoldShapeStyle = { com.xnotes.custom.shapes.HoldShapeStyle() },
     private val inkColor: () -> Rgba = { InkPalette.DEFAULT },
     /** Whether a held pen stroke may snap to a recognized shape. */
     private val detectShapes: () -> Boolean = { true },
@@ -839,7 +841,8 @@ class InfiniteInteraction(
         // fires only once the pen has actually come to rest.
         if (dwellEligible) {
             val here = Pt(e.getX(idx).toDouble(), e.getY(idx).toDouble())
-            if (here.distanceTo(dwellAnchor) > InteractionController.SHAPE_DWELL_SLOP) armDwell(here)
+            val dwellSlop = kotlin.math.max(InteractionController.SHAPE_DWELL_SLOP, 5.0 * devicePxPerDp())
+            if (here.distanceTo(dwellAnchor) > dwellSlop) armDwell(here)
         }
         requestRender()
     }
@@ -1811,12 +1814,24 @@ class InfiniteInteraction(
         val path = stroke.tip?.let { stroke.samples + it } ?: stroke.samples
         if (path.size < InteractionController.SHAPE_MIN_SAMPLES) return
         val rec = ShapeRecognizer.recognize(path) ?: return
-        val width = stroke.config.baseWidth * InteractionController.SHAPE_PEN_PARITY
-        val color = stroke.config.rgba // the as-drawn colour, not the alpha-scaled render one
-        val dashed = stroke.tool == Tool.DASHED // a dashed pen snaps to a dashed shape
+        val penWidth = stroke.config.baseWidth * InteractionController.SHAPE_PEN_PARITY
+        val penColor = stroke.config.rgba // the as-drawn colour, not the alpha-scaled render one
+        val penDashed = stroke.tool == Tool.DASHED // a dashed pen snaps to a dashed shape
+        // [FORK:shapes] Apply user's saved HoldShapeStyle default when enabled, else follow pen + shapeConfig.fill
+        val resolved = holdShapeStyle().resolveForHold(
+            kind = rec.kind,
+            penColor = penColor,
+            penShapeWidth = penWidth,
+            penNeon = stroke.config.neon,
+            penNeonStrength = stroke.config.neonStrength,
+            penDashed = penDashed,
+            penDashLength = stroke.config.dashLength,
+            penDashGap = stroke.config.dashGap,
+            shapeConfig = shapeConfig(),
+        )
         val shape = rec.toShape(
-            color, width, shapeConfig().fillFor(rec.kind, color), stroke.config.neon, stroke.config.neonStrength,
-            dashed, stroke.config.dashLength, stroke.config.dashGap,
+            resolved.color, resolved.width, resolved.fill, resolved.neon, resolved.neonStrength,
+            resolved.dashed, resolved.dashLength, resolved.dashGap,
         )
         // The stroke was never committed, so dropping it makes the wet ink vanish the moment it
         // snaps; the eventual pen up then commits nothing.

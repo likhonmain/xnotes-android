@@ -100,6 +100,8 @@ data class Settings(
     val pdfNotificationsAsked: Boolean = false,
     // [FORK:markdown] User-customizable floating text style presets
     val textStylePresets: List<com.xnotes.custom.markdown.TextStylePreset> = com.xnotes.custom.markdown.TextStylePreset.DEFAULTS,
+    // [FORK:shapes] Saved default style for hold-to-shape snapped figures
+    val holdShapeStyle: com.xnotes.custom.shapes.HoldShapeStyle = com.xnotes.custom.shapes.HoldShapeStyle.DEFAULT,
 ) {
     fun configFor(tool: Tool): ToolConfig = tools[tool] ?: ToolDefaults.configFor(tool)
 
@@ -170,6 +172,10 @@ data class Settings(
                 if (textStylePresets != com.xnotes.custom.markdown.TextStylePreset.DEFAULTS) {
                     put("text_style_presets", com.xnotes.custom.markdown.TextStylePreset.listToJson(textStylePresets))
                 }
+                // [FORK:shapes] Persist custom hold-to-shape default style (omitted when factory default)
+                if (!holdShapeStyle.isDefault) {
+                    put("hold_shape_style", holdShapeStyle.toJson())
+                }
             }
     }
 
@@ -231,6 +237,8 @@ data class Settings(
                 pdfNotificationsAsked = o.optBoolean("pdf_notifications_asked", false),
                 // [FORK:markdown] Load customized floating text style presets
                 textStylePresets = com.xnotes.custom.markdown.TextStylePreset.listFromJson(o.optJSONArray("text_style_presets")),
+                // [FORK:shapes] Load saved default hold-to-shape style
+                holdShapeStyle = com.xnotes.custom.shapes.HoldShapeStyle.fromJson(o.optJSONObject("hold_shape_style")),
             )
         }
 

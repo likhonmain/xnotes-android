@@ -42,18 +42,19 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ## 2. Current Snapshot
 
-- **Last Code Commit:** Phase 10 — Floating Page-Jump Pill (`1 / N` + `Go to page`), Keyboard-Safe Text Formatting Popups, Floating Customizable Text Style Presets Bar & Proportional Select-All Font Scaling (2026-12-01).
-- **Completed Phases:** Phases 1–10 + CI Auto-Release.
-- **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0).
+- **Last Code Commit:** Phase 11 — Customizable Hold-to-Shape Style Defaults ("Apply to this" vs "Make default" in Change style) & Expanded Hold-to-Shape Recognizer (Parabolas, Sine/Cosine Waves, Multi-Bend Curves & Reliable Rectangles/Squares/Circles/Ellipses) (2026-12-01).
+- **Completed Phases:** Phases 1–11 + CI Auto-Release.
+- **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0, 1,834 tests).
 - **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`).
 - **Custom Isolated Packages:**
   - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog, proportional font scaler (`FlowFontScaler.kt`), floating customizable text style presets (`TextStylePreset.kt`, `TextPresetsBar.kt`)
   - `com.xnotes.custom.ui` — Notewise-style floating page-number pill & "Go to page" jump dialog (`FloatingPageIndicator.kt`)
+  - `com.xnotes.custom.shapes` — Persistent hold-to-shape default style (`HoldShapeStyle.kt`) + extended curve/closed-shape fitter for parabolas, sine/cosine waves, multi-bend curves, lap trimming, moment-based circles/ellipses, and soft-corner boxes (`CurveShapeFitter.kt`)
   - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
   - `com.xnotes.custom.export` — Page-range parser/formatter (`PageRangeParser.kt`) & Selective Export modal dialog (`SelectiveExportDialog.kt`)
   - `com.xnotes.custom.multiwindow` — Multi-instance slot manager, hard cap of 10 windows, open-document conflict guard & launcher (`WindowRegistry.kt`)
-- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`, `// [FORK:ui]`.
+- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`, `// [FORK:ui]`, `// [FORK:shapes]`.
 - **Prepared Upstream PR Branches (pushed to `origin`, NOT submitted yet — awaiting user confirmation):**
   - `fix/inline-math-and-flow-layout` (3 commits off `master`: `151038f`, `fb63c60`, `ac3aa85`)
   - `fix/paper-color-theme-and-canvas-reset` (2 commits off `master`: `d6d25aa`, `22b09c4`)
@@ -186,6 +187,19 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `EditorActivity.kt` — mounted `TextPresetsBar` (`Alignment.TopCenter`, clear of `LocalToolbarCover`) and `FloatingPageIndicator` (`Alignment.BottomStart`, clear of `LocalToolbarCover` + floating `TextFormatBar` height) inside paged-note `EditorPane`.
   - `res/values/strings.xml` — added `// [FORK:ui][FORK:markdown]` strings for Go-to-page and Text Style Presets.
 
+### Phase 11 — Customizable Hold-to-Shape Defaults & Expanded Curve/Shape Recognition
+- **Date:** `2026-12-01`
+- **Goal:** Allow full customization of hold-to-shape styles directly inside the **Change style** popup with explicit **Apply to this** vs. **Make default** (+ optional **Follow pen colour** & **Reset**) persisted across sessions, fix intermittent hold-to-shape failures on rectangles/squares/circles/ellipses across sizes, and add recognition for parabolas, sine/cosine waves, and smooth multi-bend curves.
+- **New Custom Files:**
+  - `app/src/main/java/com/xnotes/custom/shapes/HoldShapeStyle.kt` — persistent `HoldShapeStyle` model (colour, thickness, fill + fill colour + opacity, dashed + dash/gap, neon + strength, optional `followPenColor`), `ShapeStyleSnapshot`, `ShapeAppearance`, and atomic undoable `RestyleShapeExtras` command.
+  - `app/src/main/java/com/xnotes/custom/shapes/CurveShapeFitter.kt` — pure JVM fitters for exact vertical/horizontal parabolas (degree-elevated cubic Bézier), multi-cycle horizontal/vertical sine & cosine waves (frequency-swept linear least squares → C¹-smooth quarter-wave cubic Bézier chains, with RMS disambiguation vs. zig-zag polylines), 2–4 segment smooth multi-cubic curves, overshot closing-lap trimming (`trimClosingLap`), moment-based ellipse/circle fitting (`momentEllipseBox`), near-square squaring (`maybeSquareRect`), and rounded-corner rectangle outline fallback (`fitRectOutline`).
+  - `app/src/test/java/com/xnotes/custom/shapes/HoldShapeAndCurvesTest.kt` — unit tests covering `HoldShapeStyle` resolution, `Settings` JSON round-trip, `RestyleShapeExtras` undo/redo, overshot bumpy circles, small/wide/rounded-corner boxes & squares, upward/sideways parabolas, 1/1.5/2-cycle sine & cosine waves, and chaotic scribble rejection.
+- **Modified Files:**
+  - `core/stroke/ShapeRecognizer.kt` — added optional `contours` on `RecognizedShape`, integrated lap trimming, closing-gap rescue (`0.30 * diag`), scaled `isSharpCorner` window (`n / 32`), softer retry corners, moment-based ellipse fallback, soft-corner box fallback, square snapping, parabola fitting, sine/cosine wave fitting (with polyline RMS disambiguation), and multi-cubic fallback.
+  - `canvas/InteractionController.kt` & `ui/InfiniteInteraction.kt` — scaled hold-to-shape dwell slop by display density (`max(4.0, 5.0 * devicePxPerDp)`) so high-DPI tablet nib tremor stops resetting the 500ms timer; wired `holdShapeStyle.resolveForHold(...)` into `commitRecognizedShape` / `onDwellElapsed`; added `selectionShapeStyle()` & `restyleSelectionShapes()`.
+  - `settings/Settings.kt`, `ui/Editor.kt`, `ui/InfiniteEditor.kt` — persisted `hold_shape_style`, synced across primary/secondary panes, infinite canvas, and `ShapeConfig`.
+  - `ui/CanvasMenus.kt`, `res/values/strings.xml` — expanded **Change style** (`SelectionStylePopup`) for selected shapes with Fill (toggle + colour + opacity), Dashed (toggle + dash/gap), Neon (toggle + intensity), and explicit **Apply to this** / **Make default** checkmark chips (+ **Follow pen colour** & **Reset**).
+
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
 - **Goal:** Prepare clean, minimal, `CONTRIBUTING.md`-compliant bug-fix branches directly off `upstream/master` (`96357d8`) for the highest-acceptance upstream fixes (zero fork bloat, zero `[FORK:...]` comments, plain imperative commit messages wrapped <= 72 columns, no AI commit trailers), verified with upstream unit tests and Kotlin compilation, pushed to `origin` without submitting upstream yet.
@@ -212,6 +226,8 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/markdown/TextStylePreset.kt`
 - `app/src/main/java/com/xnotes/custom/markdown/TextPresetsBar.kt`
 - `app/src/main/java/com/xnotes/custom/ui/FloatingPageIndicator.kt`
+- `app/src/main/java/com/xnotes/custom/shapes/HoldShapeStyle.kt`
+- `app/src/main/java/com/xnotes/custom/shapes/CurveShapeFitter.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/FlowAnchor.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/AnchorEngine.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/AnchorCodec.kt`
@@ -223,6 +239,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/multiwindow/WindowRegistry.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/FlowFontScalerAndPresetsTest.kt`
+- `app/src/test/java/com/xnotes/custom/shapes/HoldShapeAndCurvesTest.kt`
 - `app/src/test/java/com/xnotes/custom/anchor/AnchorEngineTest.kt`
 - `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt`
 - `app/src/test/java/com/xnotes/custom/export/PageRangeParserTest.kt`
@@ -233,7 +250,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - **Build & Identity:** `app/build.gradle.kts`, `app/src/main/AndroidManifest.xml`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
 - **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`, `JsonStore.kt`
 - **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
-- **Templates & Interaction:** `TemplateLibrary.kt`, `FlowTextController.kt`, `InteractionController.kt`
+- **Templates & Interaction:** `TemplateLibrary.kt`, `ShapeRecognizer.kt`, `FlowTextController.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`
 - **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `ColorPicker.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
 - **Tools Model:** `ToolbarLayout.kt`
 

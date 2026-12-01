@@ -147,7 +147,7 @@
 
 ---
 
-## 4. Completed Features Summary (Phases 1–10)
+## 4. Completed Features Summary (Phases 1–11)
 
 - **Phase 1 — GitHub Fork, Upstream Sync & Side-by-Side Build**: Forked repo, `upstream` remote, clean `master`, `custom/main`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, side-by-side `com.xnotes.md.debug` (`XNotes MD`).
 - **Phase 2 — AI Markdown + LaTeX, Paper-Contrast Colors, Fonts, Select All & Obsidian Source Mode**:
@@ -193,6 +193,9 @@
   - **Keyboard-Safe Text Formatting Popups (`ColorPicker.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`)**: Added `keepKeyboardOpen = true` (`PopupProperties(focusable = false)` + `ColorFooterReadOnly` with opt-in HEX edit) and non-focus-stealing popups across every text control (Swatches, Spectrum, Highlight, Font face, Heading, Code language, Margins, Spacing & Study style) so opening menus never collapses the soft keyboard or shifts `TextFormatBar`.
   - **Floating Customizable Text Style Presets (`com.xnotes.custom.markdown.TextStylePreset`, `TextPresetsBar.kt`, `Settings.kt`, `Editor.kt`)**: Top-floating scrollable preset strip visible whenever in text format mode (`Tool.TEXT` or live Markdown editing); 1-tap applies to the entire current line without selecting text (or to selection when selected) without closing the keyboard; any property left as Default (`null`) remains untouched; full create/edit/reorder/delete/reset dialogs persisted in `settings.json`.
   - **Proportional Select-All Font Scaling (`com.xnotes.custom.markdown.FlowFontScaler`, `Editor.kt`)**: Fixes both the flat heading collapse and single-shrink stall — `Select All` + `-`/`+` atomically steps `flow.defaultSizePt` while preserving `H1..H6` relative heading ratios and scaling explicit run overrides proportionally, and partial multi-size selections also scale proportionally with clean repeated stepping and Undo/Redo.
+- **Phase 11 — Customizable Hold-to-Shape Defaults & Expanded Shape/Curve Recognizer**:
+  - **Rich Shape Styling + "Apply to this" / "Make default" (`com.xnotes.custom.shapes.HoldShapeStyle`, `CanvasMenus.kt`, `Settings.kt`, `Editor.kt`, `InfiniteEditor.kt`)**: Upgraded **Change style** on selected shapes with Fill (on/off, colour, opacity), Dashed (dash/gap), and Neon (glow intensity), plus checkmark scope chips (**Apply to this** vs. **Make default**, optional **Follow pen colour**, and **Reset**), persisted in `settings.json` and applied to both hold-to-shape and the Shape tool across paged notes and infinite canvases.
+  - **Expanded & Reliable Hold-to-Shape Recognition (`com.xnotes.custom.shapes.CurveShapeFitter`, `ShapeRecognizer.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`)**: Scaled hold-to-shape dwell slop with display density (`5 dp`) to prevent tablet nib-tremor timer resets; added overshot closing-lap trimming, closing-gap rescue, scaled fine-pass corner windows, soft-corner rectangle/square fitting + square squaring, moment-based robust circle/ellipse fitting, exact parabola fitting (`y = a x² + b x + c` & `x = a y² + b y + c`), multi-cycle horizontal/vertical sine & cosine wave fitting (C¹ quarter-wave cubic Bézier chains with polyline RMS disambiguation), and 2–4 segment smooth curve fallback.
 
 ---
 

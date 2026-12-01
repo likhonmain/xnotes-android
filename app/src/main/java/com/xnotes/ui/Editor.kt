@@ -811,6 +811,9 @@ class Editor(
         private set
     var shapeConfig by mutableStateOf(ShapeConfig())
         private set
+    // [FORK:shapes] Saved default style applied to hold-to-shape figures (persisted in settings.json)
+    var holdShapeStyle by mutableStateOf(settings.holdShapeStyle)
+        private set
     var message by mutableStateOf<String?>(null)
     /** A button the next [message] carries, such as Undo, with what it does. */
     var messageAction by mutableStateOf<Pair<String, () -> Unit>?>(null)
@@ -897,6 +900,8 @@ class Editor(
             it.onMessage = { m, action -> say(m, action) }
             for (t in ToolDefaults.persistedTools) it.setToolConfig(t, settings.configFor(t))
             it.armShapeConfig(settings.shapeConfig)
+            it.armHoldShapeStyle(holdShapeStyle)
+            it.onHoldShapeStyleChanged = { next -> applyHoldShapeStyle(next) }
             it.toolbarColors = toolbarColors
             it.recentColors = settings.recentColors
             it.toolbarColorCount = toolbarColorCount
@@ -3570,6 +3575,9 @@ class Editor(
         sidebarVisible = settings.sidebarVisible
         shapeConfig = settings.shapeConfig
         controller.shapeConfig = settings.shapeConfig
+        holdShapeStyle = settings.holdShapeStyle
+        controller.holdShapeStyle = settings.holdShapeStyle
+        infiniteOrNull?.armHoldShapeStyle(settings.holdShapeStyle)
         for (t in ToolDefaults.persistedTools) controller.setToolConfig(t, settings.configFor(t))
         controller.inkColor = toolbarColors[activeColorIndex]
         selectTool(settings.lastTool)
@@ -10021,6 +10029,57 @@ class Editor(
     override fun restyleSelection(color: Rgba?, width: Double?, preview: Boolean) {
         controller.restyleSelection(color, width, preview)
         if (!preview) color?.let { settings = settings.rememberColor(it) }
+    }
+
+    // [FORK:shapes] Full shape restyling + "Make default" / "Reset default" for hold-to-shape
+    override fun selectionShapeStyle(): com.xnotes.custom.shapes.ShapeStyleSnapshot? =
+        controller.selectionShapeStyle()
+
+    override fun restyleSelectionShapes(style: com.xnotes.custom.shapes.ShapeStyleSnapshot?, preview: Boolean) {
+        controller.restyleSelectionShapes(style, preview)
+        if (!preview) style?.fillColor?.let { settings = settings.rememberColor(it) }
+    }
+
+    override val holdShapeDefaultActive: Boolean get() = holdShapeStyle.enabled
+
+    override val holdShapeFollowsPenColor: Boolean get() = holdShapeStyle.followPenColor
+
+    override fun saveHoldShapeDefault(style: com.xnotes.custom.shapes.ShapeStyleSnapshot, followPenColor: Boolean) {
+        val next = com.xnotes.custom.shapes.HoldShapeStyle.fromSnapshot(style, followPenColor)
+        applyHoldShapeStyle(next)
+        // Also mirror fill/dash/neon/width onto ShapeConfig so the Shape tool matches too
+        val synced = shapeConfig.copy(
+            strokeWidth = (style.strokeWidth / InteractionController.SHAPE_PEN_PARITY).coerceIn(1.0, 20.0),
+            fill = style.fill,
+            fillColor = style.fillColor,
+            fillAlpha = style.fillAlpha,
+            dashed = style.dashed,
+            dashLength = style.dashLength,
+            dashGap = style.dashGap,
+            neon = style.neon,
+            neonStrength = style.neonStrength,
+        )
+        updateShapeConfig(synced)
+        infiniteOrNull?.armShapeConfig(synced)
+        settings = settings.copy(shapeConfig = synced, holdShapeStyle = next)
+        settingsRepo.save(settings)
+    }
+
+    override fun resetHoldShapeDefault() {
+        applyHoldShapeStyle(com.xnotes.custom.shapes.HoldShapeStyle.DEFAULT)
+    }
+
+    private fun applyHoldShapeStyle(next: com.xnotes.custom.shapes.HoldShapeStyle) {
+        holdShapeStyle = next
+        controller.holdShapeStyle = next
+        infiniteOrNull?.armHoldShapeStyle(next)
+        sibling?.let { s ->
+            s.holdShapeStyle = next
+            s.controller.holdShapeStyle = next
+            s.infiniteOrNull?.armHoldShapeStyle(next)
+        }
+        settings = settings.copy(holdShapeStyle = next)
+        settingsRepo.save(settings)
     }
 
     fun escape() {

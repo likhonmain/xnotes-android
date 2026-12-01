@@ -34,6 +34,8 @@ data class RecognizedShape(
     val vertices: List<Pt>? = null,
     val controls: List<Pt>? = null,
     val rotation: Double = 0.0,
+    // [FORK:shapes] Optional multi-segment cubic Bézier contours (e.g. sine/cosine waves & smooth multi-bend curves)
+    val contours: List<VectorContour>? = null,
 ) {
     /** The shape this stands for, in the style of the stroke it replaces. */
     fun toShape(
@@ -46,9 +48,11 @@ data class RecognizedShape(
         dashLength: Double,
         dashGap: Double,
     ): ShapeItem {
+        val cs = contours
         val c = controls
         val v = vertices
         val shape = when {
+            cs != null && cs.isNotEmpty() -> ShapeItem.free(kind, cs, color, width)
             c != null && c.size == 4 ->
                 ShapeItem.free(kind, listOf(VectorContour(c[0], listOf(VectorSeg.Cubic(c[1], c[2], c[3])), false)), color, width)
             v != null -> ShapeItem.poly(kind, v, color, width)
@@ -126,6 +130,9 @@ object ShapeRecognizer {
     /** RMS normalized ellipse residual at or under this is an ellipse/circle. */
     private const val ELLIPSE_RESIDUAL_FRAC = 0.11
 
+    // [FORK:shapes] Slightly relaxed ellipse tolerance used only when an ellipse strictly beats a box fit
+    private const val ELLIPSE_RESIDUAL_RELAXED = 0.14
+
     /** Turn (direction change) at a vertex at or above this counts as a corner. */
     private const val CORNER_ANGLE_DEG = 50.0
 
@@ -135,6 +142,12 @@ object ShapeRecognizer {
     private const val SHARP_CORNER_DEG = 42.0
 
     private val SHARP_CORNER_RAD = SHARP_CORNER_DEG * PI / 180.0
+
+    // [FORK:shapes] Softer corner sharpness for the retry pass so quickly drawn boxes with slightly rounded corners still snap
+    private val RETRY_SHARP_CORNER_RAD = 34.0 * PI / 180.0
+
+    // [FORK:shapes] Secondary closing gap rescued only when open recognition failed and perimeter proves a full loop
+    private const val RESCUE_CLOSED_GAP_FRAC = 0.30
 
     /** Shorter axis / longer axis at or above this snaps a recognized ellipse to a circle. */
     private const val CIRCLE_ASPECT_MIN = 0.80
@@ -201,11 +214,27 @@ object ShapeRecognizer {
         val diag = hypot(bbox.w, bbox.h)
         if (diag < MIN_DIAGONAL) return null
 
-        val closed = points.first().distanceTo(points.last()) <= CLOSED_GAP_FRAC * diag
-        return if (closed) recognizeClosed(points, bbox, diag) else recognizeOpen(points, bbox, diag)
+        // [FORK:shapes] Trim overshot closing laps before closure/loop analysis so double-traced ends
+        // never spoil circles, squares, or rectangles.
+        val trimmedLoop = com.xnotes.custom.shapes.CurveShapeFitter.trimClosingLap(points, diag, CLOSED_GAP_FRAC)
+        if (trimmedLoop != null) {
+            val loopBox = Rect.bounding(trimmedLoop)
+            val loopDiag = hypot(loopBox.w, loopBox.h).coerceAtLeast(diag)
+            recognizeClosed(trimmedLoop, loopBox, loopDiag)?.let { return it }
+            return null
+        }
+
+        recognizeOpen(points, bbox, diag)?.let { return it }
+
+        // [FORK:shapes] Rescue fast-drawn closed loops stopped slightly short of closing (up to 30% diag)
+        // when the open recognizer found no match and the path genuinely wrapped all the way around.
+        if (points.first().distanceTo(points.last()) <= RESCUE_CLOSED_GAP_FRAC * diag && pathLength(points) >= 2.2 * diag) {
+            recognizeClosed(points, bbox, diag)?.let { return it }
+        }
+        return null
     }
 
-    // --- open paths: straight line or zig-zag polyline ---
+    // --- open paths: straight line, zig-zag polyline, parabola, smooth curve, sine/cosine wave ---
 
     private fun recognizeOpen(points: List<Pt>, bbox: Rect, diag: Double): RecognizedShape? {
         val tol = edgeTol(bbox, diag)
@@ -222,10 +251,28 @@ object ShapeRecognizer {
         }
         val path = resample(points, RESAMPLE_N)
         // A multi-segment zig-zag has sharp corners joined by straight runs -> polyline.
-        polylineFrom(path, cornerPeaks(path, wrap = false), tol)?.let { return it }
+        // [FORK:shapes] Smooth sine/cosine waves can pass loose straight-edge tolerances between crests,
+        // so when both a zig-zag polyline and a periodic sinusoid fit, let the significantly tighter RMS win.
+        val polyCand = polylineFrom(path, cornerPeaks(path, wrap = false), tol)
+        if (polyCand != null) {
+            val waveCand = com.xnotes.custom.shapes.CurveShapeFitter.fitSineWaveWithRms(path, bbox, diag)
+            val polyVerts = polyCand.vertices
+            if (waveCand != null && polyVerts != null) {
+                val polyRms = com.xnotes.custom.shapes.CurveShapeFitter.polylineRms(path, polyVerts)
+                if (waveCand.second < polyRms * 0.72) return waveCand.first
+            }
+            return polyCand
+        }
+        // [FORK:shapes] Exact textbook parabola (vertical or horizontal) -> clean degree-elevated cubic
+        com.xnotes.custom.shapes.CurveShapeFitter.fitParabola(path, bbox, diag)?.let { return it }
+        // [FORK:shapes] Multi-cycle sine/cosine waves (1.15+ cycles) win before single-cubic so a
+        // 1.5-cycle wave is fitted cleanly instead of being crushed into one loose cubic.
+        com.xnotes.custom.shapes.CurveShapeFitter.fitSineWave(path, bbox, diag, minCycles = 1.15)?.let { return it }
         // Otherwise a smooth freehand curve (a C, an S, a flowing open stroke): snap it to a single
         // clean cubic Bézier, or leave it as ink if one cubic can't follow it.
         curveFrom(path, diag)?.let { return it }
+        // [FORK:shapes] Single-cycle cosine/sine waves (0.72..1.15 cycles) that one cubic couldn't fit
+        com.xnotes.custom.shapes.CurveShapeFitter.fitSineWave(path, bbox, diag)?.let { return it }
         // Neither: retry the corner reading at tighter windows, which is what a run with a short
         // edge (a flat staircase riser, a traced long rectangle left open) needs.
         val fine = resample(points, FINE_RESAMPLE_N)
@@ -233,6 +280,8 @@ object ShapeRecognizer {
             polylineFrom(fine, cornerPeaks(fine, wrap = false, window = k), tol, FINE_MAX_VERTS - 2)
                 ?.let { return it }
         }
+        // [FORK:shapes] Multi-bend smooth open curves (damped waves, cubic curves, smooth arches)
+        com.xnotes.custom.shapes.CurveShapeFitter.fitMultiCubic(path, bbox, diag)?.let { return it }
         return null
     }
 
@@ -282,9 +331,25 @@ object ShapeRecognizer {
         // whose two ends are closer together than one default window is wide.
         val fine = resampleClosed(points, FINE_RESAMPLE_N)
         for (k in FINE_CORNER_K) {
-            polygonFrom(fine, cornerPeaks(fine, wrap = true, window = k), bbox, diag, FINE_MAX_VERTS)
-                ?.let { return it }
+            polygonFrom(
+                fine,
+                cornerPeaks(fine, wrap = true, window = k, sharpRad = RETRY_SHARP_CORNER_RAD),
+                bbox,
+                diag,
+                FINE_MAX_VERTS,
+            )?.let { return it }
         }
+
+        // [FORK:shapes] Fallback for hand-drawn rectangles & squares whose corners were too rounded
+        // for sharp-corner peaks (strictly rejects diamonds, triangles, ovals, and thin scribbles).
+        if (axes != null) {
+            com.xnotes.custom.shapes.CurveShapeFitter.fitRectOutline(
+                axes.local, axes.box, axes.turn, AXIS_SNAP_RAD,
+            )?.let { return it }
+        }
+        com.xnotes.custom.shapes.CurveShapeFitter.fitRectOutline(
+            loop, bbox, 0.0, AXIS_SNAP_RAD,
+        )?.let { return it }
         return null
     }
 
@@ -303,7 +368,8 @@ object ShapeRecognizer {
         val verts = dropCollinear(refineCorners(loop, peaks, wrap = true), closed = true, tol)
         if (verts.size < 3) return null
         if (verts.size == 4 && isAxisAlignedRect(verts, bbox, diag)) {
-            return RecognizedShape(ShapeKind.RECTANGLE, bbox.topLeft, Pt(bbox.right, bbox.bottom))
+            val rect = com.xnotes.custom.shapes.CurveShapeFitter.maybeSquareRect(bbox)
+            return RecognizedShape(ShapeKind.RECTANGLE, rect.topLeft, Pt(rect.right, rect.bottom))
         }
         // A 4-gon that the stroke agrees is a box becomes an exact one, squared on its long edges.
         val squared = if (verts.size == 4) rectangleFit(loop, verts, tol) else null
@@ -312,7 +378,8 @@ object ShapeRecognizer {
         if (min(box.w, box.h) < 1e-9) return null // snapped flat: the corners were never a shape
         // Every edge straightened flat: the 4-gon is a rectangle, so hand it over as one.
         if (snapped.size == 4 && isUprightQuad(snapped)) {
-            return RecognizedShape(ShapeKind.RECTANGLE, box.topLeft, Pt(box.right, box.bottom))
+            val rect = com.xnotes.custom.shapes.CurveShapeFitter.maybeSquareRect(box)
+            return RecognizedShape(ShapeKind.RECTANGLE, rect.topLeft, Pt(rect.right, rect.bottom))
         }
         return RecognizedShape(ShapeKind.POLYGON, box.topLeft, Pt(box.right, box.bottom), snapped)
     }
@@ -331,7 +398,37 @@ object ShapeRecognizer {
             // Nearly upright, but too thin for its bounds to read it: set upright on its own axes.
             if (upright > ELLIPSE_RESIDUAL_FRAC) return ellipseOrCircle(axes.upright)
         }
-        return if (upright <= ELLIPSE_RESIDUAL_FRAC) ellipseOrCircle(bbox) else null
+        if (upright <= ELLIPSE_RESIDUAL_FRAC) return ellipseOrCircle(bbox)
+
+        // [FORK:shapes] Robust centroid + moment-based ellipse/circle fit for hand-drawn circles &
+        // ovals with slight bumps/jitter that threw off the raw bounding-box centre. Only accepted
+        // when the oval genuinely fits tighter than a rectangle outline.
+        if (axes != null) {
+            val momentLocal = com.xnotes.custom.shapes.CurveShapeFitter.momentEllipseBox(axes.local)
+            if (momentLocal != null) {
+                val mRes = ellipseResidual(axes.local, momentLocal)
+                if (mRes <= ELLIPSE_RESIDUAL_RELAXED &&
+                    rms(axes.local) { toOval(it, momentLocal) } < rms(axes.local) { toBox(it, axes.box) }
+                ) {
+                    val mFrame = Frame(axes.turn, axes.local, momentLocal)
+                    return if (abs(axes.turn) > AXIS_SNAP_RAD && mFrame.aspect < CIRCLE_ASPECT_MIN) {
+                        mFrame.shape(ShapeKind.ELLIPSE)
+                    } else {
+                        ellipseOrCircle(mFrame.upright)
+                    }
+                }
+            }
+        }
+        val momentUpright = com.xnotes.custom.shapes.CurveShapeFitter.momentEllipseBox(loop)
+        if (momentUpright != null) {
+            val mRes = ellipseResidual(loop, momentUpright)
+            if (mRes <= ELLIPSE_RESIDUAL_RELAXED &&
+                rms(loop) { toOval(it, momentUpright) } < rms(loop) { toBox(it, bbox) }
+            ) {
+                return ellipseOrCircle(momentUpright)
+            }
+        }
+        return null
     }
 
     /**
@@ -653,7 +750,12 @@ object ShapeRecognizer {
      * corners a short edge apart stay two corners instead of merging into one: the wide window
      * still reads the whole short edge as turning, but its middle is not sharp.
      */
-    private fun cornerPeaks(path: List<Pt>, wrap: Boolean, window: Int = 0): List<Int> {
+    private fun cornerPeaks(
+        path: List<Pt>,
+        wrap: Boolean,
+        window: Int = 0,
+        sharpRad: Double = SHARP_CORNER_RAD,
+    ): List<Int> {
         val n = path.size
         if (n < 8) return emptyList()
         val k = if (window > 0) window else (n / 12).coerceAtLeast(2)
@@ -667,7 +769,7 @@ object ShapeRecognizer {
                 angleBetween(cur - prev, next - cur)
             }
         }
-        val corner = BooleanArray(n) { turns[it] >= CORNER_ANGLE_RAD && isSharpCorner(path, it, wrap) }
+        val corner = BooleanArray(n) { turns[it] >= CORNER_ANGLE_RAD && isSharpCorner(path, it, wrap, sharpRad) }
         val startAt = if (wrap) {
             var minIdx = 0
             for (i in 1 until n) if (turns[i] < turns[minIdx]) minIdx = i
@@ -702,14 +804,15 @@ object ShapeRecognizer {
     }
 
     /** True if the turn at [i] is sharp over a tight window (a real corner, not a flowing bend). */
-    private fun isSharpCorner(path: List<Pt>, i: Int, wrap: Boolean): Boolean {
+    private fun isSharpCorner(path: List<Pt>, i: Int, wrap: Boolean, sharpRad: Double = SHARP_CORNER_RAD): Boolean {
         val n = path.size
-        val kt = 2
+        // [FORK:shapes] Scale tight window with sample density so FINE_RESAMPLE_N doesn't halve physical corner span
+        val kt = (n / 32).coerceAtLeast(2)
         if (!wrap && (i - kt < 0 || i + kt >= n)) return true // at an open end; endpoints handled elsewhere
         val prev = path[(i - kt + n) % n]
         val cur = path[i]
         val next = path[(i + kt) % n]
-        return angleBetween(cur - prev, next - cur) >= SHARP_CORNER_RAD
+        return angleBetween(cur - prev, next - cur) >= sharpRad
     }
 
     /** How far an edge may bow and still count as straight (content px). */

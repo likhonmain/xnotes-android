@@ -476,6 +476,9 @@ class InteractionController(
             if (marked != connecting) requestRender()
         }
 
+    // [FORK:shapes] Saved default style for hold-to-shape snapping (when enabled)
+    var holdShapeStyle: com.xnotes.custom.shapes.HoldShapeStyle = com.xnotes.custom.shapes.HoldShapeStyle()
+
     // A connector being drawn with a connector chip armed, on the page it set off from.
     private var connectorDraft: ConnectorDraft? = null
     private var connectorPage = -1
@@ -1506,7 +1509,9 @@ class InteractionController(
         // Real movement restarts the hold-to-snap clock; staying within the slop lets it mature,
         // so the snap fires only once the pen has actually come to rest. (Sub-slop jitter is ignored
         // even when a sample is decimated out above, so a trembling-but-still pen still triggers.)
-        if (dwellEligible && Pt(vx, vy).distanceTo(dwellAnchor) > SHAPE_DWELL_SLOP) {
+        // [FORK:shapes] Scale dwell slop with display density so high-DPI tablets don't reset on nib tremor
+        val dwellSlop = max(SHAPE_DWELL_SLOP, 5.0 * state.devicePxPerDp)
+        if (dwellEligible && Pt(vx, vy).distanceTo(dwellAnchor) > dwellSlop) {
             dwellAnchor = Pt(vx, vy)
             armDwell()
         }
@@ -1717,13 +1722,24 @@ class InteractionController(
     /** Replace the (uncommitted) live stroke with a recognized [ShapeItem], as one undoable add. */
     private fun commitRecognizedShape(stroke: Stroke, pageIndex: Int, rec: RecognizedShape) {
         val page = state.document.pages.getOrNull(pageIndex) ?: return
-        val strokeWidth = stroke.config.baseWidth * SHAPE_PEN_PARITY
-        val color = stroke.config.rgba // the as-drawn ink colour (not renderColor's alpha-scaled one)
-        val dashed = stroke.tool == Tool.DASHED // a dashed pen snaps to a dashed shape
-        // A neon pen snaps to a neon shape (the highlighter never snaps).
+        val penWidth = stroke.config.baseWidth * SHAPE_PEN_PARITY
+        val penColor = stroke.config.rgba // the as-drawn ink colour (not renderColor's alpha-scaled one)
+        val penDashed = stroke.tool == Tool.DASHED // a dashed pen snaps to a dashed shape
+        // [FORK:shapes] Apply user's saved HoldShapeStyle default when enabled, else follow pen + shapeConfig.fill
+        val resolved = holdShapeStyle.resolveForHold(
+            kind = rec.kind,
+            penColor = penColor,
+            penShapeWidth = penWidth,
+            penNeon = stroke.config.neon,
+            penNeonStrength = stroke.config.neonStrength,
+            penDashed = penDashed,
+            penDashLength = stroke.config.dashLength,
+            penDashGap = stroke.config.dashGap,
+            shapeConfig = shapeConfig,
+        )
         val shape = rec.toShape(
-            color, strokeWidth, shapeConfig.fillFor(rec.kind, color), stroke.config.neon, stroke.config.neonStrength,
-            dashed, stroke.config.dashLength, stroke.config.dashGap,
+            resolved.color, resolved.width, resolved.fill, resolved.neon, resolved.neonStrength,
+            resolved.dashed, resolved.dashLength, resolved.dashGap,
         )
         page.items.add(shape)
         state.appendToCache(page, shape)
@@ -4235,6 +4251,35 @@ class InteractionController(
             }
             // Pushed after the fact, like every command: redo only ever re-applies an undone edit.
             if (entries.isNotEmpty()) history.push(RestyleItems(entries))
+        }
+        state.document.dirty = true
+        onContentChanged()
+        requestRender()
+    }
+
+    // [FORK:shapes] Full shape appearance snapshot & single-step undoable restyler (fill, dashed, neon)
+    private var shapeExtrasBaseline: Map<ShapeItem, com.xnotes.custom.shapes.ShapeAppearance>? = null
+
+    fun selectionShapeStyle(): com.xnotes.custom.shapes.ShapeStyleSnapshot? =
+        com.xnotes.custom.shapes.ShapeStyleSnapshot.fromShapes(selection.mapNotNull { it.item as? ShapeItem })
+
+    fun restyleSelectionShapes(style: com.xnotes.custom.shapes.ShapeStyleSnapshot?, preview: Boolean = false) {
+        val shapes = selection.mapNotNull { (it.item as? ShapeItem)?.takeIf { s -> !s.isFill } }
+        if (shapes.isEmpty()) {
+            shapeExtrasBaseline = null
+            return
+        }
+        val baseline = shapeExtrasBaseline ?: shapes.associateWith { com.xnotes.custom.shapes.ShapeAppearance.of(it) }
+        shapeExtrasBaseline = if (preview) baseline else null
+        if (style != null) {
+            for (s in shapes) style.applyExtrasTo(s)
+        }
+        if (!preview) {
+            val entries = baseline.mapNotNull { (s, before) ->
+                val after = com.xnotes.custom.shapes.ShapeAppearance.of(s)
+                if (after != before) com.xnotes.custom.shapes.RestyleShapeExtras.Entry(s, before, after) else null
+            }
+            if (entries.isNotEmpty()) history.push(com.xnotes.custom.shapes.RestyleShapeExtras(entries))
         }
         state.document.dirty = true
         onContentChanged()
