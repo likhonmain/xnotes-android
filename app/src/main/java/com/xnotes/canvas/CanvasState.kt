@@ -127,8 +127,17 @@ sealed class InitialView {
     /** Fit the page width and start at the first page. */
     object FitWidth : InitialView()
 
-    /** Reapply a remembered zoom + scroll. */
-    class Restore(val zoom: Double, val scrollX: Double, val scrollY: Double) : InitialView()
+    /** Reapply a remembered zoom + scroll (and optional viewport-size-independent content anchor). */
+    class Restore(
+        val zoom: Double,
+        val scrollX: Double,
+        val scrollY: Double,
+        // [FORK:floating] Content-space viewport center & fit metadata so views stay locked across split/floating resizes
+        val centerContentX: Double = Double.NaN,
+        val centerContentY: Double = Double.NaN,
+        val wasFitWidth: Boolean = false,
+        val savedViewportW: Int = 0,
+    ) : InitialView()
 }
 
 /**
@@ -1371,7 +1380,26 @@ class CanvasState(
     fun establishInitialView() {
         if (viewportW <= 0 || viewportH <= 0) return
         when (val v = pendingInitialView) {
-            is InitialView.Restore -> setView(v.zoom, v.scrollX, v.scrollY)
+            is InitialView.Restore -> {
+                // [FORK:floating] Adapt saved view cleanly across different viewport widths (Full <-> Split <-> Floating)
+                if (v.centerContentX.isFinite() && v.centerContentY.isFinite()) {
+                    val widthChanged = v.savedViewportW > 0 && abs(viewportW - v.savedViewportW) > v.savedViewportW * 0.10
+                    if (v.wasFitWidth && widthChanged) {
+                        val fitW = fitWidthZoom().takeIf { it > 0.0 } ?: v.zoom
+                        val center = clearCenter()
+                        setView(fitW, v.centerContentX * fitW - center.x, v.centerContentY * fitW - center.y)
+                        fitWidthActive = true
+                    } else if (widthChanged) {
+                        val z = v.zoom.coerceIn(minZoom, maxZoom)
+                        val center = clearCenter()
+                        setView(z, v.centerContentX * z - center.x, v.centerContentY * z - center.y)
+                    } else {
+                        setView(v.zoom, v.scrollX, v.scrollY)
+                    }
+                } else {
+                    setView(v.zoom, v.scrollX, v.scrollY)
+                }
+            }
             else -> resetViewToFitWidth()
         }
         pendingInitialView = null

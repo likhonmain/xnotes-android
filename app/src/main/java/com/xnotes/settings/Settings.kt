@@ -102,6 +102,8 @@ data class Settings(
     val textStylePresets: List<com.xnotes.custom.markdown.TextStylePreset> = com.xnotes.custom.markdown.TextStylePreset.DEFAULTS,
     // [FORK:shapes] Saved default style for hold-to-shape snapped figures
     val holdShapeStyle: com.xnotes.custom.shapes.HoldShapeStyle = com.xnotes.custom.shapes.HoldShapeStyle.DEFAULT,
+    // [FORK:tabs] Device-local open document tabs (SAF URIs never leave this device)
+    val openTabs: List<com.xnotes.custom.tabs.OpenTab> = emptyList(),
 ) {
     fun configFor(tool: Tool): ToolConfig = tools[tool] ?: ToolDefaults.configFor(tool)
 
@@ -176,6 +178,10 @@ data class Settings(
                 if (!holdShapeStyle.isDefault) {
                     put("hold_shape_style", holdShapeStyle.toJson())
                 }
+                // [FORK:tabs] Persist device-local open tabs
+                if (openTabs.isNotEmpty()) {
+                    put("open_tabs", com.xnotes.custom.tabs.OpenTab.listToJson(openTabs))
+                }
             }
     }
 
@@ -239,6 +245,8 @@ data class Settings(
                 textStylePresets = com.xnotes.custom.markdown.TextStylePreset.listFromJson(o.optJSONArray("text_style_presets")),
                 // [FORK:shapes] Load saved default hold-to-shape style
                 holdShapeStyle = com.xnotes.custom.shapes.HoldShapeStyle.fromJson(o.optJSONObject("hold_shape_style")),
+                // [FORK:tabs] Load device-local open tabs
+                openTabs = com.xnotes.custom.tabs.OpenTab.listFromJson(o.optJSONArray("open_tabs")),
             )
         }
 

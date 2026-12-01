@@ -91,6 +91,8 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+// [FORK:tabs] Self-contained Tabs toolbar icon
+import com.xnotes.custom.tabs.TabIcons
 import com.xnotes.platform.PdfOutlineEntry
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -191,6 +193,9 @@ internal fun BoxScope.ReadingIslands(
     refocus: () -> Unit,
     // [FORK:export] Selective export shortcut inside read-only gear menu
     onSelectiveExport: (() -> Unit)? = null,
+    // [FORK:tabs] Tab bar show/hide toggle mirrored in read-only HomeIsland
+    tabsVisible: Boolean = false,
+    onToggleTabs: (() -> Unit)? = null,
 ) {
     val reading = editor.readOnly
     LaunchedEffect(reading) {
@@ -236,7 +241,8 @@ internal fun BoxScope.ReadingIslands(
         Box(Modifier.fillMaxSize().onPlaced { root[0] = it }) {
             TopIslands {
                 if (up) {
-                    HomeIsland(editor, chrome, onHome, Modifier.layoutId(HOME).drifting(alpha, drift, -TOP_DRIFT))
+                    // [FORK:tabs] Forward optional Tabs toggle to HomeIsland
+                    HomeIsland(editor, chrome, onHome, tabsVisible, onToggleTabs, Modifier.layoutId(HOME).drifting(alpha, drift, -TOP_DRIFT))
                     TitleIsland(editor, Modifier.layoutId(TITLE).drifting(alpha, drift, -TOP_DRIFT))
                 }
                 GearIsland(editor, chrome, fullscreen, onToggleFullscreen, onImportTemplate, onClose, onSelectiveExport, Modifier.layoutId(GEAR).graphicsLayer { this.alpha = gear.value })
@@ -303,10 +309,27 @@ private fun Modifier.keepsTouches(): Modifier = pointerInput(Unit) {
 }
 
 @Composable
-private fun HomeIsland(editor: Editor, chrome: ReadingChrome, onHome: () -> Unit, modifier: Modifier) {
+private fun HomeIsland(
+    editor: Editor,
+    chrome: ReadingChrome,
+    onHome: () -> Unit,
+    // [FORK:tabs]
+    tabsVisible: Boolean = false,
+    onToggleTabs: (() -> Unit)? = null,
+    modifier: Modifier,
+) {
     CompositionLocalProvider(LocalTipSide provides TipSide.BELOW) {
         Island(modifier) {
             ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home), onClick = onHome)
+            // [FORK:tabs] Mirror Tabs toggle right after Home in read-only mode
+            if (onToggleTabs != null) {
+                ToolbarIcon(
+                    TabIcons.tabs,
+                    stringResource(if (tabsVisible) R.string.tabs_toggle_hide else R.string.tabs_toggle_show),
+                    active = tabsVisible,
+                    onClick = onToggleTabs,
+                )
+            }
             ToolbarIcon(XnotesIcons.sidebar, stringResource(R.string.side_panel), active = editor.sidebarVisible, shortcut = Keys.SIDEBAR) { editor.toggleSidebar() }
             AudioPlayback.session?.takeIf { it.owner === editor }?.let { session -> PlaybackChip(session) { chrome.playerOpen = it } }
         }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [FORK:sync] Allows plain HTTP sockets ONLY when the user explicitly opts out of HTTPS-only
+     for a self-hosted LAN Nextcloud/WebDAV server. All built-in endpoints (Google Drive, Dropbox)
+     use HTTPS exclusively, and Nextcloud/WebDAV enforces HTTPS-only by default in app code. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -137,6 +137,10 @@ dependencies {
     implementation(libs.latex.parser)
     implementation(libs.latex.renderer)
     implementation(libs.bundles.commonmark)
+    // [FORK:sync] Cloud sync runtime (WorkManager, OkHttp, Google Drive Play Services Auth)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.okhttp)
+    implementation(libs.play.services.auth)
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)

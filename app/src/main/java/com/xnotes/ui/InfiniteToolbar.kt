@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.dp
 import com.xnotes.R
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolbarItem
+// [FORK:tabs] Self-contained Tabs toolbar icon
+import com.xnotes.custom.tabs.TabIcons
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.toComposeColor
 
@@ -57,6 +59,9 @@ fun InfiniteToolbar(
     onTakePhoto: () -> Unit = {},
     // [FORK:export] Selective export (PDF / Image) action on canvas toolbar & gear panel
     onSelectiveExport: () -> Unit = {},
+    // [FORK:tabs] Show/hide Tab Bar toggle state & handler
+    tabsVisible: Boolean = false,
+    onToggleTabs: (() -> Unit)? = null,
 ) {
     // The stroke tools use the same designed drawables the paged toolbar does, so a pen looks like
     // a pen on either canvas rather than like a generic glyph.
@@ -99,6 +104,13 @@ fun InfiniteToolbar(
             for (entry in section.visibleEntries) {
                 when (val item = entry.item) {
                     ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
+                    // [FORK:tabs] Independent show/hide Tab Bar toggle (no glideKey)
+                    ToolbarItem.TABS -> ToolbarIcon(
+                        TabIcons.tabs,
+                        stringResource(if (tabsVisible) R.string.tabs_toggle_hide else R.string.tabs_toggle_show),
+                        active = tabsVisible,
+                        enabled = onToggleTabs != null,
+                    ) { onToggleTabs?.invoke() }
                     // A name has no room down a side rail.
                     ToolbarItem.TITLE -> if (!LocalBar.current.vertical) Label(if (editor.document.displayName == null && editor.document.path == null) stringResource(R.string.untitled) else editor.title, Modifier.padding(end = 4.dp))
 

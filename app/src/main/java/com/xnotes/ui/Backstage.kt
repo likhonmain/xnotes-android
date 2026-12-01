@@ -158,7 +158,8 @@ import kotlinx.coroutines.withTimeout
 import kotlin.math.roundToInt
 
 /** Which pane the backstage shows on the right. */
-enum class BackstageView { HOME, PREFERENCES, ABOUT, TRASH }
+// [FORK:sync] Dedicated Cloud Sync pane keeps Preferences clean and uncluttered
+enum class BackstageView { HOME, SYNC, PREFERENCES, ABOUT, TRASH }
 
 /** Whether the Home explorer is awaiting a new file/folder name. */
 private enum class CreateMode { NONE, FILE, CANVAS, FOLDER }
@@ -191,6 +192,8 @@ fun Backstage(
     // [FORK:multiwindow] Launch a new independent window or open a file directly in a new window
     onNewWindow: () -> Unit = {},
     onOpenInNewWindow: (String) -> Unit = {},
+    // [FORK:floating] Open a stored file directly in the in-app floating window
+    onOpenInFloating: (String, String) -> Unit = { _, _ -> },
     /** Home is the app's root: back from here leaves the app rather than dropping into the editor. */
     onExitApp: () -> Unit,
     /** Preferences asked to import a Helix code theme. */
@@ -225,6 +228,7 @@ fun Backstage(
         exportFilePdf = onExportFilePdf,
         selectiveExportFile = onSelectiveExportFile,
         openInNewWindow = onOpenInNewWindow,
+        openInFloating = onOpenInFloating,
         newWindow = onNewWindow,
         openSplit = onOpenSplit,
         openBeside = onOpenBeside,
@@ -336,6 +340,7 @@ private fun BackstageContent(
             onOpenPin = { selectView(BackstageView.HOME); explorerNav = ExplorerNav(it.uri) },
             onUnpin = { editor.unpinFolder(it.uri) },
             onNewWindow = calls.newWindow,
+            onOpenSyncSettings = { selectView(BackstageView.SYNC) },
         )
     }
     renamingColor?.let { c -> ColorNameDialog(editor, c) { renamingColor = null } }
@@ -457,6 +462,8 @@ private class SidebarNav(
     val onUnpin: (PinnedFolder) -> Unit,
     // [FORK:multiwindow] Spawn a new multi-instance window from the sidebar/rail
     val onNewWindow: () -> Unit = {},
+    // [FORK:sync] Open Preferences scrolled directly to Cloud Sync
+    val onOpenSyncSettings: () -> Unit = {},
 )
 
 /** The full sidebar, drawn on the surface its caller gives it: a floating sheet on wide screens, a slide-over drawer on phones. */
@@ -500,6 +507,11 @@ private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, onCollapse: ()
                 }
             }
         }
+        // [FORK:sync] Compact cloud sync status, 1-tap Sync Now & dedicated Cloud Sync section entry
+        com.xnotes.custom.sync.ui.SyncStatusRow(
+            selected = nav.view == BackstageView.SYNC,
+            onOpenSyncSettings = nav.onOpenSyncSettings,
+        )
         RailDivider()
         // [FORK:multiwindow] Open another independent XNotes MD window
         Command(XnotesIcons.split, stringResource(R.string.new_window), selected = false) { nav.onNewWindow() }
@@ -543,6 +555,11 @@ private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> U
                 }
             }
         }
+        // [FORK:sync] Dedicated Cloud Sync rail destination with conflict indicator dot
+        com.xnotes.custom.sync.ui.SyncRailButton(
+            selected = nav.view == BackstageView.SYNC,
+            onOpenSyncSettings = nav.onOpenSyncSettings,
+        )
         // [FORK:multiwindow] Open another independent XNotes MD window from the rail
         RailItem(XnotesIcons.split, stringResource(R.string.new_window), selected = false) { nav.onNewWindow() }
         if (nav.trashCount >= 0) RailItem(XnotesIcons.trash, stringResource(R.string.trash), selected = nav.view == BackstageView.TRASH) { nav.onSelectView(BackstageView.TRASH) }
@@ -597,9 +614,63 @@ private fun BackstageMain(
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = PANE_GUTTER, end = PANE_GUTTER, top = 4.dp, bottom = 12.dp)) {
             when (view) {
                 BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link)
+                BackstageView.SYNC -> SyncBackstagePane(compact, sidebarOpen, onShowSidebar, onBackToHome)
                 BackstageView.PREFERENCES -> PreferencesPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup)
                 BackstageView.TRASH -> TrashPane(editor, sidebarOpen, onShowSidebar, onOpenPreferences)
                 BackstageView.ABOUT -> AboutPane()
+            }
+        }
+    }
+}
+
+/** [FORK:sync] Dedicated Cloud Sync pane in Backstage so Preferences stays clean and uncluttered. */
+@Composable
+private fun SyncBackstagePane(
+    compact: Boolean,
+    sidebarOpen: Boolean,
+    onShowSidebar: () -> Unit,
+    onBackToHome: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (compact) {
+                Tooltip(stringResource(R.string.back_to_home)) {
+                    IconButton(onClick = onBackToHome) {
+                        Icon(XnotesIcons.prev, stringResource(R.string.back_to_home), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+            } else if (!sidebarOpen) {
+                Tooltip(stringResource(R.string.show_sidebar)) {
+                    IconButton(onClick = onShowSidebar) {
+                        Icon(XnotesIcons.menu, stringResource(R.string.show_sidebar), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                stringResource(R.string.sync_section_title),
+                color = palette.text.toComposeColor(),
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+            )
+        }
+        Box(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            Column(
+                Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 8.dp, bottom = 24.dp),
+            ) {
+                com.xnotes.custom.sync.ui.SyncPreferencesSection()
             }
         }
     }
@@ -843,6 +914,8 @@ private class ExplorerCalls(
     val selectiveExportFile: (String, String) -> Unit = { _, _ -> },
     // [FORK:multiwindow] Open a stored file in a new independent window / open blank new window
     val openInNewWindow: (String) -> Unit = {},
+    // [FORK:floating] Open a stored file in the in-app floating window
+    val openInFloating: (String, String) -> Unit = { _, _ -> },
     val newWindow: () -> Unit = {},
     val openSplit: (String, String) -> Unit,
     /** Opens a file beside the note last open, or null when there is none to pair it with. */
@@ -986,6 +1059,16 @@ private fun ExplorerSection(
     var pendingDelete by remember(root) { mutableStateOf<List<BrowseEntry>?>(null) }
     var moving by remember(root) { mutableStateOf<List<BrowseEntry>?>(null) }
     var previewing by remember(root) { mutableStateOf<BrowseEntry?>(null) }
+    // [FORK:sync] Conflict-copy inspection dialog state (file name + optional .xnote/conflicts.json record)
+    var conflictCopyInspect by remember(root) { mutableStateOf<Pair<String, com.xnotes.custom.sync.SyncConflict.Record?>?>(null) }
+    fun inspectConflictCopy(e: BrowseEntry) {
+        scope.launch {
+            val rec = withContext(Dispatchers.IO) {
+                com.xnotes.custom.sync.SyncCoordinator.loadConflictRecord(context, root, e.documentUri)
+            }
+            conflictCopyInspect = e.name to rec
+        }
+    }
     var opError by remember(root) { mutableStateOf<String?>(null) }
     var query by remember(root) { mutableStateOf("") }
     // Set from the sidebar: the whole tree's items carrying this colour, shown in place of the folder.
@@ -1319,6 +1402,8 @@ private fun ExplorerSection(
                 exportPdf = { callsNow.value.exportFilePdf(it.documentUri) },
                 selectiveExport = { callsNow.value.selectiveExportFile(it.documentUri, it.name) },
                 openInNewWindow = { callsNow.value.openInNewWindow(it.documentUri) },
+                openInFloating = { callsNow.value.openInFloating(it.documentUri, it.name) },
+                conflictInfo = { inspectConflictCopy(it) },
                 convert = { e -> editor.convertDocument(e.documentUri) { refreshKey++ } },
                 preview = { previewing = it },
             ),
@@ -1367,6 +1452,7 @@ private fun ExplorerSection(
         exportPdf = { calls.exportFilePdf(e.documentUri) },
         selectiveExport = { calls.selectiveExportFile(e.documentUri, e.name) },
         openInNewWindow = { previewing = null; calls.openInNewWindow(e.documentUri) },
+        openInFloating = { previewing = null; calls.openInFloating(e.documentUri, e.name) },
         color = { c -> recolor(listOf(e), c) },
     )
 
@@ -1819,6 +1905,12 @@ private fun ExplorerSection(
                                     MenuItem(stringResource(R.string.preview), XnotesIcons.eye, onClick = { moreOpen = false; selection.clear(); previewing = one })
                                     // [FORK:multiwindow] Open file directly in a new independent window
                                     MenuItem(stringResource(R.string.open_in_new_window), XnotesIcons.split, onClick = { moreOpen = false; selection.clear(); calls.openInNewWindow(one.documentUri) })
+                                    // [FORK:floating] Open file directly in the in-app floating window
+                                    MenuItem(stringResource(R.string.tabs_open_in_floating), com.xnotes.custom.floating.FloatingIcons.floatingWindow, onClick = { moreOpen = false; selection.clear(); calls.openInFloating(one.documentUri, one.name) })
+                                    // [FORK:sync] Explain why a sync conflict copy was kept on disk
+                                    if (com.xnotes.custom.sync.SyncCoordinator.isConflictCopy(one.name)) {
+                                        MenuItem(stringResource(R.string.sync_conflict_copy_title), com.xnotes.custom.sync.ui.SyncIcons.warning, onClick = { moreOpen = false; selection.clear(); inspectConflictCopy(one) })
+                                    }
                                 }
                                 MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = {
                                     moreOpen = false
@@ -2070,6 +2162,15 @@ private fun ExplorerSection(
 
     previewing?.let { e -> FilePreviewDialog(body, e, pathText.takeIf { !flat }, previewActions(e)) { previewing = null } }
 
+    // [FORK:sync] Conflict copy details modal for Explorer files matching SyncCoordinator.isConflictCopy
+    conflictCopyInspect?.let { (copyName, record) ->
+        com.xnotes.custom.sync.ui.SyncConflictCopyDialog(
+            copyName = copyName,
+            record = record,
+            onDismiss = { conflictCopyInspect = null },
+        )
+    }
+
     pendingDelete?.let { targets ->
         SheetDialog(
             title = stringResource(R.string.delete_confirm_title),
@@ -2237,6 +2338,10 @@ internal fun EntryMenu(
     onPreview: (() -> Unit)? = null,
     // [FORK:multiwindow] Open file directly in a new independent window
     onOpenInNewWindow: (() -> Unit)? = null,
+    // [FORK:floating] Open file directly in the in-app floating window
+    onOpenInFloating: (() -> Unit)? = null,
+    // [FORK:sync] Explain why a sync conflict copy exists
+    onConflictInfo: (() -> Unit)? = null,
     deleteLabel: String = stringResource(R.string.delete),
 ) {
     val palette = LocalPalette.current
@@ -2250,6 +2355,8 @@ internal fun EntryMenu(
         } else {
             if (onPreview != null) MenuItem(stringResource(R.string.preview), XnotesIcons.eye, onClick = { onDismiss(); onPreview() })
             if (onOpenInNewWindow != null) MenuItem(stringResource(R.string.open_in_new_window), XnotesIcons.split, onClick = { onDismiss(); onOpenInNewWindow() })
+            if (onOpenInFloating != null) MenuItem(stringResource(R.string.tabs_open_in_floating), com.xnotes.custom.floating.FloatingIcons.floatingWindow, onClick = { onDismiss(); onOpenInFloating() })
+            if (onConflictInfo != null) MenuItem(stringResource(R.string.sync_conflict_copy_title), com.xnotes.custom.sync.ui.SyncIcons.warning, onClick = { onDismiss(); onConflictInfo() })
             MenuItem(stringResource(R.string.rename), XnotesIcons.edit, onClick = { onDismiss(); onRename?.invoke() })
             if (onMoveTo != null) MenuItem(stringResource(R.string.move_to_folder_ellipsis), XnotesIcons.moveToFolder, onClick = { onDismiss(); onMoveTo() })
             MenuItem(stringResource(R.string.copy), XnotesIcons.copy, onClick = { onDismiss(); onCopy?.invoke() })

@@ -15,7 +15,8 @@ class ToolbarLayoutTest {
     @Test fun defaultMirrorsToolbarGrouping() {
         val d = ToolbarLayout.DEFAULT
         assertEquals(8, d.sections.size)
-        assertEquals(listOf(ToolbarItem.HOME, ToolbarItem.TITLE), d.sections[0].entries.map { it.item })
+        // [FORK:tabs] Tabs toggle ships right after Home in section 0 by default
+        assertEquals(listOf(ToolbarItem.HOME, ToolbarItem.TABS, ToolbarItem.TITLE), d.sections[0].entries.map { it.item })
         assertEquals(
             listOf(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,

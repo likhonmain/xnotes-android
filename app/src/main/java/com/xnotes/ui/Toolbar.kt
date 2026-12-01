@@ -71,6 +71,8 @@ import com.xnotes.R
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolbarItem
+// [FORK:tabs] Self-contained Tabs toolbar icon
+import com.xnotes.custom.tabs.TabIcons
 import com.xnotes.platform.ImageDecoder
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -99,6 +101,9 @@ fun Toolbar(
     onTakePhoto: () -> Unit = {},
     // [FORK:export] Selective export (PDF / Image) action on toolbar & gear panel
     onSelectiveExport: () -> Unit = {},
+    // [FORK:tabs] Show/hide Tab Bar toggle state & handler
+    tabsVisible: Boolean = false,
+    onToggleTabs: (() -> Unit)? = null,
 ) {
     // The five stroke tools use the designed vector drawables (res/drawable/ic_stroke_*),
     // tinted at the call site like every other icon; the rest use the built-in line set.
@@ -155,6 +160,9 @@ fun Toolbar(
                     onRecordAudio = onRecordAudio,
                     onTakePhoto = onTakePhoto,
                     onSelectiveExport = onSelectiveExport,
+                    // [FORK:tabs]
+                    tabsVisible = tabsVisible,
+                    onToggleTabs = onToggleTabs,
                 )
             }
         }
@@ -195,9 +203,19 @@ private fun ToolbarItemView(
     onRecordAudio: () -> Unit,
     onTakePhoto: () -> Unit,
     onSelectiveExport: () -> Unit,
+    // [FORK:tabs]
+    tabsVisible: Boolean = false,
+    onToggleTabs: (() -> Unit)? = null,
 ) {
     when (item) {
         ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
+        // [FORK:tabs] Independent show/hide Tab Bar toggle (no glideKey)
+        ToolbarItem.TABS -> ToolbarIcon(
+            TabIcons.tabs,
+            stringResource(if (tabsVisible) R.string.tabs_toggle_hide else R.string.tabs_toggle_show),
+            active = tabsVisible,
+            enabled = onToggleTabs != null,
+        ) { onToggleTabs?.invoke() }
         // A name has no room down a side rail.
         ToolbarItem.TITLE -> if (!LocalBar.current.vertical) Tooltip(stringResource(R.string.rename_note)) {
             Label(

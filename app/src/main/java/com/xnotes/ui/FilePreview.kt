@@ -64,6 +64,8 @@ internal class PreviewActions(
     val selectiveExport: () -> Unit = {},
     // [FORK:multiwindow] Open file directly in a new independent window
     val openInNewWindow: () -> Unit = {},
+    // [FORK:floating] Open file directly in the in-app floating window
+    val openInFloating: () -> Unit = {},
     val color: (Rgba?) -> Unit,
 )
 
@@ -106,6 +108,8 @@ internal fun FilePreview(b: ExplorerBody, e: BrowseEntry, where: String?, action
                         PreviewButton(XnotesIcons.split, stringResource(R.string.open_side_by_side), filled = false, enabled = actions.openBeside != null) { actions.openBeside?.invoke() }
                         // [FORK:multiwindow] Open this file straight into a separate multi-instance window
                         PreviewButton(XnotesIcons.split, stringResource(R.string.open_in_new_window), filled = false, onClick = actions.openInNewWindow)
+                        // [FORK:floating] Open this file in the movable in-app floating window
+                        PreviewButton(com.xnotes.custom.floating.FloatingIcons.floatingWindow, stringResource(R.string.tabs_open_in_floating), filled = false, onClick = actions.openInFloating)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         ExplorerIcon(XnotesIcons.share, stringResource(R.string.share), palette.accent.toComposeColor(), onClick = actions.share)

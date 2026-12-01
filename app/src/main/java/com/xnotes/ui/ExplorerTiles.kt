@@ -112,6 +112,10 @@ internal class EntryActions(
     val selectiveExport: (BrowseEntry) -> Unit = {},
     // [FORK:multiwindow] Open file directly in a new independent window
     val openInNewWindow: (BrowseEntry) -> Unit = {},
+    // [FORK:floating] Open file directly in the in-app floating window
+    val openInFloating: (BrowseEntry) -> Unit = {},
+    // [FORK:sync] Inspect sync conflict copy metadata
+    val conflictInfo: (BrowseEntry) -> Unit = {},
     val convert: (BrowseEntry) -> Unit,
     val preview: (BrowseEntry) -> Unit,
 )
@@ -335,6 +339,9 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onMoveTo = { m.moveTo(e) },
         onPreview = if (e.isDir) null else ({ m.preview(e) }),
         onOpenInNewWindow = if (e.isDir) null else ({ m.openInNewWindow(e) }),
+        // [FORK:floating][FORK:sync] Open in floating window & conflict-copy details
+        onOpenInFloating = if (e.isDir) null else ({ m.openInFloating(e) }),
+        onConflictInfo = if (!e.isDir && com.xnotes.custom.sync.SyncCoordinator.isConflictCopy(e.name)) ({ m.conflictInfo(e) }) else null,
         deleteLabel = b.deleteLabel,
     )
 }

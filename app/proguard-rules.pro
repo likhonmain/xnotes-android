@@ -26,3 +26,7 @@
 # --- PDFium JNI ---------------------------------------------------------------------------------
 # pdf_jni.cpp reads CancelToken.isCancelled by name while a render runs.
 -keepclassmembers class com.xnotes.platform.CancelToken { boolean isCancelled; }
+
+# --- Cloud Sync [FORK:sync] ---------------------------------------------------------------------
+# WorkManager instantiates SyncWorker reflectively by class name.
+-keep class com.xnotes.custom.sync.SyncWorker { *; }

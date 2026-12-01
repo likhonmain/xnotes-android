@@ -42,10 +42,10 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ## 2. Current Snapshot
 
-- **Last Code Commit:** Phase 12 — Contrast-Guaranteed Luminous Swatch Selection Rings & Halo Glow across OLED, Dark, and Light Themes (2026-12-01).
-- **Completed Phases:** Phases 1–12 + CI Auto-Release.
-- **Test Status:** All custom + upstream unit tests passing (`testDebugUnitTest` exit 0).
-- **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`).
+- **Last Code Commit:** Phase 13 — Toggleable Tab Bar with Animated Gap-Opening Reorder, Drag-Tab-to-Split, In-App Floating Window (Tool-Free Fullscreen), Universal View-State Persistence, and Multi-Provider Cloud Sync (Google Drive, Nextcloud / Generic WebDAV, Dropbox) (2026-12-02).
+- **Completed Phases:** Phases 1–13 + CI Auto-Release.
+- **Test Status:** **1,642 / 1,642** unit tests passing (`testDebugUnitTest` across `custom.*` [103], `core.tools.*`, `canvas.*`, `platform.*`, `format.*`, `core.model.*`, `core.text.*`, `settings.*` — exit 0, 0 failed, 0 skipped).
+- **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, exit 0).
 - **Custom Isolated Packages:**
   - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog, proportional font scaler (`FlowFontScaler.kt`), floating customizable text style presets (`TextStylePreset.kt`, `TextPresetsBar.kt`)
   - `com.xnotes.custom.ui` — Notewise-style floating page-number pill & "Go to page" jump dialog (`FloatingPageIndicator.kt`), WCAG contrast-adaptive swatch rings & outer halo glow (`SwatchContrast.kt`)
@@ -54,7 +54,10 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
   - `com.xnotes.custom.export` — Page-range parser/formatter (`PageRangeParser.kt`) & Selective Export modal dialog (`SelectiveExportDialog.kt`)
   - `com.xnotes.custom.multiwindow` — Multi-instance slot manager, hard cap of 10 windows, open-document conflict guard & launcher (`WindowRegistry.kt`)
-- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`, `// [FORK:ui]`, `// [FORK:shapes]`.
+  - `com.xnotes.custom.tabs` — Toggleable top horizontal `TabBar` (default hidden / 0 dp space), `OpenTab` / `TabSlot` models, pure immutable `TabManager` (single & paired split tabs, recent seeding, colour codes, per-tab reading state), spring-animated gap-opening reorder (`TabReorderMath`) with edge auto-scroll & drag-down-outside hooks, self-contained `TabIcons`
+  - `com.xnotes.custom.floating` — Movable/resizable in-app Floating Document Window (`FloatingWindowOverlay`, `FloatingWindowState`, `FloatingCanvasViewer`), isolated read-only multi-reader `FloatingDocumentSession` (plain Skia `CanvasView` / `AndroidRenderer` — zero `GlWetPad`/`GLSurfaceView`), minimized pill, 1-tap Dock to Split, 100% tool-free Full-Screen viewing mode (`movableContentOf` state preservation + auto-hiding exit HUD + Back restore), and `SplitDropOverlay` (Left/Top, Right/Bottom, centered Floating drop pocket)
+  - `com.xnotes.custom.sync` — Multi-provider two-way Cloud Sync (`GoogleDriveService` via Play Services `AuthorizationClient` + `drive.file`, `NextcloudService` with Nextcloud OCS + Generic WebDAV fallback, `DropboxService` via OAuth2 PKCE), `SyncEngine` + `SyncManager` + `SyncWorker` (`dataSync` FGS) + `SyncCoordinator`, AndroidKeyStore AES-256-GCM `SecureBlob`, SAF `LocalNoteStore` with crash-safe `.synctmp`/`.syncold` swap recovery, 3-way page-level `.xnote` merge (`XnoteBundle`, `PageMerge`) with `anchors.json` preservation & page-shift protection, `SidecarMerge`, conflict-copy records, and Compose UI (`SyncPreferencesSection`, `SyncStatusRow`, `SyncRailButton`, `SyncProgressStrip`, `SyncConflictCopyDialog`)
+- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`, `// [FORK:ui]`, `// [FORK:shapes]`, `// [FORK:tabs]`, `// [FORK:floating]`, `// [FORK:sync]`.
 - **Prepared Upstream PR Branches (pushed to `origin`, NOT submitted yet — awaiting user confirmation):**
   - `fix/inline-math-and-flow-layout` (3 commits off `master`: `151038f`, `fb63c60`, `ac3aa85`)
   - `fix/paper-color-theme-and-canvas-reset` (2 commits off `master`: `d6d25aa`, `22b09c4`)
@@ -209,6 +212,31 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - **Modified Files:**
   - `ui/Toolbar.kt` (`Swatch` — powers both paged notes & infinite canvas), `ui/PreferencesPane.kt` (`ColorDot`, `ColorPickerDot` — powers Change style, Preferences, Pen overrides, Page colour), `ui/ColorPicker.kt` (`RecentDot`), `ui/ShapePopup.kt` (`Swatch`) — upgraded all colour swatches uniformly with `SwatchContrast` rings, outer halo glow, adaptive hairlines, and active center dots.
 
+### Phase 13 — Toggleable Tab Bar, Drag-to-Split & In-App Floating Window (Tool-Free Fullscreen), and Multi-Provider Cloud Sync
+- **Date:** `2026-12-01`
+- **Goal:** Add a browser-style toggleable top Tab Bar (0 dp when hidden, customizable toolbar toggle, smooth spring-animated gap-opening reorder, split-tab pairing, and drag-down-to-split/float), an in-app movable/resizable Floating Document Window with a 100% tool-free Full-Screen viewing mode safe above S Pen `GlWetPad`, and opt-in two-way Cloud Sync (Google Drive, Nextcloud / Generic WebDAV, Dropbox) preserving XNotes MD's `anchors.json` sidecar.
+- **New Custom Files (48 total across `tabs`, `floating`, `sync`, resources & tests):**
+  - **Tabs (`com.xnotes.custom.tabs`)**: `TabModels.kt` (`OpenTab`, `TabSlot.Single`/`Pair`, `TabPairInfo`), `TabManager.kt` (pure immutable upsert/normalize/reorder/pair/unpair/swap/ratio/color/rename/drop), `TabBar.kt` (spring-animated gap-opening sibling slides via `TabReorderMath` flipping at exact 50% travel for equal & mixed widths, tinted drop-slot pill, edge auto-scroll, downward drag-outside gesture with window-space ghost popup, overflow counter menu), `TabIcons.kt`, `res/values/strings_tabs.xml`, `test/.../tabs/TabManagerAndLayoutTest.kt` (11 tests).
+  - **Floating Window & Split Drop (`com.xnotes.custom.floating`)**: `FloatingWindowState.kt` (`FloatingWindowController`, `FloatingWindowRect`, `defaultRect`, `clampRect`, `resizeRect`, `clampPillPosition`), `FloatingDocumentSession.kt` (isolated read-only multi-reader loader in `cacheDir/floating_sessions/<uuid>/` with 24 MB cache cap, plain Skia paged `CanvasState` + `FlowLayout`/`AnchorEngine`/`UnifiedPageColor` and Skia `.xcanvas` `AndroidRenderer` — zero `GlWetPad`/`GLSurfaceView`), `FloatingCanvasViewer.kt`, `FloatingWindowOverlay.kt` (non-focusable `clippingEnabled = false` `Popup` card & minimized pill with screen-space jitter-free drag/resize; 1-tap Dock to Split; tool-free Full-Screen `Popup` with `dismissOnClickOutside = false`, `movableContentOf` viewer preservation, auto-hiding exit HUD & `BackHandler` restore), `SplitDropOverlay.kt` (`resolveSplitDropZone` for Left/Top, Right/Bottom & centered Floating pocket), `FloatingIcons.kt`, `res/values/strings_floating.xml`, `test/.../floating/FloatingWindowStateTest.kt` (9 tests).
+  - **Cloud Sync (`com.xnotes.custom.sync`)**: `CloudService.kt`, `SyncConfig.kt` (`filesDir/config/sync_config.json`, isolated from `settings.json`), `SecureBlob.kt` (AndroidKeyStore AES-256-GCM), `SyncState.kt`, `SyncConflict.kt`, `SidecarMerge.kt`, `OpenNotes.kt`, `LocalNoteStore.kt` (SAF crawler + `.synctmp`/`.syncold` swap recovery), `SyncLog.kt`, `SyncNotifications.kt` (`FOREGROUND_SERVICE_TYPE_DATA_SYNC`), `SyncEngine.kt`, `SyncManager.kt`, `SyncWorker.kt`, `SyncCoordinator.kt`; `merge/PageMerge.kt`, `merge/XnoteBundle.kt` (3-way page merge including `anchors.json` in `docFingerprint()`, preserving unchanged/one-sided `anchors.json`, refusing merge into conflict copy on both-sided `anchors.json` edits or shifted anchored page indices); `gdrive/{DriveApi,DriveStorage,GoogleDriveService,GoogleDriveSignIn}.kt` (`AuthorizationClient` + `drive.file`, 401 refresh, `ApiException(10)` setup guide); `nextcloud/{NextcloudDav,NextcloudService}.kt` (Nextcloud OCS + Generic WebDAV fallback, HTTPS-only default, ETag 412 guard); `dropbox/{DropboxApi,DropboxService}.kt` (OAuth2 PKCE copy-paste + optional custom App Key); `ui/{BatteryRestriction,SyncIcons,SyncPreferencesSection,SyncProgressStrip,SyncStatusRow}.kt`; `res/values/strings_sync.xml`, `res/xml/network_security_config.xml`; `test/.../sync/{XnoteBundleMergeTest,SyncEngineTest,SyncConfigAndProvidersTest}.kt` (19 tests).
+- **Modified Upstream / Glue Files (`// [FORK:tabs]`, `// [FORK:floating]`, `// [FORK:sync]`):**
+  - `gradle/libs.versions.toml`, `app/build.gradle.kts`, `app/proguard-rules.pro`, `app/src/main/AndroidManifest.xml` — added WorkManager `2.9.1`, OkHttp `4.12.0`, Play Services Auth `21.4.0`, `INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `networkSecurityConfig`, and `SystemForegroundService` (`dataSync`).
+  - `core/tools/ToolbarLayout.kt`, `ui/Labels.kt`, `ui/ToolbarCustomizer.kt`, `ui/Toolbar.kt`, `ui/InfiniteToolbar.kt`, `ui/ReadingIslands.kt`, `test/.../ToolbarLayoutTest.kt` — added customizable `ToolbarItem.TABS` appended at the end of the enum, auto-inserted after `HOME` via `INSERT_AFTER`, rendered in note/canvas toolbars and read-only `HomeIsland`.
+  - `settings/Preferences.kt`, `settings/Settings.kt`, `settings/SettingsBackup.kt`, `custom/multiwindow/WindowRegistry.kt` — persisted `tab_bar_visible` (default `false`) and device-local `open_tabs` (excluded in `DEVICE_SETTINGS`); added `WindowSlotManager.isDocumentOpen(docKey)`.
+  - `ui/Editor.kt` — added reactive `sharedTabs`, `openTabs`, `tabBarVisible`, `activeDocumentUri`/`activeDocumentTitle`/`activeDocumentDisplayName`, recent seeding (`recentEntries().take(6)` on first open), tab sync across rename/move/trash/read-only, **`prepareDocumentSwitch()`** fixing direct `.xcanvas` ↔ `.xnote`/`.pdf` switches & clearing `WindowRegistry` locks before `SyncCoordinator.onNoteClosed`, sibling toolbar-layout sync, split-pair management (`splitSwapped`, `openDocumentAsync`, `openTabInSplit`, `pairTabs`, `unpairTab`, `swapTabPair`, `updateSplitRatio`), `floatingRenderConfigFor()`, `SyncCoordinator` hooks, and `onRemoteSyncPulled()`.
+  - `EditorActivity.kt` — converted `SplitHost` root to stable `Column` (`SyncProgressStrip` + `AnimatedVisibility(TabBar)` + `BoxWithConstraints` with `splitSwapped` preserving `paneOffset(0.dp)`, `SplitDivider` ratio persistence + long-press Swap sides, `SplitDropOverlay`), added `restoreSplitPair()` (cross-pane read-only collision-free) & `openInSplitGuarded()`, mounted `FloatingWindowOverlay`, and wired `SyncCoordinator` lifecycle & cold-start floating temp cleanup.
+  - `ui/Backstage.kt`, `ui/ExplorerTiles.kt`, `ui/FilePreview.kt`, `ui/PreferencesPane.kt` — mounted `SyncStatusRow` / `SyncRailButton` (with one-shot auto-scroll to `SyncPreferencesSection` above Backup), added **Open in floating window** to Explorer `⋮` menus & `FilePreview`, and wired `SyncConflictCopyDialog` for conflict copies.
+- **Verification:** Hostile QA audit passed with 8 bugs discovered & fixed; **1,584 / 1,584** unit tests passing (`testDebugUnitTest` exit 0, 101 custom tests); `assembleDebug` passing (exit 0; `aapt2 dump badging`: `package: name='com.xnotes.md.debug'`, `application-label:'XNotes MD'`).
+- **Post-Device Testing Polish & Architectural Fixes (2026-12-01 – 2026-12-02):**
+  - **Fixed Floating Window move/resize instability & oscillation (`FloatingWindowOverlay.kt`, `FloatingWindowState.kt`, `FloatingWindowStateTest.kt`):** Replaced Compose `pointerInput` + `LocalView.current.getLocationOnScreen()` (which resolved the fixed Activity host view instead of the moving `PopupLayout` and suffered `positionInWindow()` resize feedback loops) with native `RawScreenDragOverlay` (`RawScreenDragView` reading hardware display-space `MotionEvent.rawX`/`rawY` directly), gesture-start snapshot methods (`moveFrom`, `resizeFrom`, `movePillFrom`), explicit `TopStartOffsetPositionProvider`, and larger `14.dp`/`32.dp` z-indexed edge/corner handles.
+  - **12-hour AM/PM sync timestamps (`SyncTimeFormat.kt`, `SyncPreferencesSection.kt`, `SyncStatusRow.kt`, `SyncManager.kt`, `SyncConfigAndProvidersTest.kt`):** Switched all user-facing sync timestamps (Cloud Sync pane, Backstage sidebar, conflict copy dialog, and Sync Log run headers) to 12-hour `h:mm a` / `MMM d, h:mm a` / `yyyy-MM-dd h:mm:ss a` format.
+  - **Universal Process-Wide View-State Persistence (`ViewStateStore.kt`, `CanvasState.kt`, `Editor.kt`, `FloatingDocumentSession.kt`, `FloatingCanvasViewer.kt`, `FloatingWindowStateTest.kt`):**
+    - Switched `Editor` and `FloatingDocumentSession` to a single process-wide shared `ViewStateStore.shared(context)` (eliminating stale per-pane caches and disk clobbering across primary, secondary split panes, floating windows, and multi-instance windows) and keyed ALL documents (including external Downloads/SAF PDFs and `.xcanvas`) by `documentKey(uri)`.
+    - Stored viewport-independent content center `(cx, cy)`, `fitW`, `vw`, `pageIndex`, and `toolName` (preserving existing overrides/tool via `putPreservingMeta` when saving from read-only floating windows); upgraded `CanvasState.establishInitialView()` so restoring a PDF/note between Full-Screen, Split Screen, and Floating Window lands on the exact same page, spot, zoom (or re-fitted width when fit-width was active), and selected tool — with live debounced saves + synchronous flush before switch/split/float/Dock-to-Split/close.
+  - **Blocked Opening the Currently Open Note into Split Screen or Floating Window (`TabBar.kt`, `EditorActivity.kt`, `Editor.kt`):** Added `canDragOutside` and `canOpenInFloating` guards in `TabBar`, defensive checks in `EditorActivity` (`isOpenInWorkspace`) and `Editor.openTabInSplit` so dragging or menu-clicking an already-open note cannot duplicate it into Split Screen or Floating Window.
+  - **Notification-Only Sync Status & Dedicated Backstage Cloud Sync Section (`EditorActivity.kt`, `SyncNotifications.kt`, `SyncPreferencesSection.kt`, `SyncStatusRow.kt`, `Backstage.kt`, `PreferencesPane.kt`):** Removed `SyncProgressStrip` from the top of the note-taking screen (sync progress appears cleanly in immediate Android notifications with `FOREGROUND_SERVICE_IMMEDIATE` + permission request on Sync Now) and moved Cloud Sync out of `PreferencesPane` into its own dedicated `BackstageView.SYNC` (`SyncBackstagePane`) destination accessible from the sidebar and rail so Preferences stays clean.
+  - **Final Verification:** **1,642 / 1,642** unit tests passing (`testDebugUnitTest` exit 0, 103 custom tests) + `assembleDebug` passing (exit 0).
+
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
 - **Goal:** Prepare clean, minimal, `CONTRIBUTING.md`-compliant bug-fix branches directly off `upstream/master` (`96357d8`) for the highest-acceptance upstream fixes (zero fork bloat, zero `[FORK:...]` comments, plain imperative commit messages wrapped <= 72 columns, no AI commit trailers), verified with upstream unit tests and Kotlin compilation, pushed to `origin` without submitting upstream yet.
@@ -247,6 +275,15 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/export/PageRangeParser.kt`
 - `app/src/main/java/com/xnotes/custom/export/SelectiveExportDialog.kt`
 - `app/src/main/java/com/xnotes/custom/multiwindow/WindowRegistry.kt`
+- `app/src/main/java/com/xnotes/custom/tabs/{TabModels,TabManager,TabBar,TabIcons}.kt`
+- `app/src/main/java/com/xnotes/custom/floating/{FloatingWindowState,FloatingDocumentSession,FloatingCanvasViewer,FloatingWindowOverlay,SplitDropOverlay,FloatingIcons}.kt`
+- `app/src/main/java/com/xnotes/custom/sync/{CloudService,LocalNoteStore,OpenNotes,SecureBlob,SidecarMerge,SyncConfig,SyncConflict,SyncCoordinator,SyncEngine,SyncLog,SyncManager,SyncNotifications,SyncState,SyncTimeFormat,SyncWorker}.kt`
+- `app/src/main/java/com/xnotes/custom/sync/merge/{PageMerge,XnoteBundle}.kt`
+- `app/src/main/java/com/xnotes/custom/sync/gdrive/{DriveApi,DriveStorage,GoogleDriveService,GoogleDriveSignIn}.kt`
+- `app/src/main/java/com/xnotes/custom/sync/nextcloud/{NextcloudDav,NextcloudService}.kt`
+- `app/src/main/java/com/xnotes/custom/sync/dropbox/{DropboxApi,DropboxService}.kt`
+- `app/src/main/java/com/xnotes/custom/sync/ui/{BatteryRestriction,SyncIcons,SyncPreferencesSection,SyncProgressStrip,SyncStatusRow}.kt`
+- `app/src/main/res/values/{strings_tabs,strings_floating,strings_sync}.xml`, `app/src/main/res/xml/network_security_config.xml`
 - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/FlowFontScalerAndPresetsTest.kt`
 - `app/src/test/java/com/xnotes/custom/shapes/HoldShapeAndCurvesTest.kt`
@@ -255,15 +292,18 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt`
 - `app/src/test/java/com/xnotes/custom/export/PageRangeParserTest.kt`
 - `app/src/test/java/com/xnotes/custom/multiwindow/WindowSlotManagerTest.kt`
+- `app/src/test/java/com/xnotes/custom/tabs/TabManagerAndLayoutTest.kt`
+- `app/src/test/java/com/xnotes/custom/floating/FloatingWindowStateTest.kt`
+- `app/src/test/java/com/xnotes/custom/sync/{XnoteBundleMergeTest,SyncEngineTest,SyncConfigAndProvidersTest}.kt`
 - `.github/workflows/build-apk-release.yml`, `scripts/sync-upstream.ps1`, `SYNC_UPSTREAM.md`, `XNOTES_MD_ECOSYSTEM.md`, `PROGRESS.md`
 
 ### Modified Upstream Files (Keep Diffs Minimal & Marked with `// [FORK:...]`)
-- **Build & Identity:** `app/build.gradle.kts`, `app/src/main/AndroidManifest.xml`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
-- **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`, `JsonStore.kt`
+- **Build & Identity:** `gradle/libs.versions.toml`, `app/build.gradle.kts`, `app/proguard-rules.pro`, `app/src/main/AndroidManifest.xml`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
+- **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`, `SettingsBackup.kt`, `JsonStore.kt`, `ViewStateStore.kt`
 - **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
-- **Templates & Interaction:** `TemplateLibrary.kt`, `ShapeRecognizer.kt`, `FlowTextController.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`
+- **Templates & Interaction:** `TemplateLibrary.kt`, `ShapeRecognizer.kt`, `CanvasState.kt`, `FlowTextController.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`
 - **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `ColorPicker.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
-- **Tools Model:** `ToolbarLayout.kt`
+- **Tools Model & Tests:** `ToolbarLayout.kt`, `ToolbarLayoutTest.kt`
 
 ---
 
@@ -277,10 +317,28 @@ git -c http.version=HTTP/1.1 push origin custom/main
 3. **Anchor Dirty-Page Invalidation:** Always invalidate `anchorSync.dirtyPages` inside `Editor.republishFlow(invalidate)` even when `invalidate == false`, and keep `flowStamp()` sensitive to `AnchorEngine.inlineBlocksStamp(doc)` (returning `0L` when empty).
 4. **Scaled Display Math Pending State:** In `FlowLayout.kt`, if a scaled display formula returns `MathSize.Pending`, `showState` MUST stay `MathShow.PENDING`.
 5. **PDF Color Precedence:** Manual per-note PDF filter sliders (`ViewOverrides`) take priority unless cleared by an explicit `setAllPagesColor` / `setCurrentPageColor` action; otherwise `page.resolvedPageColor(doc, globalPageColor)` drives PDF tinting/anti-inversion cleanly.
+6. **`ToolbarItem.TABS` Enum Ordering:** `TABS("tabs")` MUST remain appended at the end of `enum class ToolbarItem` (after `EXPORT`), with `TABS to HOME` in `INSERT_AFTER`, so legacy canvas layout migrations in `ToolbarLayoutTest` append `HOME` before slotting `TABS`.
+7. **Direct Document Switching (`Editor.prepareDocumentSwitch()`):** Always invoke `prepareDocumentSwitch()` before installing any new `.xnote`/`.pdf`/`.xcanvas` so outgoing edits flush, `canvasOpen` resets to `false`, open PDFs release, and `WindowRegistry.slots` clears BEFORE `SyncCoordinator.onNoteClosed` fires. Preserve unstripped filenames (`activeDocumentDisplayName` / `queryDisplayName`) in `openTabs` and `openDocumentAsync`.
+8. **Floating Window `GlWetPad` Safety:** The Floating Window MUST render through a plain Skia `CanvasView` / `AndroidRenderer` inside a non-focusable Compose `Popup` (`clippingEnabled = false`) and NEVER instantiate `GlWetPad` or `GLSurfaceView`, with isolated `cacheDir/floating_sessions/<uuid>/` cleanup.
+9. **Cloud Sync `anchors.json` Preservation:** `XnoteBundle.merge()` MUST include `anchors.json` in `docFingerprint()`, preserve unchanged or one-sided `anchors.json`, and refuse merge (`Reason.NOTE_SETTINGS` → safe conflict copy) on both-sided `anchors.json` edits or any shifted anchored page index.
 
 ---
 
-## 6. Roadmap / Open Ideas
+## 6. Cloud Sync — Google Drive OAuth & Keystore Setup Reference
+
+| Item | Exact Configuration |
+| :--- | :--- |
+| **Auth Mechanism** | Google Play Services `Identity.getAuthorizationClient()` + direct OkHttp Drive REST API v3 with scope `https://www.googleapis.com/auth/drive.file` (**no `google-services.json`, no hardcoded client secret, no redirect URI in repo**). |
+| **Google Cloud Project** | `Virtual Trying` — **Google Drive API** enabled; OAuth Consent Screen set to **External / Testing** mode with the user's Gmail under **Audience → Test users** (zero Google verification wait for personal use). |
+| **Public Android OAuth Client ID** | `388807860829-oi6loa3ilarv1g7uno8sl9grr3hme22a.apps.googleusercontent.com` *(local JSON backup kept outside git at `D:\DREAFTs\`; **NEVER commit** `client_secret_*.json` to the repo).* |
+| **Package + Keystore SHA-1 Binding** | Package **`com.xnotes.md.debug`** + SHA-1 **`CE:EA:52:BF:D2:6C:3D:B1:38:B0:B3:2C:94:18:FA:D6:C5:A4:AE:B7`** — matches **both** local `C:\Android\.android\debug.keystore` and GitHub Actions `DEBUG_KEYSTORE_BASE64` secret so local & CI debug APKs authorize automatically. *(Sponka's OAuth credentials cannot be reused because Play Services binds Android OAuth to `(packageName, SHA-1)`.)* |
+| **Release Build Note** | If a separate release keystore / `com.xnotes.md` build is added later, create a second **Android OAuth 2.0 Client ID** in `Virtual Trying` bound to `com.xnotes.md` + the release keystore SHA-1. |
+| **Google Drive Scope Behavior** | `drive.file` grants access **only** to folders and files created by XNotes MD itself — manually uploaded Drive web/app folders won't appear; create or choose the sync folder from inside XNotes MD. |
+| **Zero-OAuth / Alternative Providers** | **Nextcloud / Generic WebDAV** (server URL + username + app password; optional Generic WebDAV mode skipping Nextcloud OCS; HTTPS-only default; zero cloud console setup) and **Dropbox** (OAuth2 PKCE browser copy-paste flow with optional custom App Key). |
+
+---
+
+## 7. Roadmap / Open Ideas
 
 - [ ] **Release-Signed Build (`assembleRelease`)**: Dedicated release keystore + R8-shrunk `com.xnotes.md` build.
 - [ ] **Inline Image Alignment & Mode Toggle**: Left/Center/Right alignment + 1-tap Push-Text ↔ Overlay switch inside `SelectionMenu`.
@@ -289,7 +347,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ---
 
-## 7. Protocol for Future AI Sessions
+## 8. Protocol for Future AI Sessions
 
 After completing any new phase or notable fix on `custom/main`:
 1. Append a new `### Phase N — ...` entry under **Section 3** with commit hash, goal, root cause/fix, and exact files created/modified.

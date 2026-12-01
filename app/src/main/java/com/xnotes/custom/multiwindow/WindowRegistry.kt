@@ -76,6 +76,12 @@ class WindowSlotManager(val maxInstances: Int = MAX_INSTANCES) {
         else openDocuments[key] = docKey
     }
 
+    /** True if any live window/pane currently holds [docKey] open. */
+    fun isDocumentOpen(docKey: String?): Boolean = synchronized(lock) {
+        if (docKey.isNullOrEmpty()) return false
+        openDocuments.any { (_, v) -> v == docKey }
+    }
+
     /** True if any OTHER live window/pane currently holds [docKey] open. */
     fun isDocumentOpenElsewhere(windowToken: String, paneId: String, docKey: String?): Boolean = synchronized(lock) {
         if (docKey.isNullOrEmpty()) return false

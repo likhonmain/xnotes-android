@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- [FORK:floating] Split-screen & floating-window drop preview labels -->
+    <string name="split_drop_left">Split Left</string>
+    <string name="split_drop_right">Split Right</string>
+    <string name="split_drop_top">Split Top</string>
+    <string name="split_drop_bottom">Split Bottom</string>
+    <string name="split_drop_floating">Open Floating</string>
+
+    <!-- [FORK:floating] Floating document window chrome & actions -->
+    <string name="floating_untitled">Untitled</string>
+    <string name="floating_minimize">Minimize floating window</string>
+    <string name="floating_restore">Restore floating window</string>
+    <string name="floating_dock_split">Dock to split screen</string>
+    <string name="floating_fullscreen">Full screen</string>
+    <string name="floating_exit_fullscreen">Restore floating window</string>
+    <string name="floating_close">Close floating window</string>
+    <string name="floating_prev_page">Previous page</string>
+    <string name="floating_next_page">Next page</string>
+    <string name="floating_go_to_page">Go to page</string>
+    <string name="floating_fit_width">Fit to width</string>
+    <string name="floating_reset_view">Reset view</string>
+    <string name="floating_loading">Opening…</string>
+    <string name="floating_error_open">Could not open document</string>
+    <string name="floating_error_retry">Retry</string>
+    <string name="floating_drag_handle">Move floating window</string>
+    <string name="floating_resize_handle">Resize floating window</string>
+    <string name="floating_canvas_label">Canvas</string>
+</resources>

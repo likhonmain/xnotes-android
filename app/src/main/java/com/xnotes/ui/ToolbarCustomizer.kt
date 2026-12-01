@@ -45,6 +45,8 @@ import com.xnotes.R
 import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.core.tools.ToolbarSection
+// [FORK:tabs] Self-contained Tabs toolbar icon
+import com.xnotes.custom.tabs.TabIcons
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
@@ -461,4 +463,6 @@ private fun itemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.COLORS -> XnotesIcons.more
     // [FORK:export] Selective export toolbar chip icon
     ToolbarItem.EXPORT -> XnotesIcons.exportDoc
+    // [FORK:tabs] Tab bar show/hide toolbar chip icon
+    ToolbarItem.TABS -> TabIcons.tabs
 }

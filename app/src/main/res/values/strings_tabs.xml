@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- [FORK:tabs] Tab bar & customizable toolbar toggle strings -->
+    <string name="toolbar_tabs">Tabs</string>
+    <string name="tabs_toggle_show">Show tab bar</string>
+    <string name="tabs_toggle_hide">Hide tab bar</string>
+    <string name="tabs_all_tabs">All tabs</string>
+    <string name="tabs_open_note">Open note…</string>
+    <string name="tabs_close_tab">Close tab</string>
+    <string name="tabs_close_all">Close all tabs</string>
+    <string name="tabs_close_split">Close split screen</string>
+    <string name="tabs_open_in_split">Open in split screen</string>
+    <string name="tabs_open_in_floating">Open in floating window</string>
+    <string name="tabs_swap_sides">Swap split sides</string>
+    <string name="tabs_unsplit_tab">Unsplit tab</string>
+    <string name="tabs_move_to_first">Move to first</string>
+    <string name="tabs_options">Tab options</string>
+    <string name="tabs_colour_code">Colour code</string>
+    <string name="tabs_clear_colour">Clear colour</string>
+    <string name="tabs_empty_hint">No open tabs</string>
+    <string name="tabs_drag_to_split_hint">Drop to split or float</string>
+    <string name="tabs_count_overflow">More than 99 tabs</string>
+</resources>

@@ -108,6 +108,8 @@ val ToolbarItem.labelRes: Int
         ToolbarItem.COLORS -> R.string.toolbar_colours
         // [FORK:export] Selective export toolbar chip label
         ToolbarItem.EXPORT -> R.string.export_selectively_short
+        // [FORK:tabs] Tab bar show/hide toolbar chip label
+        ToolbarItem.TABS -> R.string.toolbar_tabs
     }
 
 @get:StringRes

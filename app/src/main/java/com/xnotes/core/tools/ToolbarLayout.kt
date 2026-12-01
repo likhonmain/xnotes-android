@@ -41,7 +41,9 @@ enum class ToolbarItem(val id: String) {
     /** Notes only: opens and closes room on a page. Last, so a stored bar missing older items too still gets it right after the lasso. */
     INSERT_SPACE("insert_space"),
     // [FORK:export] Customizable selective export (PDF / Image) button for both notes and canvases
-    EXPORT("export");
+    EXPORT("export"),
+    // [FORK:tabs] Customizable show/hide Tab Bar toggle (kept last for legacy migration order)
+    TABS("tabs");
 
     companion object {
         fun fromId(id: String?): ToolbarItem? = entries.firstOrNull { it.id == id }
@@ -147,6 +149,8 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
             ToolbarItem.MARKUP to ToolbarItem.TEXT_BOX,
             // [FORK:export] Slot selective export beside Insert in stored layouts
             ToolbarItem.EXPORT to ToolbarItem.IMAGE,
+            // [FORK:tabs] Slot Tabs toggle right after Home in stored layouts
+            ToolbarItem.TABS to ToolbarItem.HOME,
         )
 
         /**
@@ -155,7 +159,8 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
          * outside a layout's set is dropped on load rather than drawn as a dead chip.
          */
         val CANVAS_ITEMS: Set<ToolbarItem> = setOf(
-            ToolbarItem.HOME, ToolbarItem.TITLE,
+            // [FORK:tabs] Include Tabs toggle on canvas toolbars too
+            ToolbarItem.HOME, ToolbarItem.TABS, ToolbarItem.TITLE,
             ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
             ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.WAND,
@@ -169,7 +174,8 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
 
         /** The note bar as it ships; the gear after it is always on the bar, not part of the layout. */
         val DEFAULT: ToolbarLayout = of(
-            listOf(ToolbarItem.HOME, ToolbarItem.TITLE),
+            // [FORK:tabs] Place Tabs toggle right after Home by default
+            listOf(ToolbarItem.HOME, ToolbarItem.TABS, ToolbarItem.TITLE),
             listOf(ToolbarItem.SIDEBAR),
             listOf(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
@@ -185,7 +191,8 @@ data class ToolbarLayout(val sections: List<ToolbarSection>) {
 
         /** Mirrors the hardcoded canvas bar (see InfiniteToolbar.kt). */
         val CANVAS_DEFAULT: ToolbarLayout = of(
-            listOf(ToolbarItem.HOME, ToolbarItem.TITLE),
+            // [FORK:tabs] Place Tabs toggle right after Home on canvas bar too
+            listOf(ToolbarItem.HOME, ToolbarItem.TABS, ToolbarItem.TITLE),
             listOf(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
                 ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,

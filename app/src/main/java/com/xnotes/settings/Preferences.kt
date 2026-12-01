@@ -97,6 +97,8 @@ data class Preferences(
     val autoPasteMarkdown: Boolean = true,
     // [FORK:anchor] Automatically anchor pen strokes & images to nearby flowing text
     val anchorAnnotationsToText: Boolean = true,
+    // [FORK:tabs] Whether the top horizontal tab bar is shown (hidden by default for zero top space)
+    val tabBarVisible: Boolean = false,
     /** Layouts the explorer header's switcher offers, in switcher order. */
     val switcherLayouts: List<ExplorerLayout> = ExplorerLayout.entries,
     val sidebarRecent: Boolean = true,
@@ -190,9 +192,10 @@ data class Preferences(
             lastCodeLanguage.takeIf { it.isNotEmpty() }?.let { put("last_code_language", it) }
             put("markdown_input", markdownInput)
             put("slash_commands", slashCommands)
-            // [FORK:markdown][FORK:anchor] Persist custom fork preferences
+            // [FORK:markdown][FORK:anchor][FORK:tabs] Persist custom fork preferences
             put("auto_paste_markdown", autoPasteMarkdown)
             put("anchor_annotations_to_text", anchorAnnotationsToText)
+            put("tab_bar_visible", tabBarVisible)
         }
         .put("switcher_layouts", org.json.JSONArray().apply { switcherLayouts.forEach { put(it.id) } })
         .put("sidebar_recent", sidebarRecent)
@@ -317,9 +320,10 @@ data class Preferences(
                 lastCodeLanguage = o.optString("last_code_language").lowercase().trim(),
                 markdownInput = o.optBoolean("markdown_input", true),
                 slashCommands = o.optBoolean("slash_commands", true),
-                // [FORK:markdown][FORK:anchor] Load custom fork preferences
+                // [FORK:markdown][FORK:anchor][FORK:tabs] Load custom fork preferences
                 autoPasteMarkdown = o.optBoolean("auto_paste_markdown", true),
                 anchorAnnotationsToText = o.optBoolean("anchor_annotations_to_text", true),
+                tabBarVisible = o.optBoolean("tab_bar_visible", false),
                 switcherLayouts = o.optJSONArray("switcher_layouts")?.let { a ->
                     (0 until a.length()).mapNotNull { ExplorerLayout.fromId(a.optString(it)) }.distinct()
                 } ?: ExplorerLayout.entries,
