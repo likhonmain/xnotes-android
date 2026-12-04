@@ -12,17 +12,34 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /**
+ * Live visual attributes of the currently selected pen tool, ready to apply to a selected shape
+ * or configure Hold-to-Shape defaults.
+ */
+data class ActivePenStyle(
+    val color: Rgba,
+    val shapeWidth: Double,
+    val neon: Boolean,
+    val neonStrength: Double,
+    val dashed: Boolean = false,
+    val dashLength: Double = 10.0,
+    val dashGap: Double = 8.0,
+)
+
+/**
  * Persistent default style applied to freehand strokes snapped via hold-to-shape.
  *
  * When [enabled] is false (factory default), hold-to-shape follows the active pen's colour, width,
  * dash, and neon settings plus [ShapeConfig.fillFor]. When the user taps "Make default" in the
  * Change style popup on any shape, [enabled] turns true and every future hold-to-shape figure uses
- * this saved style automatically.
+ * this saved style automatically. When [followPenStyle] is true, outline colour, width, neon, and
+ * neon intensity dynamically follow the currently selected pen while keeping any fill/dash choices.
  */
 data class HoldShapeStyle(
     val enabled: Boolean = false,
     /** When true (and [enabled]), outline colour still follows the pen colour drawn with while width/fill/dash/neon use these defaults. */
     val followPenColor: Boolean = false,
+    /** When true (and [enabled]), colour, width, neon on/off, and neon intensity all follow the active pen dynamically. */
+    val followPenStyle: Boolean = false,
     val strokeColor: Rgba = Rgba(211, 47, 47, 255),
     val strokeWidth: Double = 3.0,
     val fill: Boolean = false,
@@ -61,7 +78,13 @@ data class HoldShapeStyle(
                 dashGap = penDashGap,
             )
         }
-        val outline = if (followPenColor) penColor else strokeColor
+        val outline = if (followPenStyle || followPenColor) penColor else strokeColor
+        val resolvedWidth = if (followPenStyle) penShapeWidth.coerceIn(1.0, 80.0) else strokeWidth.coerceIn(1.0, 80.0)
+        val resolvedNeon = if (followPenStyle) penNeon else neon
+        val resolvedNeonStrength = (if (followPenStyle) penNeonStrength else neonStrength).coerceIn(0.0, 1.0)
+        val resolvedDashed = if (followPenStyle) (dashed || penDashed) else dashed
+        val resolvedDashLength = (if (followPenStyle && penDashed && !dashed) penDashLength else dashLength).coerceIn(2.0, 40.0)
+        val resolvedDashGap = (if (followPenStyle && penDashed && !dashed) penDashGap else dashGap).coerceIn(2.0, 40.0)
         val resolvedFill = if (fill && kind.isClosed) {
             (fillColor ?: outline).scaleAlpha(fillAlpha.coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX))
         } else {
@@ -69,19 +92,20 @@ data class HoldShapeStyle(
         }
         return ResolvedShapeStyle(
             color = outline,
-            width = strokeWidth.coerceIn(1.0, 80.0),
+            width = resolvedWidth,
             fill = resolvedFill,
-            neon = neon,
-            neonStrength = neonStrength.coerceIn(0.0, 1.0),
-            dashed = dashed,
-            dashLength = dashLength.coerceIn(2.0, 40.0),
-            dashGap = dashGap.coerceIn(2.0, 40.0),
+            neon = resolvedNeon,
+            neonStrength = resolvedNeonStrength,
+            dashed = resolvedDashed,
+            dashLength = resolvedDashLength,
+            dashGap = resolvedDashGap,
         )
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("enabled", enabled)
         put("follow_pen_color", followPenColor)
+        if (followPenStyle) put("follow_pen_style", true)
         put("stroke_color", rgbaArr(strokeColor))
         put("stroke_width", strokeWidth)
         put("fill", fill)
@@ -97,10 +121,15 @@ data class HoldShapeStyle(
     companion object {
         val DEFAULT = HoldShapeStyle()
 
-        fun fromSnapshot(snap: ShapeStyleSnapshot, followPenColor: Boolean = false): HoldShapeStyle =
+        fun fromSnapshot(
+            snap: ShapeStyleSnapshot,
+            followPenColor: Boolean = false,
+            followPenStyle: Boolean = false,
+        ): HoldShapeStyle =
             HoldShapeStyle(
                 enabled = true,
-                followPenColor = followPenColor,
+                followPenColor = followPenColor || followPenStyle,
+                followPenStyle = followPenStyle,
                 strokeColor = snap.strokeColor.copy(a = 255),
                 strokeWidth = snap.strokeWidth.coerceIn(1.0, 80.0),
                 fill = snap.fill,
@@ -115,9 +144,11 @@ data class HoldShapeStyle(
 
         fun fromJson(o: JSONObject?): HoldShapeStyle {
             if (o == null) return DEFAULT
+            val followStyle = o.optBoolean("follow_pen_style", false)
             return HoldShapeStyle(
                 enabled = o.optBoolean("enabled", false),
-                followPenColor = o.optBoolean("follow_pen_color", false),
+                followPenColor = o.optBoolean("follow_pen_color", false) || followStyle,
+                followPenStyle = followStyle,
                 strokeColor = parseRgba(o.optJSONArray("stroke_color")) ?: DEFAULT.strokeColor,
                 strokeWidth = o.optDouble("stroke_width", DEFAULT.strokeWidth).coerceIn(1.0, 80.0),
                 fill = o.optBoolean("fill", false),

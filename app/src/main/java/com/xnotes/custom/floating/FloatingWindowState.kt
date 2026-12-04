@@ -403,7 +403,11 @@ class FloatingWindowController(
             isFullscreen = false
             return
         }
-        if (fullscreen) {
+        val target = fullscreen
+        if (target == isFullscreen && (!target || !isMinimized)) return
+        // Capture current viewport content anchor before the Popup swaps between card and fullscreen.
+        (session as? FloatingDocumentSession.Paged)?.prepareViewportTransition()
+        if (target) {
             isMinimized = false
             isFullscreen = true
         } else {
@@ -423,6 +427,9 @@ class FloatingWindowController(
             return
         }
         if (minimized) {
+            if (isFullscreen) {
+                (session as? FloatingDocumentSession.Paged)?.prepareViewportTransition()
+            }
             isFullscreen = false
             if (!hasPillPosition) {
                 pillXPx = rect.xPx

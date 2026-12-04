@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,8 +93,10 @@ import kotlin.math.roundToInt
  *   floating card pass straight through to the main note with zero latency, and allows smooth
  *   partial off-edge positioning matching [clampRect] (`y >= 0`, `>= 72dp` header always visible)
  *   without WindowManager dead-drag hysteresis.
- * - Uses a single `movableContentOf` viewer instance so toggling Floating Card ↔ Full-Screen
- *   preserves exact `CanvasState` zoom, scroll, and page (or `.xcanvas` camera) without reloading.
+ * - Floating Card and Full-Screen each host a freshly window-attached [FloatingCanvasViewer]
+ *   bound to the exact same [FloatingDocumentSession] (preserving `CanvasState` zoom, scroll,
+ *   page, PDF source, and `.xcanvas` camera without reloading, while avoiding cross-Popup
+ *   `AndroidView` reparenting / `cacheExecutor` shutdown glitches).
  * - Drag and resize handles read hardware display-space `MotionEvent.rawX` / `rawY` directly
  *   via a native transparent touch [View] and compute geometry from a gesture-start rect snapshot,
  *   so moving or resizing the `Popup` window never oscillates or suffers WindowManager IPC lag.
@@ -159,23 +160,6 @@ fun FloatingWindowOverlay(
 
     var goToPageOpen by remember(controller.uri) { mutableStateOf(false) }
 
-    // Single preserved viewer slot shared between Floating Card and Tool-Free Fullscreen Mode.
-    val viewerContent = remember(controller) {
-        movableContentOf { onContentTap: () -> Unit ->
-            FloatingCanvasViewer(
-                session = controller.session,
-                isLoading = controller.isLoading,
-                errorMessage = controller.errorMessage,
-                onViewTelemetry = { page, count, zoom ->
-                    controller.updateViewTelemetry(page, count, zoom)
-                },
-                onContentTap = onContentTap,
-                onRetry = { controller.retry() },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-
     // Non-intercepting measurement host tracking live workspace bounds (handles rotation & multi-window).
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val viewportW = constraints.maxWidth.toFloat()
@@ -194,9 +178,10 @@ fun FloatingWindowOverlay(
             controller.isFullscreen -> {
                 FullscreenFloatingPopup(
                     controller = controller,
+                    viewportW = viewportW,
+                    viewportH = viewportH,
                     goToPageOpen = goToPageOpen,
                     onOpenGoToPage = { goToPageOpen = true },
-                    viewerContent = viewerContent,
                 )
             }
 
@@ -220,7 +205,6 @@ fun FloatingWindowOverlay(
                         controller.close()
                         if (u != null) latestOnDockToSplit(u, t)
                     },
-                    viewerContent = viewerContent,
                 )
             }
         }
@@ -247,7 +231,6 @@ private fun FloatingCardPopup(
     viewportH: Float,
     onOpenGoToPage: () -> Unit,
     onDockToSplit: () -> Unit,
-    viewerContent: @Composable (onContentTap: () -> Unit) -> Unit,
 ) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
@@ -318,7 +301,17 @@ private fun FloatingCardPopup(
                         .fillMaxWidth()
                         .clipToBounds(),
                 ) {
-                    viewerContent {}
+                    FloatingCanvasViewer(
+                        session = controller.session,
+                        isLoading = controller.isLoading,
+                        errorMessage = controller.errorMessage,
+                        onViewTelemetry = { page, count, zoom ->
+                            controller.updateViewTelemetry(page, count, zoom)
+                        },
+                        onContentTap = {},
+                        onRetry = { controller.retry() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
 
@@ -748,11 +741,13 @@ private fun MinimizedFloatingPillPopup(
 @Composable
 private fun FullscreenFloatingPopup(
     controller: FloatingWindowController,
+    viewportW: Float,
+    viewportH: Float,
     goToPageOpen: Boolean,
     onOpenGoToPage: () -> Unit,
-    viewerContent: @Composable (onContentTap: () -> Unit) -> Unit,
 ) {
     val palette = LocalPalette.current
+    val density = LocalDensity.current
     val tabularStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
 
     // Brief initial HUD hint when entering fullscreen so Restore/Close are immediately discoverable.
@@ -766,6 +761,15 @@ private fun FullscreenFloatingPopup(
         }
     }
 
+    val sizeModifier = if (viewportW > 0f && viewportH > 0f) {
+        Modifier.size(
+            width = with(density) { viewportW.toDp() },
+            height = with(density) { viewportH.toDp() },
+        )
+    } else {
+        Modifier.fillMaxSize()
+    }
+
     Popup(
         popupPositionProvider = FullscreenPositionProvider,
         onDismissRequest = { controller.setFullscreen(false) },
@@ -777,16 +781,25 @@ private fun FullscreenFloatingPopup(
         ),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = sizeModifier
                 .background(palette.bg.toComposeColor()),
         ) {
-            // Unobstructed full-bleed document viewer.
-            viewerContent {
-                val nextVisible = !hudVisible
-                hudVisible = nextVisible
-                if (nextVisible) hudTimerBump++
-            }
+            // Unobstructed full-bleed document viewer attached cleanly to this Popup window.
+            FloatingCanvasViewer(
+                session = controller.session,
+                isLoading = controller.isLoading,
+                errorMessage = controller.errorMessage,
+                onViewTelemetry = { page, count, zoom ->
+                    controller.updateViewTelemetry(page, count, zoom)
+                },
+                onContentTap = {
+                    val nextVisible = !hudVisible
+                    hudVisible = nextVisible
+                    if (nextVisible) hudTimerBump++
+                },
+                onRetry = { controller.retry() },
+                modifier = Modifier.fillMaxSize(),
+            )
 
             // Subtle tap-to-reveal top-right HUD pill with ONLY Restore Floating + Close.
             AnimatedVisibility(
@@ -1109,7 +1122,7 @@ private object FullscreenPositionProvider : PopupPositionProvider {
         windowSize: IntSize,
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
-    ): IntOffset = IntOffset.Zero
+    ): IntOffset = IntOffset(anchorBounds.left, anchorBounds.top)
 }
 
 private const val HEADER_HEIGHT_DP = 36

@@ -941,9 +941,11 @@
     <!-- [FORK:shapes] Hold-to-shape style defaults & Change style scope options -->
     <string name="shape_style_apply_this">Apply to this</string>
     <string name="shape_style_make_default">Make default</string>
+    <string name="shape_style_match_pen">Match current pen</string>
     <string name="shape_style_follow_pen_color">Follow pen colour</string>
     <string name="shape_style_reset_default">Reset</string>
     <string name="shape_style_default_hint">Custom default active for hold-to-shape</string>
+    <string name="shape_style_default_pen_hint">Hold-to-shape matches current pen style</string>
 
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>

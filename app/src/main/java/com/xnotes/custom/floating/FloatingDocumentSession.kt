@@ -167,6 +167,29 @@ sealed class FloatingDocumentSession : Closeable {
             }
         }
 
+        /**
+         * Snapshots the current content-space viewport center and fit-width state into
+         * [CanvasState.pendingInitialView] before transitioning between Floating Card and
+         * Full-Screen Popups, so the newly attached `CanvasView` lands on the exact same reading
+         * spot with appropriate width fitting and zero stale sharp-viewport overlay.
+         */
+        fun prepareViewportTransition() {
+            if (closed.get() || !state.didInitialFit || state.viewportW <= 0 || state.viewportH <= 0) return
+            val centerContent = state.viewportToContent(state.clearCenter())
+            state.clearSharpViewport()
+            state.pendingInitialView = InitialView.Restore(
+                zoom = state.zoom,
+                scrollX = state.scrollX,
+                scrollY = state.scrollY,
+                centerContentX = centerContent.x,
+                centerContentY = centerContent.y,
+                wasFitWidth = state.fitWidthActive,
+                savedViewportW = state.viewportW,
+            )
+            state.didInitialFit = false
+            saveViewStateNow()
+        }
+
         private val mathListener: MathRendering.Listener? = if (!document.flow.isEmpty) {
             MathRendering.Listener { sized, _ ->
                 if (closed.get()) return@Listener
@@ -472,10 +495,28 @@ sealed class FloatingDocumentSession : Closeable {
     }
 
     companion object {
-        private const val FLOATING_CACHE_CAP_BYTES = 24L * 1024L * 1024L
-        private const val FLOATING_CACHE_FLOOR_BYTES = 8L * 1024L * 1024L
+        private const val FLOATING_CACHE_CAP_BYTES = 160L * 1024L * 1024L
+        private const val FLOATING_CACHE_DEFAULT_BYTES = 24L * 1024L * 1024L
+        private const val FLOATING_CACHE_FLOOR_BYTES = 16L * 1024L * 1024L
+        private const val FLOATING_CACHE_SCREENS = 8L
         private const val SESSIONS_SUBDIR = "floating_sessions"
         private const val VIEW_SAVE_DEBOUNCE_MS = 400L
+
+        /**
+         * Dynamically sizes the floating viewer's page-cache budget to its live viewport:
+         * compact while docked as a small floating card (~16–32 MB), and spacious when expanded
+         * to Full-Screen (~96–160 MB on high-res tablets) so adjacent screens stay pre-cached
+         * instead of thrashing PDFium on every scroll frame.
+         */
+        internal fun computeCacheBudget(viewportW: Int, viewportH: Int, deviceRamBytes: Long): Long {
+            val ramCeiling = CacheBudget.ceiling(deviceRamBytes)
+            val upper = minOf(FLOATING_CACHE_CAP_BYTES, ramCeiling).coerceAtLeast(FLOATING_CACHE_FLOOR_BYTES)
+            if (viewportW <= 0 || viewportH <= 0) {
+                return FLOATING_CACHE_DEFAULT_BYTES.coerceIn(FLOATING_CACHE_FLOOR_BYTES, upper)
+            }
+            val needed = FLOATING_CACHE_SCREENS * 4L * viewportW.toLong() * viewportH.toLong()
+            return needed.coerceIn(FLOATING_CACHE_FLOOR_BYTES, upper)
+        }
 
         /**
          * Loads a `.pdf`, `.xnote`, or `.xcanvas` at [uri] off the main thread (`Dispatchers.IO`)
@@ -572,20 +613,21 @@ sealed class FloatingDocumentSession : Closeable {
                     ?: config.palette.paper
                 textMeasurer.autoTextColor = { AiMarkdownNormalizer.contrastInkForPaper(effectivePaper) }
 
+                val totalRam = DeviceMemory.total(appContext)
                 val savedView = ViewStateStore.shared(appContext).get(PdfExports.keyOf(uri))
                 val state = CanvasState(doc, AndroidSurfaceFactory(), config.palette).apply {
                     readOnly = true
                     pageColorOverride = config.globalPageColor
                     pageBorders = config.pageBorders
-                    renderScale = config.devicePixelRatio.coerceIn(1.0, 2.5)
+                    // Viewport dimensions are already in physical device pixels; keep renderScale = 1.0
+                    // matching Editor.kt (multiplying by display density quadrupled bitmap pixel count
+                    // and caused severe PDFium rasterization stalls in Full-Screen mode).
+                    renderScale = 1.0
                     viewingMode = config.viewSettings.mode
                     verticalScroll = config.viewSettings.verticalScroll
                     freeMovement = config.viewSettings.freeMovement
                     rotationDeg = ViewSettings.normalizeRotation(config.viewSettings.rotation)
-                    val maxBudget = CacheBudget.ceiling(DeviceMemory.total(appContext))
-                    val quarterBudget = (maxBudget / 4L).coerceAtLeast(FLOATING_CACHE_FLOOR_BYTES)
-                    val cappedBudget = minOf(FLOATING_CACHE_CAP_BYTES, quarterBudget)
-                    cacheLimit = { cappedBudget }
+                    cacheLimit = { computeCacheBudget(viewportW, viewportH, totalRam) }
                     relayout()
                     pendingInitialView = if (savedView != null && savedView.zoom > 0.0) {
                         InitialView.Restore(

@@ -42,22 +42,23 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ## 2. Current Snapshot
 
-- **Last Code Commit:** Phase 13 — Toggleable Tab Bar with Animated Gap-Opening Reorder, Drag-Tab-to-Split, In-App Floating Window (Tool-Free Fullscreen), Universal View-State Persistence, and Multi-Provider Cloud Sync (Google Drive, Nextcloud / Generic WebDAV, Dropbox) (2026-12-02).
-- **Completed Phases:** Phases 1–13 + CI Auto-Release.
-- **Test Status:** **1,642 / 1,642** unit tests passing (`testDebugUnitTest` across `custom.*` [103], `core.tools.*`, `canvas.*`, `platform.*`, `format.*`, `core.model.*`, `core.text.*`, `settings.*` — exit 0, 0 failed, 0 skipped).
+- **Last Code Commit:** Phase 14 — Floating Window Full-Screen Scroll/Lag Fix, Lasso Selection Rotate Slider (`0°–360°`), Side Panel Whole-Page PDF/Image Insertion (Beginning / After Page / End), and Hold-to-Draw Change Style "Match Current Pen" (`Apply to this` / `Make default`) (2026-12-04).
+- **Completed Phases:** Phases 1–14 + CI Auto-Release.
+- **Test Status:** **1,940 / 1,940** unit tests passing (`testDebugUnitTest` across `custom.*` [110], `canvas.*`, `format.*`, `core.model.*`, `core.text.*`, `settings.*`, `core.tools.*`, `core.infinite.*` — exit 0, 0 failed, 0 skipped).
 - **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, exit 0).
 - **Custom Isolated Packages:**
   - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog, proportional font scaler (`FlowFontScaler.kt`), floating customizable text style presets (`TextStylePreset.kt`, `TextPresetsBar.kt`)
   - `com.xnotes.custom.ui` — Notewise-style floating page-number pill & "Go to page" jump dialog (`FloatingPageIndicator.kt`), WCAG contrast-adaptive swatch rings & outer halo glow (`SwatchContrast.kt`)
-  - `com.xnotes.custom.shapes` — Persistent hold-to-shape default style (`HoldShapeStyle.kt`) + extended curve/closed-shape fitter for parabolas, sine/cosine waves, multi-bend curves, lap trimming, moment-based circles/ellipses, and soft-corner boxes (`CurveShapeFitter.kt`)
+  - `com.xnotes.custom.shapes` — Persistent hold-to-shape default style (`HoldShapeStyle.kt`, including live `ActivePenStyle` & `followPenStyle`) + extended curve/closed-shape fitter for parabolas, sine/cosine waves, multi-bend curves, lap trimming, moment-based circles/ellipses, and soft-corner boxes (`CurveShapeFitter.kt`)
+  - `com.xnotes.custom.pdfinsert` — Whole-page PDF & image insertion placement math (`PageInsertPlacement.kt`), EXIF-aware lossless/downsampled image-to-PDF builder (`ImagePagePdfBuilder.kt`), and Side Panel insert modal (`InsertPagesDialog.kt`)
   - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
   - `com.xnotes.custom.export` — Page-range parser/formatter (`PageRangeParser.kt`) & Selective Export modal dialog (`SelectiveExportDialog.kt`)
   - `com.xnotes.custom.multiwindow` — Multi-instance slot manager, hard cap of 10 windows, open-document conflict guard & launcher (`WindowRegistry.kt`)
   - `com.xnotes.custom.tabs` — Toggleable top horizontal `TabBar` (default hidden / 0 dp space), `OpenTab` / `TabSlot` models, pure immutable `TabManager` (single & paired split tabs, recent seeding, colour codes, per-tab reading state), spring-animated gap-opening reorder (`TabReorderMath`) with edge auto-scroll & drag-down-outside hooks, self-contained `TabIcons`
-  - `com.xnotes.custom.floating` — Movable/resizable in-app Floating Document Window (`FloatingWindowOverlay`, `FloatingWindowState`, `FloatingCanvasViewer`), isolated read-only multi-reader `FloatingDocumentSession` (plain Skia `CanvasView` / `AndroidRenderer` — zero `GlWetPad`/`GLSurfaceView`), minimized pill, 1-tap Dock to Split, 100% tool-free Full-Screen viewing mode (`movableContentOf` state preservation + auto-hiding exit HUD + Back restore), and `SplitDropOverlay` (Left/Top, Right/Bottom, centered Floating drop pocket)
+  - `com.xnotes.custom.floating` — Movable/resizable in-app Floating Document Window (`FloatingWindowOverlay`, `FloatingWindowState`, `FloatingCanvasViewer`), isolated read-only multi-reader `FloatingDocumentSession` (plain Skia `CanvasView` / `AndroidRenderer` with viewport-adaptive cache budget & `renderScale = 1.0` — zero `GlWetPad`/`GLSurfaceView`), minimized pill, 1-tap Dock to Split, 100% tool-free Full-Screen viewing mode (clean per-Popup `CanvasView` attachment + `prepareViewportTransition()` + auto-hiding exit HUD + Back restore), and `SplitDropOverlay` (Left/Top, Right/Bottom, centered Floating drop pocket)
   - `com.xnotes.custom.sync` — Multi-provider two-way Cloud Sync (`GoogleDriveService` via Play Services `AuthorizationClient` + `drive.file`, `NextcloudService` with Nextcloud OCS + Generic WebDAV fallback, `DropboxService` via OAuth2 PKCE), `SyncEngine` + `SyncManager` + `SyncWorker` (`dataSync` FGS) + `SyncCoordinator`, AndroidKeyStore AES-256-GCM `SecureBlob`, SAF `LocalNoteStore` with crash-safe `.synctmp`/`.syncold` swap recovery, 3-way page-level `.xnote` merge (`XnoteBundle`, `PageMerge`) with `anchors.json` preservation & page-shift protection, `SidecarMerge`, conflict-copy records, and Compose UI (`SyncPreferencesSection`, `SyncStatusRow`, `SyncRailButton`, `SyncProgressStrip`, `SyncConflictCopyDialog`)
-- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`, `// [FORK:ui]`, `// [FORK:shapes]`, `// [FORK:tabs]`, `// [FORK:floating]`, `// [FORK:sync]`.
+- **Upstream Fork Markers:** `// [FORK:identity]`, `// [FORK:markdown]`, `// [FORK:anchor]`, `// [FORK:pagecolor]`, `// [FORK:export]`, `// [FORK:multiwindow]`, `// [FORK:ui]`, `// [FORK:shapes]`, `// [FORK:tabs]`, `// [FORK:floating]`, `// [FORK:sync]`, `// [FORK:pdfinsert]`.
 - **Prepared Upstream PR Branches (pushed to `origin`, NOT submitted yet — awaiting user confirmation):**
   - `fix/inline-math-and-flow-layout` (3 commits off `master`: `151038f`, `fb63c60`, `ac3aa85`)
   - `fix/paper-color-theme-and-canvas-reset` (2 commits off `master`: `d6d25aa`, `22b09c4`)
@@ -237,6 +238,25 @@ git -c http.version=HTTP/1.1 push origin custom/main
   - **Notification-Only Sync Status & Dedicated Backstage Cloud Sync Section (`EditorActivity.kt`, `SyncNotifications.kt`, `SyncPreferencesSection.kt`, `SyncStatusRow.kt`, `Backstage.kt`, `PreferencesPane.kt`):** Removed `SyncProgressStrip` from the top of the note-taking screen (sync progress appears cleanly in immediate Android notifications with `FOREGROUND_SERVICE_IMMEDIATE` + permission request on Sync Now) and moved Cloud Sync out of `PreferencesPane` into its own dedicated `BackstageView.SYNC` (`SyncBackstagePane`) destination accessible from the sidebar and rail so Preferences stays clean.
   - **Final Verification:** **1,642 / 1,642** unit tests passing (`testDebugUnitTest` exit 0, 103 custom tests) + `assembleDebug` passing (exit 0).
 
+### Phase 14 — Floating Full-Screen Scroll Fix, Selection Rotate Slider (0°–360°), Side Panel PDF/Image Page Insertion & Hold-to-Draw Current-Pen Matching
+- **Date:** `2026-12-04`
+- **Goal:** Fix severe lag and frozen scrolling when expanding the in-app Floating Window to Full-Screen; add a direct **Rotate** button with a live `0°–360°` slider to the Lasso selection floating bar; add whole-page PDF & image insertion (at beginning, after a specific page, or at end) from the Side Panel; and add a **Match current pen** option inside **Change style** for Hold-to-Draw shapes supporting both **Apply to this** and **Make default**.
+- **Root Causes Diagnosed & Fixed / Features Built:**
+  1. **Floating Window → Full-Screen Lag & Scroll Freeze (`FloatingDocumentSession.kt`, `FloatingWindowState.kt`, `FloatingWindowOverlay.kt`, `FloatingCanvasViewer.kt`, `FloatingWindowStateTest.kt`):**
+     - Removed `movableContentOf` reparenting of `AndroidView(CanvasView)` across separate `Popup` windows (`FloatingCardPopup` ↔ `FullscreenFloatingPopup`), which caused `CanvasView.onDetachedFromWindow()` to shut down `cacheExecutor` and force synchronous UI-thread PDFium rasterization. Each Popup now mounts a cleanly window-attached `FloatingCanvasViewer` bound to the preserved `controller.session`, with `Paged.prepareViewportTransition()` snapshotting the exact reading spot and clearing stale sharp viewports across transitions.
+     - Fixed `renderScale = 1.0` (viewport dimensions are already physical pixels; multiplying by `devicePixelRatio` previously quadrupled Full-Screen bitmaps to 5,120px wide) and replaced the fixed 24 MB cache cap with viewport-adaptive `computeCacheBudget(viewportW, viewportH, deviceRamBytes)` (16–32 MB compact card → up to 160 MB / `CacheBudget.ceiling` full-screen).
+     - Sized `FullscreenFloatingPopup` explicitly from `(viewportW, viewportH)` anchored to `(anchorBounds.left, anchorBounds.top)`, deduplicated `warmLinks`/telemetry updates in `reportView`, identity-checked `onRequestRender` cleanup, and removed unconditional `view.requestRender()` from `AndroidView.update`.
+  2. **Lasso Selection Rotate Button & Live 0°–360° Slider (`CanvasMenus.kt`, `InteractionController.kt`, `CanvasSelection.kt`, `Editor.kt`, `InfiniteEditor.kt`, `SelectionRotateTest.kt`):**
+     - Added a direct **Rotate** action (`XnotesIcons.rotateRight`) on the Lasso floating `SelectionMenu` (alongside Delete, Cut, Copy, Arrange, Duplicate) opening `SelectionRotatePopup` with a live `0°–360°` slider (`steps = 359`, `"%d°"` readout) plus `0°`, `90°`, `180°`, `270°` quick-snap chips.
+     - Works across both paged notes (`InteractionController` with `RotateSession`, `TransformItems` + `GlueFollow` + `reassignSelectionPages()` + `onItemsPlaced` anchor rebinding) and infinite canvases (`InfiniteEditor` + `CanvasSelection.rotateLiveBy`, holding `selectionMenuRect` steady during drag). Tracks explicit `lastDeltaDeg` so dragging out and returning to `0°` pushes no empty undo entry; non-rotatable `TextItem`-only selections are safely guarded.
+  3. **Side Panel Whole-Page PDF & Image Insertion (`com.xnotes.custom.pdfinsert/{PageInsertPlacement,ImagePagePdfBuilder,InsertPagesDialog}.kt`, `res/values/strings_pdfinsert.xml`, `SidePanel.kt`, `Editor.kt`, `EditorActivity.kt`, `PageInsertMathTest.kt`):**
+     - Added a prominent **`+ Add PDF / Image`** pill button at the top of the Side Panel `Pages` tab (matching `+ Add bookmark` in `Bookmarks`) opening `InsertPagesDialog` to choose **PDF** (all pages) or **Image** (single or multi-pick as whole pages) and exact placement (**At beginning**, **After page [1..N]** stepper/input, or **At end**), plus an **`Insert image page`** shortcut in each page thumbnail's `⋮` menu.
+     - Converts picked images via `ImagePagePdfBuilder` (EXIF orientation, lossless JPEG pass-through when upright & within 3200px cap, downsampled lossless/high-quality PdfBox embedding otherwise, matching surrounding page width without stretching/cropping) and joins onto `doc.pdfFile` via `PdfJoin.append` inside `Editor.insertPdfAt` / `Editor.insertImagesAsPagesAt` as a single 1-step undoable `CompositeCommand(AddPage)` while preserving cover-at-index-0, existing `pdfPage` indices, markups, and bookmarks.
+  4. **Hold-to-Draw Change Style "Match Current Pen" Option (`HoldShapeStyle.kt`, `InteractionController.kt`, `Editor.kt`, `InfiniteEditor.kt`, `CanvasMenus.kt`, `strings.xml`, `HoldShapeAndCurvesTest.kt`):**
+     - Added `ActivePenStyle` and persisted `followPenStyle: Boolean` (`"follow_pen_style"` in `settings.json`, backward-compatible) to `HoldShapeStyle`; tracked `lastPenTool` so active pen attributes (color, width, neon on/off, neon intensity, plus dash if dashed) resolve accurately even while in Lasso/Select mode.
+     - Added a **`Match current pen`** switch inside **Change style**'s Hold-to-Shape card working cleanly with both **`Apply to this`** (atomically restyles the selected shape in 1 undo step via `applyShapeStyleAtomically` without modifying defaults) and **`Make default`** (persists `followPenStyle = true` so all future Hold-to-Draw shapes track the live active pen dynamically while respecting Fill choices).
+- **Verification:** **1,940 / 1,940** unit tests passing (`testDebugUnitTest` across `custom.*` [110], `canvas.*`, `format.*`, `core.model.*`, `core.text.*`, `settings.*`, `core.tools.*`, `core.infinite.*` — exit 0, 0 failed, 0 skipped); `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, exit 0).
+
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
 - **Goal:** Prepare clean, minimal, `CONTRIBUTING.md`-compliant bug-fix branches directly off `upstream/master` (`96357d8`) for the highest-acceptance upstream fixes (zero fork bloat, zero `[FORK:...]` comments, plain imperative commit messages wrapped <= 72 columns, no AI commit trailers), verified with upstream unit tests and Kotlin compilation, pushed to `origin` without submitting upstream yet.
@@ -266,6 +286,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/ui/SwatchContrast.kt`
 - `app/src/main/java/com/xnotes/custom/shapes/HoldShapeStyle.kt`
 - `app/src/main/java/com/xnotes/custom/shapes/CurveShapeFitter.kt`
+- `app/src/main/java/com/xnotes/custom/pdfinsert/{PageInsertPlacement,ImagePagePdfBuilder,InsertPagesDialog}.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/FlowAnchor.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/AnchorEngine.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/AnchorCodec.kt`
@@ -283,11 +304,13 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/sync/nextcloud/{NextcloudDav,NextcloudService}.kt`
 - `app/src/main/java/com/xnotes/custom/sync/dropbox/{DropboxApi,DropboxService}.kt`
 - `app/src/main/java/com/xnotes/custom/sync/ui/{BatteryRestriction,SyncIcons,SyncPreferencesSection,SyncProgressStrip,SyncStatusRow}.kt`
-- `app/src/main/res/values/{strings_tabs,strings_floating,strings_sync}.xml`, `app/src/main/res/xml/network_security_config.xml`
+- `app/src/main/res/values/{strings_tabs,strings_floating,strings_sync,strings_pdfinsert}.xml`, `app/src/main/res/xml/network_security_config.xml`
 - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/FlowFontScalerAndPresetsTest.kt`
 - `app/src/test/java/com/xnotes/custom/shapes/HoldShapeAndCurvesTest.kt`
 - `app/src/test/java/com/xnotes/custom/ui/SwatchContrastTest.kt`
+- `app/src/test/java/com/xnotes/custom/ui/SelectionRotateTest.kt`
+- `app/src/test/java/com/xnotes/custom/pdfinsert/PageInsertMathTest.kt`
 - `app/src/test/java/com/xnotes/custom/anchor/AnchorEngineTest.kt`
 - `app/src/test/java/com/xnotes/custom/pagecolor/UnifiedPageColorTest.kt`
 - `app/src/test/java/com/xnotes/custom/export/PageRangeParserTest.kt`
@@ -301,8 +324,8 @@ git -c http.version=HTTP/1.1 push origin custom/main
 - **Build & Identity:** `gradle/libs.versions.toml`, `app/build.gradle.kts`, `app/proguard-rules.pro`, `app/src/main/AndroidManifest.xml`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
 - **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`, `SettingsBackup.kt`, `JsonStore.kt`, `ViewStateStore.kt`
 - **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
-- **Templates & Interaction:** `TemplateLibrary.kt`, `ShapeRecognizer.kt`, `CanvasState.kt`, `FlowTextController.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`
-- **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `ColorPicker.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
+- **Templates & Interaction:** `TemplateLibrary.kt`, `ShapeRecognizer.kt`, `CanvasState.kt`, `CanvasSelection.kt`, `FlowTextController.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`
+- **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `SidePanel.kt`, `ColorPicker.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
 - **Tools Model & Tests:** `ToolbarLayout.kt`, `ToolbarLayoutTest.kt`
 
 ---
@@ -319,7 +342,7 @@ git -c http.version=HTTP/1.1 push origin custom/main
 5. **PDF Color Precedence:** Manual per-note PDF filter sliders (`ViewOverrides`) take priority unless cleared by an explicit `setAllPagesColor` / `setCurrentPageColor` action; otherwise `page.resolvedPageColor(doc, globalPageColor)` drives PDF tinting/anti-inversion cleanly.
 6. **`ToolbarItem.TABS` Enum Ordering:** `TABS("tabs")` MUST remain appended at the end of `enum class ToolbarItem` (after `EXPORT`), with `TABS to HOME` in `INSERT_AFTER`, so legacy canvas layout migrations in `ToolbarLayoutTest` append `HOME` before slotting `TABS`.
 7. **Direct Document Switching (`Editor.prepareDocumentSwitch()`):** Always invoke `prepareDocumentSwitch()` before installing any new `.xnote`/`.pdf`/`.xcanvas` so outgoing edits flush, `canvasOpen` resets to `false`, open PDFs release, and `WindowRegistry.slots` clears BEFORE `SyncCoordinator.onNoteClosed` fires. Preserve unstripped filenames (`activeDocumentDisplayName` / `queryDisplayName`) in `openTabs` and `openDocumentAsync`.
-8. **Floating Window `GlWetPad` Safety:** The Floating Window MUST render through a plain Skia `CanvasView` / `AndroidRenderer` inside a non-focusable Compose `Popup` (`clippingEnabled = false`) and NEVER instantiate `GlWetPad` or `GLSurfaceView`, with isolated `cacheDir/floating_sessions/<uuid>/` cleanup.
+8. **Floating Window `GlWetPad` & Full-Screen Safety:** The Floating Window MUST render through a plain Skia `CanvasView` / `AndroidRenderer` inside a non-focusable Compose `Popup` (`clippingEnabled = false`) with `renderScale = 1.0` and viewport-adaptive `computeCacheBudget`, NEVER instantiate `GlWetPad` or `GLSurfaceView`, NEVER move `AndroidView(CanvasView)` via `movableContentOf` across separate `Popup` windows (let each Popup attach its own `CanvasView` bound to the shared `session` after `prepareViewportTransition()`), and isolate temp files in `cacheDir/floating_sessions/<uuid>/`.
 9. **Cloud Sync `anchors.json` Preservation:** `XnoteBundle.merge()` MUST include `anchors.json` in `docFingerprint()`, preserve unchanged or one-sided `anchors.json`, and refuse merge (`Reason.NOTE_SETTINGS` → safe conflict copy) on both-sided `anchors.json` edits or any shifted anchored page index.
 
 ---

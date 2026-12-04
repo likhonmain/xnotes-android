@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -138,12 +139,19 @@ interface SelectionMenuHost : SwatchHost {
     /** Set that count, as one undo step. */
     fun setSelectionCount(n: Int)
 
-    // [FORK:shapes] Full shape appearance restyling + "Make default" / "Reset default" for hold-to-shape
+    // [FORK:shapes] Full shape appearance restyling + "Make default" / "Match current pen" / "Reset default" for hold-to-shape
     fun selectionShapeStyle(): com.xnotes.custom.shapes.ShapeStyleSnapshot? = null
     fun restyleSelectionShapes(style: com.xnotes.custom.shapes.ShapeStyleSnapshot?, preview: Boolean = false) {}
+    fun activePenShapeStyle(): com.xnotes.custom.shapes.ActivePenStyle? = null
+    fun applyShapeStyleAtomically(style: com.xnotes.custom.shapes.ShapeStyleSnapshot) {}
     val holdShapeDefaultActive: Boolean get() = false
     val holdShapeFollowsPenColor: Boolean get() = false
-    fun saveHoldShapeDefault(style: com.xnotes.custom.shapes.ShapeStyleSnapshot, followPenColor: Boolean) {}
+    val holdShapeFollowsPenStyle: Boolean get() = false
+    fun saveHoldShapeDefault(
+        style: com.xnotes.custom.shapes.ShapeStyleSnapshot,
+        followPenColor: Boolean,
+        followPenStyle: Boolean = false,
+    ) {}
     fun resetHoldShapeDefault() {}
 
     /** True when the lone selection is a shape that can take a typed label. */
@@ -163,6 +171,12 @@ interface SelectionMenuHost : SwatchHost {
 
     /** Mirror the selection about its own centre, left to right or [upsideDown], as one undo step. */
     fun mirrorSelection(upsideDown: Boolean)
+
+    // [FORK:ui] Selection Rotate slider (0°–360°) with live preview and single-step undo
+    fun canRotateSelection(): Boolean = false
+    fun selectionRotationDegrees(): Double = 0.0
+    fun rotateSelectionBy(deltaDeg: Double?, preview: Boolean = false) {}
+    fun finishRotateSelection() {}
 
     /** Put the selection, drawn alone over what lies beneath it and cut to its bounds, on the clipboard as a picture. */
     fun copySelectionAsImage()
@@ -212,15 +226,17 @@ fun SelectionMenu(
     val density = LocalDensity.current
     var overflowOpen by remember { mutableStateOf(false) }
     var arrangeOpen by remember { mutableStateOf(false) }
+    var rotateOpen by remember { mutableStateOf(false) }
     var styleOpen by remember { mutableStateOf(false) }
     var boxStyleOpen by remember { mutableStateOf(false) }
     var renamingAudio by remember { mutableStateOf<com.xnotes.core.model.AudioItem?>(null) }
 
     val audio = host.selectedAudio()
     val crops = host.canCropSelection()
+    val rotates = host.canRotateSelection()
     val textBox = host.selectedTextBox()
     val barHeightPx = with(density) { 48.dp.toPx() }
-    val barWidthPx = with(density) { ((6 + (if (audio != null) 1 else 0) + (if (crops) 1 else 0) + (if (textBox != null) 2 else 0)) * 46 + 8).dp.toPx() }
+    val barWidthPx = with(density) { ((6 + (if (audio != null) 1 else 0) + (if (crops) 1 else 0) + (if (rotates) 1 else 0) + (if (textBox != null) 2 else 0)) * 46 + 8).dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
     val centerX = ((rect.left + rect.right) / 2.0).toFloat()
     val xPx = (centerX - barWidthPx / 2f).coerceAtLeast(with(density) { 8.dp.toPx() })
@@ -268,6 +284,18 @@ fun SelectionMenu(
                 }
             }
             ActionIcon(XnotesIcons.duplicate, stringResource(R.string.duplicate)) { host.duplicateSelection() }
+            // [FORK:ui] Direct Rotate button with 0°–360° live slider on the selection bar
+            if (rotates) {
+                Box {
+                    ActionIcon(XnotesIcons.rotateRight, stringResource(R.string.rotate)) { rotateOpen = true }
+                    if (rotateOpen) {
+                        SelectionRotatePopup(host) {
+                            host.finishRotateSelection()
+                            rotateOpen = false
+                        }
+                    }
+                }
+            }
             Box {
                 ActionIcon(XnotesIcons.more, stringResource(R.string.more)) { overflowOpen = true }
                 DropdownMenu(
@@ -392,7 +420,9 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
     var shapeNeonStrength by remember { mutableStateOf((openedShape?.neonStrength ?: 0.6).toFloat()) }
     var makeDefault by remember { mutableStateOf(false) }
     var followPenColor by remember { mutableStateOf(host.holdShapeFollowsPenColor) }
+    var followPenStyle by remember { mutableStateOf(false) }
     var defaultActive by remember { mutableStateOf(host.holdShapeDefaultActive) }
+    var defaultFollowsPen by remember { mutableStateOf(host.holdShapeFollowsPenStyle) }
 
     fun currentShapeSnapshot(): com.xnotes.custom.shapes.ShapeStyleSnapshot? {
         val base = openedShape ?: return null
@@ -414,14 +444,33 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
     fun syncDefaultIfArmed() {
         if (!makeDefault) return
         val snap = currentShapeSnapshot() ?: return
-        host.saveHoldShapeDefault(snap, followPenColor)
+        host.saveHoldShapeDefault(snap, followPenColor, followPenStyle)
         defaultActive = true
+        defaultFollowsPen = followPenStyle
     }
 
     fun applyShapeExtras(preview: Boolean = false) {
         val snap = currentShapeSnapshot() ?: return
         host.restyleSelectionShapes(snap, preview = preview)
         if (!preview) syncDefaultIfArmed()
+    }
+
+    fun applyCurrentPenStyle(saveAsDefault: Boolean) {
+        val pen = host.activePenShapeStyle() ?: return
+        color = pen.color
+        width = pen.shapeWidth.toFloat()
+        shapeNeon = pen.neon
+        shapeNeonStrength = pen.neonStrength.toFloat()
+        shapeDashed = pen.dashed
+        shapeDashLen = pen.dashLength.toFloat()
+        shapeDashGap = pen.dashGap.toFloat()
+        val snap = currentShapeSnapshot() ?: return
+        host.applyShapeStyleAtomically(snap)
+        if (saveAsDefault) {
+            host.saveHoldShapeDefault(snap, followPenColor = true, followPenStyle = true)
+            defaultActive = true
+            defaultFollowsPen = true
+        }
     }
 
     // Ensure any active slider preview settles into a single undo step if the popup is dismissed mid-drag.
@@ -445,6 +494,7 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                         host.hostToolbarColors.forEach { c ->
                             ColorDot(c.toComposeColor(), selected = color == c) {
                                 color = c
+                                followPenStyle = false
                                 host.restyleSelection(c, null)
                                 syncDefaultIfArmed()
                             }
@@ -454,6 +504,7 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                             custom = color !in host.hostToolbarColors,
                             onPick = {
                                 color = it
+                                followPenStyle = false
                                 host.restyleSelection(it, null)
                                 syncDefaultIfArmed()
                             },
@@ -552,6 +603,7 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                     },
                 ) { w ->
                     width = w
+                    followPenStyle = false
                     host.restyleSelection(null, w.toDouble(), preview = true)
                 }
             }
@@ -660,6 +712,7 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                 add {
                     MenuSwitch(stringResource(R.string.caption_neon), shapeNeon) { on ->
                         shapeNeon = on
+                        followPenStyle = false
                         applyShapeExtras(preview = false)
                     }
                     if (shapeNeon) {
@@ -675,13 +728,14 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                             },
                         ) { v ->
                             shapeNeonStrength = ToolConversions.intensityToNeonStrength(v.toDouble()).toFloat()
+                            followPenStyle = false
                             applyShapeExtras(preview = true)
                         }
                     }
                 }
             }
         })
-        // [FORK:shapes] Explicit "Apply to this" vs "Make default" selector + optional Follow pen colour / Reset default
+        // [FORK:shapes] Explicit "Apply to this" vs "Make default" selector + "Match current pen" / Follow pen colour / Reset default
         if (openedShape != null) {
             MenuCard(buildList<MenuGroup> {
                 add {
@@ -705,19 +759,47 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     makeDefault = true
-                                    currentShapeSnapshot()?.let { host.saveHoldShapeDefault(it, followPenColor) }
+                                    currentShapeSnapshot()?.let {
+                                        host.saveHoldShapeDefault(
+                                            style = it,
+                                            followPenColor = if (followPenStyle) true else followPenColor,
+                                            followPenStyle = followPenStyle,
+                                        )
+                                    }
                                     defaultActive = true
+                                    defaultFollowsPen = followPenStyle
                                 },
                             )
                         }
-                        if (makeDefault) {
+                        if (host.activePenShapeStyle() != null) {
+                            MenuSwitch(
+                                stringResource(R.string.shape_style_match_pen),
+                                followPenStyle,
+                            ) { on ->
+                                followPenStyle = on
+                                if (on) {
+                                    followPenColor = true
+                                    applyCurrentPenStyle(saveAsDefault = makeDefault)
+                                } else if (makeDefault) {
+                                    currentShapeSnapshot()?.let {
+                                        host.saveHoldShapeDefault(it, followPenColor, followPenStyle = false)
+                                    }
+                                    defaultActive = true
+                                    defaultFollowsPen = false
+                                }
+                            }
+                        }
+                        if (makeDefault && !followPenStyle) {
                             MenuSwitch(
                                 stringResource(R.string.shape_style_follow_pen_color),
                                 followPenColor,
                             ) { on ->
                                 followPenColor = on
-                                currentShapeSnapshot()?.let { host.saveHoldShapeDefault(it, on) }
+                                currentShapeSnapshot()?.let {
+                                    host.saveHoldShapeDefault(it, on, followPenStyle = false)
+                                }
                                 defaultActive = true
+                                defaultFollowsPen = false
                             }
                         }
                         if (defaultActive) {
@@ -727,7 +809,10 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    stringResource(R.string.shape_style_default_hint),
+                                    stringResource(
+                                        if (defaultFollowsPen) R.string.shape_style_default_pen_hint
+                                        else R.string.shape_style_default_hint,
+                                    ),
                                     color = palette.textDim.toComposeColor(),
                                     fontSize = 11.sp,
                                     modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -735,7 +820,9 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                                 PanelChip(stringResource(R.string.shape_style_reset_default)) {
                                     host.resetHoldShapeDefault()
                                     makeDefault = false
+                                    followPenStyle = false
                                     defaultActive = false
+                                    defaultFollowsPen = false
                                 }
                             }
                         }
@@ -791,6 +878,85 @@ private fun ShapeScopeChip(
             fontSize = 12.sp,
             maxLines = 1,
         )
+    }
+}
+
+// [FORK:ui] Live 0°–360° Rotate slider popup anchored to the selection bar's Rotate button
+@Composable
+private fun SelectionRotatePopup(host: SelectionMenuHost, onDismiss: () -> Unit) {
+    val initialDeg = remember { host.selectionRotationDegrees().roundToInt().toFloat().coerceIn(0f, 360f) }
+    var committedDeg by remember { mutableStateOf(initialDeg) }
+    var angle by remember { mutableStateOf(initialDeg) }
+
+    DisposableEffect(Unit) {
+        onDispose { host.finishRotateSelection() }
+    }
+
+    ToolMenu(stringResource(R.string.rotate), onDismiss, focusable = false) {
+        MenuCard(listOf {
+            Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PanelCaption(stringResource(R.string.shape_math_angle)) {
+                    CaptionValue("${angle.roundToInt()}°")
+                }
+                Slider(
+                    value = angle,
+                    onValueChange = { raw ->
+                        val snapped = raw.roundToInt().toFloat().coerceIn(0f, 360f)
+                        angle = snapped
+                        host.rotateSelectionBy((snapped - committedDeg).toDouble(), preview = true)
+                    },
+                    onValueChangeFinished = {
+                        val delta = (angle - committedDeg).toDouble()
+                        host.rotateSelectionBy(delta, preview = false)
+                        committedDeg = angle
+                    },
+                    valueRange = 0f..360f,
+                    steps = 359,
+                    colors = NoTicks,
+                    modifier = Modifier.fillMaxWidth().height(32.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val palette = LocalPalette.current
+                    val chipShape = MaterialTheme.shapes.small
+                    val currentMod = angle.roundToInt() % 360
+                    for (preset in intArrayOf(0, 90, 180, 270)) {
+                        val selected = currentMod == preset
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(chipShape)
+                                .background(
+                                    (if (selected) palette.selectionBackground else palette.bg).toComposeColor(),
+                                )
+                                .border(
+                                    1.dp,
+                                    (if (selected) palette.accent else palette.border).toComposeColor(),
+                                    chipShape,
+                                )
+                                .clickable {
+                                    val target = preset.toFloat()
+                                    val delta = (target - committedDeg).toDouble()
+                                    angle = target
+                                    host.rotateSelectionBy(delta, preview = false)
+                                    committedDeg = target
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "$preset°",
+                                color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        })
     }
 }
 

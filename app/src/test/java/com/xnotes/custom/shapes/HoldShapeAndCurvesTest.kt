@@ -147,6 +147,78 @@ class HoldShapeAndCurvesTest {
     }
 
     @Test
+    fun holdShapeStyle_followPenStyleTracksLivePenColorWidthNeonAndIntensity() {
+        val snap = ShapeStyleSnapshot(
+            strokeColor = Rgba(211, 47, 47, 255),
+            strokeWidth = 2.0,
+            hasClosedShape = true,
+            fill = true,
+            fillColor = null,
+            fillAlpha = 0.25,
+            dashed = false,
+            dashLength = 10.0,
+            dashGap = 8.0,
+            neon = false,
+            neonStrength = 0.3,
+        )
+        val style = HoldShapeStyle.fromSnapshot(snap, followPenColor = false, followPenStyle = true)
+        assertTrue(style.enabled)
+        assertTrue(style.followPenStyle)
+        assertTrue(style.followPenColor)
+
+        val cyanPen = Rgba(0, 188, 212, 255)
+        val neonRect = style.resolveForHold(
+            kind = ShapeKind.RECTANGLE,
+            penColor = cyanPen,
+            penShapeWidth = 5.4,
+            penNeon = true,
+            penNeonStrength = 0.85,
+            penDashed = false,
+            penDashLength = 10.0,
+            penDashGap = 8.0,
+            shapeConfig = ShapeConfig(),
+        )
+        assertEquals(cyanPen, neonRect.color)
+        assertEquals(5.4, neonRect.width, 1e-6)
+        assertTrue(neonRect.neon)
+        assertEquals(0.85, neonRect.neonStrength, 1e-6)
+        assertFalse(neonRect.dashed)
+        // Fill stays honoured and inherits live pen outline colour
+        assertNotNull(neonRect.fill)
+        assertEquals(cyanPen.r, neonRect.fill!!.r)
+        assertEquals(cyanPen.g, neonRect.fill!!.g)
+        assertEquals(cyanPen.b, neonRect.fill!!.b)
+
+        // Switching pen to non-neon dashed pen immediately updates resolved hold-to-shape style
+        val greenPen = Rgba(76, 175, 80, 255)
+        val dashedLine = style.resolveForHold(
+            kind = ShapeKind.LINE,
+            penColor = greenPen,
+            penShapeWidth = 2.7,
+            penNeon = false,
+            penNeonStrength = 0.2,
+            penDashed = true,
+            penDashLength = 14.0,
+            penDashGap = 6.0,
+            shapeConfig = ShapeConfig(),
+        )
+        assertEquals(greenPen, dashedLine.color)
+        assertEquals(2.7, dashedLine.width, 1e-6)
+        assertFalse(dashedLine.neon)
+        assertEquals(0.2, dashedLine.neonStrength, 1e-6)
+        assertTrue(dashedLine.dashed)
+        assertEquals(14.0, dashedLine.dashLength, 1e-6)
+        assertEquals(6.0, dashedLine.dashGap, 1e-6)
+        assertNull(dashedLine.fill)
+
+        // Round-trips cleanly through Settings JSON
+        val json = Settings(holdShapeStyle = style).toJson()
+        val restored = Settings.fromJson(json).holdShapeStyle
+        assertEquals(style, restored)
+        assertTrue(restored.followPenStyle)
+    }
+
+    @Test
     fun restyleShapeExtras_appliesAndUndoesCleanly() {
         val box = ShapeItem(ShapeKind.RECTANGLE, Pt(0.0, 0.0), Pt(100.0, 60.0), Rgba(200, 0, 0, 255), 3.0)
         val before = ShapeAppearance.of(box)

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- [FORK:pdfinsert] Side-panel PDF and whole-page image insertion strings -->
+    <string name="insert_pages_button">Add PDF / Image</string>
+    <string name="insert_pages_title">Add PDF or image page</string>
+    <string name="insert_pages_source_label">Source</string>
+    <string name="insert_pages_kind_pdf">PDF</string>
+    <string name="insert_pages_kind_pdf_sub">Insert all pages from a PDF</string>
+    <string name="insert_pages_kind_image">Image</string>
+    <string name="insert_pages_kind_image_sub">Insert image(s) as whole page</string>
+    <string name="insert_pages_position_label">Position</string>
+    <string name="insert_pages_pos_beginning">At beginning</string>
+    <string name="insert_pages_pos_beginning_detail">Before page 1</string>
+    <string name="insert_pages_pos_beginning_after_cover">Right after cover</string>
+    <string name="insert_pages_pos_after_page">After page</string>
+    <string name="insert_pages_pos_after_range">Page 1 to %1$d</string>
+    <string name="insert_pages_pos_end">At end</string>
+    <string name="insert_pages_pos_end_detail">After page %1$d</string>
+    <string name="insert_pages_choose_pdf">Choose PDF</string>
+    <string name="insert_pages_choose_image">Choose image</string>
+    <string name="insert_pages_invalid_page">Enter a page number between 1 and %1$d.</string>
+    <string name="insert_image_page">Insert image page</string>
+    <string name="err_insert_image_page">Could not insert that image as a page.</string>
+</resources>

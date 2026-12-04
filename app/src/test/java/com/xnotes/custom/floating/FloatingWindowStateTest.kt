@@ -523,4 +523,23 @@ class FloatingWindowStateTest {
         val splitCenter = split.viewportToContent(split.clearCenter())
         assertEquals(zoomedCenter.y, splitCenter.y, 5.0)
     }
+
+    @Test
+    fun floatingCacheBudgetScalesFromCompactCardToFullscreenTablet() {
+        val ram8Gb = 8L * 1024L * 1024L * 1024L
+
+        // Compact floating card (900x700): lightweight (~20 MB)
+        val cardBudget = FloatingDocumentSession.computeCacheBudget(900, 700, ram8Gb)
+        assertTrue("Compact floating card budget should be >= 16 MB, was $cardBudget", cardBudget >= 16L * 1024L * 1024L)
+        assertTrue("Compact floating card budget should stay <= 32 MB, was $cardBudget", cardBudget <= 32L * 1024L * 1024L)
+
+        // Fullscreen Galaxy Tab S9 (2560x1600): large enough for multiple screens (~131 MB, not starved at 24 MB)
+        val fullBudget = FloatingDocumentSession.computeCacheBudget(2560, 1600, ram8Gb)
+        assertTrue("Fullscreen tablet budget should be >= 96 MB, was $fullBudget", fullBudget >= 96L * 1024L * 1024L)
+        assertTrue("Fullscreen tablet budget should stay <= 160 MB, was $fullBudget", fullBudget <= 160L * 1024L * 1024L)
+
+        // Unknown / zero viewport falls back safely
+        val fallback = FloatingDocumentSession.computeCacheBudget(0, 0, ram8Gb)
+        assertEquals(24L * 1024L * 1024L, fallback)
+    }
 }

@@ -420,6 +420,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     /** The tools the eraser and the select tool replaced, for their "switch back" options. */
     private var toolBeforeEraser: Tool? = null
     private var toolBeforeSelect: Tool? = null
+    // [FORK:shapes] Most recently armed pen (non-highlighter stroke tool) for "Match current pen"
+    private var lastPenTool: Tool = Tool.PEN
 
     fun armTool(next: Tool) {
         commitText()
@@ -431,6 +433,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             if (next == Tool.ERASER) toolBeforeEraser = tool
             if (next == Tool.SELECT) toolBeforeSelect = tool
         }
+        if (next.isStroke && next != Tool.HIGHLIGHTER) lastPenTool = next
         adoptTool(next)
     }
 
@@ -497,6 +500,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
 
     /** Re-anchor the floating menu over the settled selection, or take it away. */
     private fun refreshSelectionMenu() {
+        // [FORK:ui] Hold the menu steady while dragging the Rotate slider so the popup does not jump.
+        if (rotateSessionBox != null && selectionMenuRect != null) return
         val box = selection.box
         if (box == null || interaction.mode != CanvasPointerMode.IDLE) {
             selectionMenuRect = null
@@ -845,6 +850,68 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         publishOverlay()
     }
 
+    // [FORK:ui] Selection Rotate slider support (0°–360°) on infinite canvas
+    private var rotateSessionBox: com.xnotes.core.geometry.Obb? = null
+    private var rotateSessionDeltaDeg: Double = 0.0
+
+    override fun canRotateSelection(): Boolean =
+        !selection.isEmpty && selection.items.all {
+            it is Stroke || it is ShapeItem || it is com.xnotes.core.model.ConnectorItem || it is ImageItem || it is TapeItem
+        }
+
+    override fun selectionRotationDegrees(): Double {
+        val deg = Math.toDegrees(selection.box?.angle ?: 0.0) % 360.0
+        return if (deg < 0.0) deg + 360.0 else deg
+    }
+
+    override fun rotateSelectionBy(deltaDeg: Double?, preview: Boolean) {
+        if (!canRotateSelection()) {
+            rotateSessionBox = null
+            rotateSessionDeltaDeg = 0.0
+            return
+        }
+        if (deltaDeg == null) {
+            if (!preview) commitRotateSession()
+            return
+        }
+        if (rotateSessionBox == null) {
+            if (!preview && kotlin.math.abs(deltaDeg) < 1e-9) return
+            val box = selection.box ?: return
+            selection.beginTransform(rigid = true)
+            rotateSessionBox = box
+        }
+        rotateSessionDeltaDeg = deltaDeg
+        selection.rotateLiveBy(Math.toRadians(deltaDeg))
+        if (!preview) {
+            commitRotateSession()
+        } else {
+            refresh()
+            publishOverlay()
+        }
+    }
+
+    override fun finishRotateSelection() {
+        commitRotateSession()
+        publishOverlay()
+    }
+
+    private fun commitRotateSession() {
+        if (rotateSessionBox == null) return
+        val delta = rotateSessionDeltaDeg
+        rotateSessionBox = null
+        rotateSessionDeltaDeg = 0.0
+        if (kotlin.math.abs(delta) >= 1e-9) {
+            val cmd = selection.buildCommand(movedOnly = false)
+            if (cmd != null) {
+                history.push(cmd)
+                markDirty()
+            }
+        }
+        if (selection.isFramedShape) selection.refreshBox()
+        refresh()
+        publishOverlay()
+    }
+
     override fun labelSelection() {
         val shape = selection.items.singleOrNull() as? Labelled ?: return
         if (shape.takesLabel && !shape.locked) startLabelEdit(shape)
@@ -1066,8 +1133,83 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
 
     override val holdShapeFollowsPenColor: Boolean get() = holdShapeStyle.followPenColor
 
-    override fun saveHoldShapeDefault(style: com.xnotes.custom.shapes.ShapeStyleSnapshot, followPenColor: Boolean) {
-        val next = com.xnotes.custom.shapes.HoldShapeStyle.fromSnapshot(style, followPenColor)
+    override val holdShapeFollowsPenStyle: Boolean get() = holdShapeStyle.followPenStyle
+
+    override fun activePenShapeStyle(): com.xnotes.custom.shapes.ActivePenStyle {
+        val penTool = when {
+            tool.isStroke && tool != Tool.HIGHLIGHTER -> tool
+            else -> lastPenTool
+        }
+        val cfg = configFor(penTool)
+        val drawColor = cfg.rgba.copy(a = 255)
+        val baseW = if (!cfg.scale) cfg.baseWidth / viewport.zoom.coerceAtLeast(1e-6) else cfg.baseWidth
+        val shapeW = (baseW * InteractionController.SHAPE_PEN_PARITY).coerceIn(DrawStyle.MIN_WIDTH, DrawStyle.MAX_WIDTH)
+        return com.xnotes.custom.shapes.ActivePenStyle(
+            color = drawColor,
+            shapeWidth = shapeW,
+            neon = cfg.neon,
+            neonStrength = cfg.neonStrength.coerceIn(0.0, 1.0),
+            dashed = penTool == Tool.DASHED,
+            dashLength = cfg.dashLength.coerceIn(2.0, 40.0),
+            dashGap = cfg.dashGap.coerceIn(2.0, 40.0),
+        )
+    }
+
+    override fun applyShapeStyleAtomically(style: com.xnotes.custom.shapes.ShapeStyleSnapshot) {
+        if (selection.isEmpty) return
+        if (restyleBaseline != null) restyleSelection(null, null, preview = false)
+        if (shapeExtrasBaseline != null) restyleSelectionShapes(null, preview = false)
+
+        val drawEntries = ArrayList<RestyleItems.Entry>()
+        val extraEntries = ArrayList<com.xnotes.custom.shapes.RestyleShapeExtras.Entry>()
+        val touched = ArrayList<CanvasItem>()
+        for (item in selection.items) {
+            var changed = false
+            DrawStyle.of(item)?.let { before ->
+                val target = DrawStyle(style.strokeColor, style.strokeWidth)
+                if (target != before) {
+                    target.applyTo(item)
+                    drawEntries += RestyleItems.Entry(item, before, target)
+                    changed = true
+                }
+            }
+            if (item is ShapeItem && !item.isFill) {
+                val beforeExtra = com.xnotes.custom.shapes.ShapeAppearance.of(item)
+                style.applyExtrasTo(item)
+                val afterExtra = com.xnotes.custom.shapes.ShapeAppearance.of(item)
+                if (afterExtra != beforeExtra) {
+                    extraEntries += com.xnotes.custom.shapes.RestyleShapeExtras.Entry(item, beforeExtra, afterExtra)
+                    changed = true
+                }
+            }
+            if (changed) touched += item
+        }
+        val cmds = listOfNotNull(
+            drawEntries.takeIf { it.isNotEmpty() }?.let { RestyleItems(it) },
+            extraEntries.takeIf { it.isNotEmpty() }?.let { com.xnotes.custom.shapes.RestyleShapeExtras(it) },
+        )
+        if (cmds.isNotEmpty()) {
+            document.itemsChanged(touched)
+            val combined = cmds.singleOrNull() ?: com.xnotes.core.history.CompositeCommand(cmds)
+            history.push(OnCanvas(document, combined, touched))
+            onColorRemembered?.invoke(style.strokeColor)
+            style.fillColor?.let { onColorRemembered?.invoke(it) }
+            markDirty()
+            refresh()
+            publishOverlay()
+        }
+    }
+
+    override fun saveHoldShapeDefault(
+        style: com.xnotes.custom.shapes.ShapeStyleSnapshot,
+        followPenColor: Boolean,
+        followPenStyle: Boolean,
+    ) {
+        val next = com.xnotes.custom.shapes.HoldShapeStyle.fromSnapshot(
+            snap = style,
+            followPenColor = followPenColor,
+            followPenStyle = followPenStyle,
+        )
         holdShapeStyle = next
         val synced = shapeConfig.copy(
             strokeWidth = (style.strokeWidth / InteractionController.SHAPE_PEN_PARITY).coerceIn(1.0, 20.0),

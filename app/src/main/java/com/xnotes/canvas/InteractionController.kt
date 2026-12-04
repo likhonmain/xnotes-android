@@ -456,6 +456,8 @@ class InteractionController(
     private var toolBeforeEraser: Tool? = null
     /** Tool armed just before the select tool, for the "switch back after a selection action" option. */
     private var toolBeforeSelect: Tool? = null
+    // [FORK:shapes] Most recently armed pen (non-highlighter stroke tool) for "Match current pen"
+    private var lastPenTool: Tool = Tool.PEN
     /** Tool armed just before the screenshot tool, to return to after a capture is copied. */
     private var toolBeforeScreenshot: Tool? = null
     /** Tool armed just before the text tool, to return to once an edit is committed. */
@@ -685,6 +687,7 @@ class InteractionController(
         clearScreenshot()
         eraserCursor = null
         previousTool = tool
+        if (t.isStroke && t != Tool.HIGHLIGHTER) lastPenTool = t
         tool = t
         onToolChanged(t)
         requestRender()
@@ -3632,6 +3635,101 @@ class InteractionController(
     /** True when the selection can be mirrored: it holds no text, which would read backwards. */
     fun canMirrorSelection(): Boolean = selection.isNotEmpty() && selection.all { it.item.mirrorable }
 
+    // [FORK:ui] Slider-driven selection rotation (0°–360°) with live preview and single-step undo
+    private class RotateSession(
+        val items: List<Selected>,
+        val before: List<GeometrySnapshot>,
+        val startObb: Obb,
+        var lastDeltaDeg: Double = 0.0,
+    )
+
+    private var rotateSession: RotateSession? = null
+
+    fun canRotateSelection(): Boolean = selectionIsRotatable()
+
+    fun selectionRotationDegrees(): Double {
+        val deg = Math.toDegrees(selObb?.angle ?: 0.0) % 360.0
+        return if (deg < 0.0) deg + 360.0 else deg
+    }
+
+    /**
+     * Rotate the active selection about its box centre by [deltaDeg] degrees clockwise relative to
+     * the baseline captured at the start of the rotation interaction.
+     * - [preview] = true applies live without touching undo history (and without shifting the menu).
+     * - [preview] = false commits the entire drag as a single [TransformItems] undo step.
+     * - Passing [deltaDeg] = null with [preview] = false settles any active preview session.
+     */
+    fun rotateSelectionBy(deltaDeg: Double?, preview: Boolean = false) {
+        if (!canRotateSelection()) {
+            rotateSession = null
+            endFollow()
+            return
+        }
+        if (deltaDeg == null) {
+            if (!preview) commitRotateSession()
+            return
+        }
+        val session = rotateSession ?: run {
+            if (!preview && abs(deltaDeg) < 1e-9) return
+            val obb = selObb ?: selectionBox() ?: return
+            beginFollow(rigid = true, pin = true)
+            RotateSession(selection.toList(), selection.map { it.item.snapshotGeometry() }, obb).also {
+                rotateSession = it
+            }
+        }
+        session.lastDeltaDeg = deltaDeg
+        session.items.forEachIndexed { i, sel -> sel.item.restoreGeometry(session.before[i]) }
+        if (abs(deltaDeg) < 1e-9) {
+            for ((_, f) in follows) f.restore()
+            selObb = session.startObb
+        } else {
+            val deltaRad = Math.toRadians(deltaDeg)
+            val world = Affine.rotateAbout(session.startObb.center, deltaRad)
+            for (sel in session.items) {
+                if (state.pageRects.getOrNull(sel.pageIndex) == null) continue
+                sel.item.applyTransform(state.affineToPageSpace(sel.pageIndex, world))
+            }
+            for ((pi, f) in follows) {
+                if (state.pageRects.getOrNull(pi) == null) continue
+                f.follow(state.affineToPageSpace(pi, world))
+            }
+            selObb = session.startObb.copy(angle = session.startObb.angle + deltaRad)
+        }
+        if (!preview) {
+            commitRotateSession()
+        } else {
+            requestRender()
+        }
+    }
+
+    fun finishRotateSelection() {
+        commitRotateSession()
+        if (selection.isNotEmpty()) refreshSelectionMenu()
+    }
+
+    private fun commitRotateSession() {
+        val session = rotateSession ?: return
+        rotateSession = null
+        val items = session.items.map { it.item }
+        if (items.isNotEmpty()) {
+            if (abs(session.lastDeltaDeg) < 1e-9) {
+                for ((_, f) in follows) f.restore()
+            } else {
+                for ((_, f) in follows) f.settle()
+                val tx: Command = TransformItems(items, session.before, items.map { it.snapshotGeometry() })
+                val cmds = listOfNotNull(tx, followCommand(), reassignSelectionPages())
+                history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
+                state.document.dirty = true
+                // [FORK:anchor] Re-bind rotated selection at its final position
+                onItemsPlaced?.invoke(selection.map { it.pageIndex to it.item }, true)
+                onContentChanged()
+            }
+        }
+        endFollow()
+        if ((selection.singleOrNull()?.item as? ShapeItem)?.frameObb() != null) selObb = selectionBox()
+        requestRender()
+    }
+
     /** Mirror the selection about its box's centre, left to right or [upsideDown] on screen, as one undo step. */
     fun mirrorSelection(upsideDown: Boolean) {
         if (!canMirrorSelection()) return
@@ -3955,6 +4053,8 @@ class InteractionController(
     }
 
     fun clearSelection() {
+        // [FORK:ui] Commit any in-flight slider rotation before releasing the selection
+        commitRotateSession()
         // Restore the tool a long-press grab temporarily switched away from.
         longPressPrevTool?.let {
             tool = it
@@ -4262,6 +4362,66 @@ class InteractionController(
 
     fun selectionShapeStyle(): com.xnotes.custom.shapes.ShapeStyleSnapshot? =
         com.xnotes.custom.shapes.ShapeStyleSnapshot.fromShapes(selection.mapNotNull { it.item as? ShapeItem })
+
+    /** Current active pen's visual attributes (colour, hold-shape parity width, neon, intensity, dash). */
+    fun activePenShapeStyle(): com.xnotes.custom.shapes.ActivePenStyle {
+        val penTool = when {
+            tool.isStroke && tool != Tool.HIGHLIGHTER -> tool
+            else -> lastPenTool
+        }
+        val cfg = configFor(penTool)
+        val drawColor = (cfg.colorOverride ?: inkColor).copy(a = 255)
+        val baseW = if (!cfg.scale) cfg.baseWidth / state.zoom.coerceAtLeast(1e-6) else cfg.baseWidth
+        val shapeW = (baseW * SHAPE_PEN_PARITY).coerceIn(DrawStyle.MIN_WIDTH, DrawStyle.MAX_WIDTH)
+        return com.xnotes.custom.shapes.ActivePenStyle(
+            color = drawColor,
+            shapeWidth = shapeW,
+            neon = cfg.neon,
+            neonStrength = cfg.neonStrength.coerceIn(0.0, 1.0),
+            dashed = penTool == Tool.DASHED,
+            dashLength = cfg.dashLength.coerceIn(2.0, 40.0),
+            dashGap = cfg.dashGap.coerceIn(2.0, 40.0),
+        )
+    }
+
+    /** Atomically applies both DrawStyle (colour/width) and shape extras (fill/dash/neon) in one undo step. */
+    fun applyShapeStyleAtomically(style: com.xnotes.custom.shapes.ShapeStyleSnapshot) {
+        if (selection.isEmpty()) return
+        // Settle any open slider baselines first
+        if (restyleBaseline != null) restyleSelection(null, null, preview = false)
+        if (shapeExtrasBaseline != null) restyleSelectionShapes(null, preview = false)
+
+        val drawEntries = ArrayList<RestyleItems.Entry>()
+        val extraEntries = ArrayList<com.xnotes.custom.shapes.RestyleShapeExtras.Entry>()
+        for (s in selection) {
+            val item = s.item
+            DrawStyle.of(item)?.let { before ->
+                val target = DrawStyle(style.strokeColor, style.strokeWidth)
+                if (target != before) {
+                    target.applyTo(item)
+                    drawEntries += RestyleItems.Entry(item, before, target)
+                }
+            }
+            if (item is ShapeItem && !item.isFill) {
+                val beforeExtra = com.xnotes.custom.shapes.ShapeAppearance.of(item)
+                style.applyExtrasTo(item)
+                val afterExtra = com.xnotes.custom.shapes.ShapeAppearance.of(item)
+                if (afterExtra != beforeExtra) {
+                    extraEntries += com.xnotes.custom.shapes.RestyleShapeExtras.Entry(item, beforeExtra, afterExtra)
+                }
+            }
+        }
+        val cmds = listOfNotNull(
+            drawEntries.takeIf { it.isNotEmpty() }?.let { RestyleItems(it) },
+            extraEntries.takeIf { it.isNotEmpty() }?.let { com.xnotes.custom.shapes.RestyleShapeExtras(it) },
+        )
+        if (cmds.isNotEmpty()) {
+            history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
+            state.document.dirty = true
+            onContentChanged()
+            requestRender()
+        }
+    }
 
     fun restyleSelectionShapes(style: com.xnotes.custom.shapes.ShapeStyleSnapshot?, preview: Boolean = false) {
         val shapes = selection.mapNotNull { (it.item as? ShapeItem)?.takeIf { s -> !s.isFill } }

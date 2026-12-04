@@ -117,6 +117,9 @@ fun SidePanel(
     onSavePagesAsPdf: (indices: List<Int>) -> Unit = {},
     onSavePagesAsImages: (indices: List<Int>) -> Unit = {},
     onInsertPdf: (after: Int) -> Unit = {},
+    // [FORK:pdfinsert] Positional whole-page PDF & image insertion (beginning / after page / end)
+    onInsertPdfAt: (insertIndex: Int) -> Unit = { idx -> onInsertPdf((idx - 1).coerceAtLeast(-1)) },
+    onInsertImagePagesAt: (insertIndex: Int) -> Unit = {},
     onImportTemplate: () -> Unit = {},
     onTemplateFromImage: (com.xnotes.core.template.TemplateKind) -> Unit = {},
 ) {
@@ -148,7 +151,7 @@ fun SidePanel(
         PanelTabs(editor)
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (tab) {
-                SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf) { pickingCover = true }
+                SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertPdfAt, onInsertImagePagesAt) { pickingCover = true }
                 SidePanelTab.CONTENTS -> ContentsTab(editor)
                 SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
                 SidePanelTab.SEARCH -> SearchTab(editor)
@@ -223,8 +226,12 @@ private fun PagesTab(
     onSavePagesAsPdf: (List<Int>) -> Unit,
     onSavePagesAsImages: (List<Int>) -> Unit,
     onInsertPdf: (Int) -> Unit,
+    onInsertPdfAt: (Int) -> Unit,
+    onInsertImagePagesAt: (Int) -> Unit,
     onPickCover: () -> Unit,
 ) {
+    val palette = LocalPalette.current
+    var showInsertPages by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     // Open the panel on the current page, not page 1 (re-runs each open: a hidden panel leaves composition).
     LaunchedEffect(Unit) { listState.scrollToItem(editor.pageIndex) }
@@ -285,11 +292,38 @@ private fun PagesTab(
             delay(16L)
         }
     }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .clipToBounds()
-            .onSizeChanged { boxSize = it }
+    // [FORK:pdfinsert] Prominent "Add PDF / Image" button at top of Pages tab (matching Add bookmark)
+    Column(Modifier.fillMaxSize()) {
+        if (!reading) {
+            Row(
+                Modifier
+                    .padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(palette.selectionBackground.toComposeColor())
+                    .clickable(role = Role.Button) { showInsertPages = true },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(XnotesIcons.plus, null, tint = palette.selectionForeground.toComposeColor(), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.insert_pages_button),
+                    color = palette.selectionForeground.toComposeColor(),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clipToBounds()
+                .onSizeChanged { boxSize = it }
             // Long-presses live on the panel, not the rows, so a drag keeps running while the list
             // scrolls its pressed row away: the first selects a page, a second on a selected page
             // picks the whole selection up. Taps stay with the rows.
@@ -387,7 +421,7 @@ private fun PagesTab(
         ) {
             itemsIndexed(pages, key = { _, page -> page.uid }) { index, page ->
                 val carried = drag?.pages?.any { it === page } == true
-                PageThumb(editor, index, page, selecting, settled, carried, reading, Modifier.animateItem(), onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onPickCover)
+                PageThumb(editor, index, page, selecting, settled, carried, reading, Modifier.animateItem(), onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertImagePagesAt, onPickCover)
             }
         }
         drag?.let { d ->
@@ -395,6 +429,23 @@ private fun PagesTab(
             DragStack(d, finger, boxSize)
         }
         VerticalScrollbar(listState, Modifier.align(Alignment.CenterEnd))
+        }
+    }
+
+    if (showInsertPages) {
+        com.xnotes.custom.pdfinsert.InsertPagesDialog(
+            currentPageOneBased = editor.pageIndex + 1,
+            pageCount = pages.size,
+            hasCover = editor.hasCover,
+            onDismiss = { showInsertPages = false },
+            onConfirm = { kind, insertIndex ->
+                showInsertPages = false
+                when (kind) {
+                    com.xnotes.custom.pdfinsert.PageInsertKind.PDF -> onInsertPdfAt(insertIndex)
+                    com.xnotes.custom.pdfinsert.PageInsertKind.IMAGE -> onInsertImagePagesAt(insertIndex)
+                }
+            },
+        )
     }
 }
 
@@ -503,6 +554,7 @@ private fun PageThumb(
     onSavePagesAsPdf: (List<Int>) -> Unit,
     onSavePagesAsImages: (List<Int>) -> Unit,
     onInsertPdf: (Int) -> Unit,
+    onInsertImagePagesAt: (Int) -> Unit,
     onPickCover: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -567,7 +619,7 @@ private fun PageThumb(
                     }
                     PageContextMenu(
                         editor, index, page.cover, page.pdfPage != null, menuOpen, { menuOpen = false }, { sizing = true }, { extracting = it },
-                        onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onPickCover,
+                        onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertImagePagesAt, onPickCover,
                     )
                 }
             }
@@ -634,6 +686,7 @@ private fun PageContextMenu(
     onSavePagesAsPdf: (List<Int>) -> Unit,
     onSavePagesAsImages: (List<Int>) -> Unit,
     onInsertPdf: (Int) -> Unit,
+    onInsertImagePagesAt: (Int) -> Unit,
     onPickCover: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -664,6 +717,8 @@ private fun PageContextMenu(
                 }
                 MenuItem(stringResource(R.string.add_page), XnotesIcons.plus, onClick = { editor.insertPageAfter(index); onDismiss() })
                 MenuItem(stringResource(R.string.insert_pdf), XnotesIcons.importDoc, onClick = { onInsertPdf(index); onDismiss() })
+                // [FORK:pdfinsert] Insert an image as a whole page right after this page
+                MenuItem(stringResource(R.string.insert_image_page), XnotesIcons.image, onClick = { onInsertImagePagesAt(index + 1); onDismiss() })
                 MenuItem(stringResource(R.string.duplicate), XnotesIcons.duplicate, onClick = { onDismiss(); editor.duplicatePages(one) })
                 MenuItem(stringResource(R.string.copy), XnotesIcons.copy, onClick = { editor.copyPages(one); onDismiss() })
                 MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = { editor.cutPages(one); onDismiss() })

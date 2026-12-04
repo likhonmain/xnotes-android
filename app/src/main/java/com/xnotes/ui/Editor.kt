@@ -9372,6 +9372,11 @@ class Editor(
      * the import dialog. They join the note's source PDF, so the note still embeds a single PDF.
      */
     suspend fun insertPdfAfter(index: Int, uri: String) {
+        insertPdfAt(index + 1, uri)
+    }
+
+    // [FORK:pdfinsert] Insert all pages of a PDF at an exact 0-based position (beginning / after page / end)
+    suspend fun insertPdfAt(insertIndex: Int, uri: String) {
         val doc = state.document
         val base = doc.pdfFile
         val baseSource = pdfSource
@@ -9393,8 +9398,66 @@ class Editor(
         doc.pdfFile = joined.file
         adoptOpenPdf(doc)
         rebuildPdfSource()
-        val pages = com.xnotes.platform.PdfImporter.pages(joined.sizes, joined.first, doc.dpi, doc.pages.getOrNull(index))
-        val at = (index + 1).coerceIn(0, doc.pages.size)
+        val minAt = if (hasCover) 1.coerceAtMost(doc.pages.size) else 0
+        val at = insertIndex.coerceIn(minAt, doc.pages.size)
+        val refPage = doc.pages.getOrNull((at - 1).coerceAtLeast(0)) ?: doc.pages.firstOrNull()
+        val pages = com.xnotes.platform.PdfImporter.pages(joined.sizes, joined.first, doc.dpi, refPage)
+        val cmds = pages.mapIndexed { i, page -> AddPage(doc, page, at + i).also { it.redo() } }
+        history.push(CompositeCommand(cmds))
+        afterPageEdit()
+        goToPage(at)
+    }
+
+    // [FORK:pdfinsert] Insert one or more images as whole PDF page(s) at an exact 0-based position
+    suspend fun insertImagesAsPagesAt(insertIndex: Int, uris: List<String>) {
+        if (uris.isEmpty()) return
+        val doc = state.document
+        val base = doc.pdfFile
+        val baseSource = pdfSource
+        val minAt = if (hasCover) 1.coerceAtMost(doc.pages.size) else 0
+        val previewAt = insertIndex.coerceIn(minAt, doc.pages.size)
+        val refPage = doc.pages.getOrNull((previewAt - 1).coerceAtLeast(0)) ?: doc.pages.firstOrNull()
+        val refWidthPts = refPage?.let { (it.width * 72.0 / doc.dpi).toFloat() }
+            ?: com.xnotes.custom.pdfinsert.PageInsertMath.DEFAULT_PAGE_WIDTH_PTS
+        importCancelled.set(false)
+        importing = true
+        val joined = try {
+            withContext(Dispatchers.IO) {
+                val parsedUris = uris.mapNotNull { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+                val imgPdf = com.xnotes.custom.pdfinsert.ImagePagePdfBuilder.buildPdfFromImages(
+                    context = appContext,
+                    imageUris = parsedUris,
+                    refWidthPts = refWidthPts,
+                    workDir = pdfDir,
+                    isCancelled = { importCancelled.get() },
+                ) ?: return@withContext null
+                try {
+                    val extra = com.xnotes.platform.PdfSource.open(imgPdf)
+                    val sizes = extra.allPageSizePoints()?.takeIf { it.isNotEmpty() }
+                    extra.close()
+                    if (sizes == null) return@withContext null
+                    joinFile(imgPdf, sizes, base, baseSource)
+                } finally {
+                    imgPdf.delete()
+                }
+            }
+        } finally {
+            importing = false
+        }
+        if (joined == null || importCancelled.get() || state.document !== doc || doc.pdfFile != base) {
+            joined?.file?.delete()
+            if (joined == null && !importCancelled.get()) {
+                message = appContext.getString(R.string.err_insert_image_page)
+            }
+            return
+        }
+        doc.pdfFile = joined.file
+        adoptOpenPdf(doc)
+        rebuildPdfSource()
+        val finalMinAt = if (hasCover) 1.coerceAtMost(doc.pages.size) else 0
+        val at = insertIndex.coerceIn(finalMinAt, doc.pages.size)
+        val finalRef = doc.pages.getOrNull((at - 1).coerceAtLeast(0)) ?: doc.pages.firstOrNull()
+        val pages = com.xnotes.platform.PdfImporter.pages(joined.sizes, joined.first, doc.dpi, finalRef)
         val cmds = pages.mapIndexed { i, page -> AddPage(doc, page, at + i).also { it.redo() } }
         history.push(CompositeCommand(cmds))
         afterPageEdit()
@@ -10424,6 +10487,15 @@ class Editor(
 
     override fun mirrorSelection(upsideDown: Boolean) = controller.mirrorSelection(upsideDown)
 
+    // [FORK:ui] Selection Rotate slider support (0°–360°)
+    override fun canRotateSelection() = controller.canRotateSelection()
+
+    override fun selectionRotationDegrees() = controller.selectionRotationDegrees()
+
+    override fun rotateSelectionBy(deltaDeg: Double?, preview: Boolean) = controller.rotateSelectionBy(deltaDeg, preview)
+
+    override fun finishRotateSelection() = controller.finishRotateSelection()
+
     override fun restyleSelection(color: Rgba?, width: Double?, preview: Boolean) {
         controller.restyleSelection(color, width, preview)
         if (!preview) color?.let { settings = settings.rememberColor(it) }
@@ -10442,8 +10514,27 @@ class Editor(
 
     override val holdShapeFollowsPenColor: Boolean get() = holdShapeStyle.followPenColor
 
-    override fun saveHoldShapeDefault(style: com.xnotes.custom.shapes.ShapeStyleSnapshot, followPenColor: Boolean) {
-        val next = com.xnotes.custom.shapes.HoldShapeStyle.fromSnapshot(style, followPenColor)
+    override val holdShapeFollowsPenStyle: Boolean get() = holdShapeStyle.followPenStyle
+
+    override fun activePenShapeStyle(): com.xnotes.custom.shapes.ActivePenStyle =
+        controller.activePenShapeStyle()
+
+    override fun applyShapeStyleAtomically(style: com.xnotes.custom.shapes.ShapeStyleSnapshot) {
+        controller.applyShapeStyleAtomically(style)
+        settings = settings.rememberColor(style.strokeColor)
+        style.fillColor?.let { settings = settings.rememberColor(it) }
+    }
+
+    override fun saveHoldShapeDefault(
+        style: com.xnotes.custom.shapes.ShapeStyleSnapshot,
+        followPenColor: Boolean,
+        followPenStyle: Boolean,
+    ) {
+        val next = com.xnotes.custom.shapes.HoldShapeStyle.fromSnapshot(
+            snap = style,
+            followPenColor = followPenColor,
+            followPenStyle = followPenStyle,
+        )
         applyHoldShapeStyle(next)
         // Also mirror fill/dash/neon/width onto ShapeConfig so the Shape tool matches too
         val synced = shapeConfig.copy(

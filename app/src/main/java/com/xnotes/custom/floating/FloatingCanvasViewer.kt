@@ -197,16 +197,28 @@ private fun PagedFloatingViewer(
             state = session.state
         }
 
+        var lastWarmedPdfKey = Int.MIN_VALUE
+        var lastTelemetryPage = -1
+        var lastTelemetryCount = -1
+        var lastTelemetryZoom = -1
+
         val reportView: () -> Unit = {
             if (!session.isClosed) {
                 val pageIdx = session.currentPageIndex()
                 val total = session.pageCount
                 val zoomPct = session.zoomPercent()
-                session.document.pages.getOrNull(pageIdx)?.pdfKey?.let { key ->
-                    session.pdfSource?.warmLinks(key)
+                val pdfKey = session.document.pages.getOrNull(pageIdx)?.pdfKey
+                if (pdfKey != null && pdfKey != lastWarmedPdfKey) {
+                    lastWarmedPdfKey = pdfKey
+                    session.pdfSource?.warmLinks(pdfKey)
                 }
                 session.scheduleSaveViewState()
-                latestTelemetryState.value(pageIdx, total, zoomPct)
+                if (pageIdx != lastTelemetryPage || total != lastTelemetryCount || zoomPct != lastTelemetryZoom) {
+                    lastTelemetryPage = pageIdx
+                    lastTelemetryCount = total
+                    lastTelemetryZoom = zoomPct
+                    latestTelemetryState.value(pageIdx, total, zoomPct)
+                }
             }
         }
 
@@ -289,18 +301,24 @@ private fun PagedFloatingViewer(
         }
         canvasView.afterLayout = reportView
 
-        PagedViewerHolder(canvasView, reportView)
+        val requestRender: () -> Unit = { canvasView.requestRender() }
+        PagedViewerHolder(canvasView, requestRender, reportView)
     }
 
     DisposableEffect(session, holder) {
-        session.onRequestRender = { holder.canvasView.requestRender() }
+        // Re-bind CanvasState hooks to this window's freshly attached CanvasView so cacheExecutor,
+        // mainHandler, and onCacheReady always belong to the live Popup window.
+        holder.canvasView.state = session.state
+        session.onRequestRender = holder.requestRender
         session.onViewUpdated = holder.reportView
         holder.reportView()
         onDispose {
             if (session.onViewUpdated === holder.reportView) {
                 session.onViewUpdated = null
             }
-            session.onRequestRender = null
+            if (session.onRequestRender === holder.requestRender) {
+                session.onRequestRender = null
+            }
         }
     }
 
@@ -314,13 +332,13 @@ private fun PagedFloatingViewer(
             if (view.state !== session.state) {
                 view.state = session.state
             }
-            view.requestRender()
         },
     )
 }
 
 private class PagedViewerHolder(
     val canvasView: CanvasView,
+    val requestRender: () -> Unit,
     val reportView: () -> Unit,
 )
 

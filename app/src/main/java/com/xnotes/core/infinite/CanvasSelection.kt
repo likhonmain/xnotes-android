@@ -300,6 +300,20 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         applyLive(Affine.rotateAbout(from.center, swept))
     }
 
+    // [FORK:ui] Turn the selection about its start box centre by an explicit radian delta (Rotate slider).
+    fun rotateLiveBy(deltaRad: Double) {
+        val from = startBox ?: return
+        if (kotlin.math.abs(deltaRad) < 1e-12) {
+            for (i in items.indices) items[i].restoreGeometry(startSnapshots[i])
+            follow.restore()
+            doc.itemsChanged(items)
+            box = from
+            return
+        }
+        box = from.copy(angle = from.angle + deltaRad)
+        applyLive(Affine.rotateAbout(from.center, deltaRad))
+    }
+
     /**
      * Turn the box alone and report the angle, for a drag the renderer is turning rather than the
      * model. The counterpart of [previewMove]: the model stays put until the finger lifts, and

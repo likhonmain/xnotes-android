@@ -486,6 +486,8 @@ private fun EditorScreen(
     var pendingCanvasInsert by remember { mutableStateOf<PendingInsert?>(null) }
     // The pane and page a side-panel "Insert PDF" picked a file for.
     var pendingPdfInsert by remember { mutableStateOf<PendingPdfInsert?>(null) }
+    // [FORK:pdfinsert] The pane and 0-based page slot for inserting image(s) as whole page(s).
+    var pendingImagePagesInsert by remember { mutableStateOf<PendingPdfInsert?>(null) }
     var pendingShareUri by remember { mutableStateOf<String?>(null) }
     var pendingSaveCopyUri by remember { mutableStateOf<String?>(null) }
     // A finished PDF render awaiting a SAF "Save as" destination (open-note / file / pages export).
@@ -846,10 +848,18 @@ private fun EditorScreen(
         if (uri != null && pane != null) pane.attachAudio(uri)
     }
 
-    // A PDF picked from a page's menu in the side panel; its pages go in right after that page.
+    // A PDF picked from the side panel; its pages go in at the chosen 0-based slot (beginning / after page / end).
     val insertPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val pending = pendingPdfInsert; pendingPdfInsert = null
-        if (uri != null && pending != null) scope.launch { pending.editor.insertPdfAfter(pending.after, uri.toString()) }
+        if (uri != null && pending != null) scope.launch { pending.editor.insertPdfAt(pending.insertAt, uri.toString()) }
+    }
+
+    // [FORK:pdfinsert] One or more images picked from the side panel to insert as whole page(s) at the chosen slot.
+    val insertImagePagesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val pending = pendingImagePagesInsert; pendingImagePagesInsert = null
+        if (uris.isNotEmpty() && pending != null) {
+            scope.launch { pending.editor.insertImagesAsPagesAt(pending.insertAt, uris.map { it.toString() }) }
+        }
     }
 
     // Images picked for the sticker library (multi-select), stored on disk by the editor.
@@ -1503,8 +1513,17 @@ private fun EditorScreen(
                 onSavePagesAsPdf = { pane, pages -> savePagesAsPdf(pane, pages) },
                 onSavePagesAsImages = { pane, pages -> savePagesAsImages(pane, pages) },
                 onInsertPdf = { pane, after ->
-                    pendingPdfInsert = PendingPdfInsert(pane, after)
+                    pendingPdfInsert = PendingPdfInsert(pane, after + 1)
                     insertPdfLauncher.launch(arrayOf("application/pdf"))
+                },
+                // [FORK:pdfinsert] Insert a PDF or whole-page image(s) at an exact 0-based page index
+                onInsertPdfAt = { pane, insertAt ->
+                    pendingPdfInsert = PendingPdfInsert(pane, insertAt)
+                    insertPdfLauncher.launch(arrayOf("application/pdf"))
+                },
+                onInsertImagePagesAt = { pane, insertAt ->
+                    pendingImagePagesInsert = PendingPdfInsert(pane, insertAt)
+                    insertImagePagesLauncher.launch(arrayOf("image/*"))
                 },
                 // [FORK:markdown] Launch SAF .md export picker from MarkdownSourceDialog
                 onExportMarkdown = { pane, md ->
@@ -1860,8 +1879,8 @@ private class PendingSelectiveImages(
     }
 }
 
-/** A side-panel "Insert PDF" waiting on the picker: the pane, and the page its pages go after. */
-private class PendingPdfInsert(val editor: Editor, val after: Int)
+/** A side-panel PDF or image-page insert waiting on the picker: the pane, and the 0-based slot its pages land at. */
+private class PendingPdfInsert(val editor: Editor, val insertAt: Int)
 
 /** Explorer picks waiting on the file their PDFs go to; [onStarted] runs once one is chosen. */
 private class PendingPdfs(val picked: List<com.xnotes.ui.BrowseEntry>, val onStarted: () -> Unit)
@@ -1939,6 +1958,9 @@ private class PaneActions(
     val onSavePagesAsPdf: (Editor, List<Int>) -> Unit,
     val onSavePagesAsImages: (Editor, List<Int>) -> Unit,
     val onInsertPdf: (Editor, Int) -> Unit,
+    // [FORK:pdfinsert] Exact-position PDF and whole-page image insertion callbacks
+    val onInsertPdfAt: (Editor, Int) -> Unit = { pane, idx -> onInsertPdf(pane, idx - 1) },
+    val onInsertImagePagesAt: (Editor, Int) -> Unit = { _, _ -> },
     // [FORK:markdown] Export raw Markdown source as a .md file
     val onExportMarkdown: (Editor, String) -> Unit = { _, _ -> },
     // [FORK:export] Open Selective Export dialog for this pane (note or infinite canvas)
@@ -2560,6 +2582,8 @@ private fun EditorPane(
                                 onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
                                 onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
                                 onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
+                                onInsertPdfAt = { insertAt -> actions.onInsertPdfAt(editor, insertAt) },
+                                onInsertImagePagesAt = { insertAt -> actions.onInsertImagePagesAt(editor, insertAt) },
                                 onImportTemplate = actions.onImportTemplate,
                                 onTemplateFromImage = actions.onTemplateFromImage,
                             )
