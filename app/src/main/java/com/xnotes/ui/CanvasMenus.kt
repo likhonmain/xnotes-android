@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,7 +28,9 @@ import androidx.compose.material.icons.outlined.GridOff
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
@@ -48,8 +52,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.xnotes.R
 import com.xnotes.core.model.DrawStyle
@@ -250,121 +263,150 @@ fun SelectionMenu(
     val yDp = with(density) { yPx.toDp() }
 
     CompositionLocalProvider(LocalTipSide provides tipSideFor(barAbove)) {
-        Row(
-            modifier = Modifier
-                .offset(xDp, yDp)
-                .floatingBar()
-                .padding(horizontal = BAR_END),
-        ) {
-            if (audio != null) {
-                val playing = AudioPlayback.session?.let { it.item === audio && it.playing } == true
-                ActionIcon(if (playing) XnotesIcons.pause else XnotesIcons.play, stringResource(if (playing) R.string.audio_pause else R.string.audio_play)) { host.playSelectedAudio() }
-            }
-            if (crops) ActionIcon(XnotesIcons.crop, stringResource(R.string.crop)) { host.startCrop() }
-            if (textBox != null) {
-                ActionIcon(XnotesIcons.edit, stringResource(R.string.edit_text)) { host.editSelectedTextBox() }
-                Box {
-                    ActionIcon(XnotesIcons.palette, stringResource(R.string.box_style)) { boxStyleOpen = true }
-                    if (boxStyleOpen) BoxStylePopup(host) { boxStyleOpen = false }
+        Box(modifier = Modifier.offset(xDp, yDp)) {
+            Row(
+                modifier = Modifier
+                    .floatingBar()
+                    .padding(horizontal = BAR_END),
+            ) {
+                if (audio != null) {
+                    val playing = AudioPlayback.session?.let { it.item === audio && it.playing } == true
+                    ActionIcon(if (playing) XnotesIcons.pause else XnotesIcons.play, stringResource(if (playing) R.string.audio_pause else R.string.audio_play)) { host.playSelectedAudio() }
                 }
-            }
-            ActionIcon(XnotesIcons.trash, stringResource(R.string.delete), shortcut = Keys.DELETE) { host.deleteSelection() }
-            ActionIcon(XnotesIcons.cut, stringResource(R.string.cut)) { host.cutSelection() }
-            ActionIcon(XnotesIcons.copy, stringResource(R.string.copy)) { host.copySelection(); host.dismissSelectionMenu() }
-            Box {
-                ActionIcon(XnotesIcons.front, stringResource(R.string.arrange)) { arrangeOpen = true }
-                DropdownMenu(
-                    expanded = arrangeOpen,
-                    onDismissRequest = { arrangeOpen = false },
-                    properties = PopupProperties(focusable = false),
-                ) {
-                    for ((how, label) in ARRANGE_ROWS) {
-                        MenuItem(stringResource(label), onClick = { arrangeOpen = false; host.arrange(how) })
+                if (crops) ActionIcon(XnotesIcons.crop, stringResource(R.string.crop)) { host.startCrop() }
+                if (textBox != null) {
+                    ActionIcon(XnotesIcons.edit, stringResource(R.string.edit_text)) { host.editSelectedTextBox() }
+                    Box {
+                        ActionIcon(XnotesIcons.palette, stringResource(R.string.box_style)) { boxStyleOpen = true }
+                        if (boxStyleOpen) BoxStylePopup(host) { boxStyleOpen = false }
                     }
                 }
-            }
-            ActionIcon(XnotesIcons.duplicate, stringResource(R.string.duplicate)) { host.duplicateSelection() }
-            // [FORK:ui] Direct Rotate button with 0°–360° live slider on the selection bar
-            if (rotates) {
+                ActionIcon(XnotesIcons.trash, stringResource(R.string.delete), shortcut = Keys.DELETE) { host.deleteSelection() }
+                ActionIcon(XnotesIcons.cut, stringResource(R.string.cut)) { host.cutSelection() }
+                ActionIcon(XnotesIcons.copy, stringResource(R.string.copy)) { host.copySelection(); host.dismissSelectionMenu() }
                 Box {
-                    ActionIcon(XnotesIcons.rotateRight, stringResource(R.string.rotate)) { rotateOpen = true }
-                    if (rotateOpen) {
-                        SelectionRotatePopup(host) {
+                    ActionIcon(XnotesIcons.front, stringResource(R.string.arrange)) {
+                        if (rotateOpen) { host.finishRotateSelection(); rotateOpen = false }
+                        arrangeOpen = true
+                    }
+                    DropdownMenu(
+                        expanded = arrangeOpen,
+                        onDismissRequest = { arrangeOpen = false },
+                        properties = PopupProperties(focusable = false),
+                    ) {
+                        for ((how, label) in ARRANGE_ROWS) {
+                            MenuItem(stringResource(label), onClick = { arrangeOpen = false; host.arrange(how) })
+                        }
+                    }
+                }
+                ActionIcon(XnotesIcons.duplicate, stringResource(R.string.duplicate)) { host.duplicateSelection() }
+                // [FORK:ui] Direct Rotate button toggling the above-bar 0°–360° live slider
+                if (rotates) {
+                    ActionIcon(XnotesIcons.rotateRight, stringResource(R.string.rotate)) {
+                        if (rotateOpen) {
                             host.finishRotateSelection()
                             rotateOpen = false
+                        } else {
+                            arrangeOpen = false
+                            overflowOpen = false
+                            styleOpen = false
+                            rotateOpen = true
                         }
+                    }
+                }
+                Box {
+                    ActionIcon(XnotesIcons.more, stringResource(R.string.more)) {
+                        if (rotateOpen) { host.finishRotateSelection(); rotateOpen = false }
+                        overflowOpen = true
+                    }
+                    DropdownMenu(
+                        expanded = overflowOpen,
+                        onDismissRequest = { overflowOpen = false },
+                        properties = PopupProperties(focusable = false),
+                    ) {
+                        // A lone recording's own actions come first.
+                        if (audio != null) {
+                            MenuItem(stringResource(R.string.rename), XnotesIcons.edit) { overflowOpen = false; renamingAudio = audio }
+                            onSaveAudio?.let { save ->
+                                MenuItem(stringResource(R.string.audio_save), XnotesIcons.download) { overflowOpen = false; save(audio) }
+                            }
+                            onShareAudio?.let { share ->
+                                MenuItem(stringResource(R.string.audio_share), XnotesIcons.share) { overflowOpen = false; share(audio) }
+                            }
+                            MenuItem(stringResource(R.string.audio_unlink), XnotesIcons.unlink) { overflowOpen = false; host.unlinkSelectedAudio() }
+                            MenuDivider()
+                        }
+                        // Empty when nothing selected carries ink or a fill: an image or a text box has
+                        // no colour-and-width pair to restyle.
+                        val styles = host.selectionStyles()
+                        MenuItem(stringResource(R.string.change_style), XnotesIcons.palette, enabled = styles.isNotEmpty() || host.selectionFills().isNotEmpty()) {
+                            overflowOpen = false; styleOpen = true
+                        }
+                        if (host.canLabelSelection()) {
+                            MenuItem(stringResource(R.string.shape_label), XnotesIcons.text) { overflowOpen = false; host.labelSelection() }
+                        }
+                        if (host.canRerouteSelection()) {
+                            MenuItem(stringResource(R.string.connector_reroute), XnotesIcons.magicWand) { overflowOpen = false; host.rerouteSelection() }
+                        }
+                        val mirrors = host.canMirrorSelection()
+                        MenuItem(stringResource(R.string.mirror_left_right), XnotesIcons.flipHorizontal, enabled = mirrors) {
+                            overflowOpen = false; host.mirrorSelection(upsideDown = false)
+                        }
+                        MenuItem(stringResource(R.string.mirror_upside_down), XnotesIcons.flipVertical, enabled = mirrors) {
+                            overflowOpen = false; host.mirrorSelection(upsideDown = true)
+                        }
+                        if (host.canGroupSelection()) {
+                            MenuItem(stringResource(R.string.group), XnotesIcons.group) { overflowOpen = false; host.groupSelection() }
+                        }
+                        if (host.canUngroupSelection()) {
+                            MenuItem(stringResource(R.string.ungroup), XnotesIcons.ungroup) { overflowOpen = false; host.ungroupSelection() }
+                        }
+                        // [FORK:anchor] Pin or unpin selected strokes/images relative to flowing text
+                        if (host.canToggleAnchorSelection()) {
+                            val pinned = host.isSelectionAnchored()
+                            MenuItem(
+                                stringResource(if (pinned) R.string.unpin_from_text else R.string.pin_to_text),
+                                if (pinned) XnotesIcons.unlink else XnotesIcons.link,
+                            ) {
+                                overflowOpen = false
+                                host.toggleAnchorSelection()
+                            }
+                        }
+                        MenuItem(stringResource(R.string.lock), XnotesIcons.lock) { overflowOpen = false; host.lockSelection() }
+                        MenuDivider()
+                        MenuItem(stringResource(R.string.copy_as_image), XnotesIcons.image) { overflowOpen = false; host.copySelectionAsImage() }
+                        onShareImage?.let { share ->
+                            MenuItem(stringResource(R.string.share_as_image), XnotesIcons.share) { overflowOpen = false; host.selectionImageForShare()?.let(share) }
+                        }
+                    }
+                    renamingAudio?.let { item ->
+                        AudioNameDialog(item.name, onConfirm = { renamingAudio = null; host.renameSelectedAudio(it) }) { renamingAudio = null }
                     }
                 }
             }
-            Box {
-                ActionIcon(XnotesIcons.more, stringResource(R.string.more)) { overflowOpen = true }
-                DropdownMenu(
-                    expanded = overflowOpen,
-                    onDismissRequest = { overflowOpen = false },
-                    properties = PopupProperties(focusable = false),
-                ) {
-                    // A lone recording's own actions come first.
-                    if (audio != null) {
-                        MenuItem(stringResource(R.string.rename), XnotesIcons.edit) { overflowOpen = false; renamingAudio = audio }
-                        onSaveAudio?.let { save ->
-                            MenuItem(stringResource(R.string.audio_save), XnotesIcons.download) { overflowOpen = false; save(audio) }
-                        }
-                        onShareAudio?.let { share ->
-                            MenuItem(stringResource(R.string.audio_share), XnotesIcons.share) { overflowOpen = false; share(audio) }
-                        }
-                        MenuItem(stringResource(R.string.audio_unlink), XnotesIcons.unlink) { overflowOpen = false; host.unlinkSelectedAudio() }
-                        MenuDivider()
-                    }
-                    // Empty when nothing selected carries ink or a fill: an image or a text box has
-                    // no colour-and-width pair to restyle.
-                    val styles = host.selectionStyles()
-                    MenuItem(stringResource(R.string.change_style), XnotesIcons.palette, enabled = styles.isNotEmpty() || host.selectionFills().isNotEmpty()) {
-                        overflowOpen = false; styleOpen = true
-                    }
-                    if (host.canLabelSelection()) {
-                        MenuItem(stringResource(R.string.shape_label), XnotesIcons.text) { overflowOpen = false; host.labelSelection() }
-                    }
-                    if (host.canRerouteSelection()) {
-                        MenuItem(stringResource(R.string.connector_reroute), XnotesIcons.magicWand) { overflowOpen = false; host.rerouteSelection() }
-                    }
-                    val mirrors = host.canMirrorSelection()
-                    MenuItem(stringResource(R.string.mirror_left_right), XnotesIcons.flipHorizontal, enabled = mirrors) {
-                        overflowOpen = false; host.mirrorSelection(upsideDown = false)
-                    }
-                    MenuItem(stringResource(R.string.mirror_upside_down), XnotesIcons.flipVertical, enabled = mirrors) {
-                        overflowOpen = false; host.mirrorSelection(upsideDown = true)
-                    }
-                    if (host.canGroupSelection()) {
-                        MenuItem(stringResource(R.string.group), XnotesIcons.group) { overflowOpen = false; host.groupSelection() }
-                    }
-                    if (host.canUngroupSelection()) {
-                        MenuItem(stringResource(R.string.ungroup), XnotesIcons.ungroup) { overflowOpen = false; host.ungroupSelection() }
-                    }
-                    // [FORK:anchor] Pin or unpin selected strokes/images relative to flowing text
-                    if (host.canToggleAnchorSelection()) {
-                        val pinned = host.isSelectionAnchored()
-                        MenuItem(
-                            stringResource(if (pinned) R.string.unpin_from_text else R.string.pin_to_text),
-                            if (pinned) XnotesIcons.unlink else XnotesIcons.link,
-                        ) {
-                            overflowOpen = false
-                            host.toggleAnchorSelection()
-                        }
-                    }
-                    MenuItem(stringResource(R.string.lock), XnotesIcons.lock) { overflowOpen = false; host.lockSelection() }
-                    MenuDivider()
-                    MenuItem(stringResource(R.string.copy_as_image), XnotesIcons.image) { overflowOpen = false; host.copySelectionAsImage() }
-                    onShareImage?.let { share ->
-                        MenuItem(stringResource(R.string.share_as_image), XnotesIcons.share) { overflowOpen = false; host.selectionImageForShare()?.let(share) }
-                    }
-                }
-                if (styleOpen) {
-                    // Closing settles any preview the slider left open.
-                    SelectionStylePopup(host) { host.restyleSelection(null, null); styleOpen = false }
-                }
-                renamingAudio?.let { item ->
-                    AudioNameDialog(item.name, onConfirm = { renamingAudio = null; host.renameSelectedAudio(it) }) { renamingAudio = null }
-                }
+            // [FORK:ui] Change style positioned to the side / above the selected drawing so real-time preview stays visible
+            if (styleOpen) {
+                SelectionStylePopup(
+                    host = host,
+                    selectionRect = rect,
+                    barOffsetX = xPx,
+                    barOffsetY = yPx,
+                    onDismiss = {
+                        host.restyleSelection(null, null)
+                        styleOpen = false
+                    },
+                )
+            }
+            // [FORK:ui] Placed above the selection bar (away from the drawing) so live rotation is unobstructed
+            if (rotateOpen && rotates) {
+                SelectionRotatePopup(
+                    host = host,
+                    preferAbove = barAbove,
+                    onDismiss = {
+                        host.finishRotateSelection()
+                        rotateOpen = false
+                    },
+                )
             }
         }
     }
@@ -400,15 +442,22 @@ private fun AudioNameDialog(initial: String, onConfirm: (String) -> Unit, onDism
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) {
+private fun SelectionStylePopup(
+    host: SelectionMenuHost,
+    selectionRect: com.xnotes.core.geometry.Rect,
+    barOffsetX: Float,
+    barOffsetY: Float,
+    onDismiss: () -> Unit,
+) {
     val palette = LocalPalette.current
+    val density = LocalDensity.current
     val opened = remember { host.selectionStyles() }
     val first = opened.firstOrNull()
     val shared = opened.firstOrNull()?.color?.takeIf { c -> opened.all { it.color == c } }
     var color by remember { mutableStateOf(shared ?: first?.color ?: Rgba(0, 0, 0)) }
     var width by remember { mutableStateOf((first?.width ?: 1.0).toFloat()) }
     val fills = remember { host.selectionFills() }
-    // [FORK:shapes] Rich shape styling (fill on/off + opacity, dashed, neon) + Apply to this / Make default
+    // [FORK:shapes] Real-time shape styling + explicit bottom "Apply to this" / "Apply as default" buttons that close immediately
     val openedShape = remember { host.selectionShapeStyle() }
     var shapeFill by remember { mutableStateOf(openedShape?.fill ?: false) }
     var shapeFillColor by remember { mutableStateOf(openedShape?.fillColor) }
@@ -418,11 +467,10 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
     var shapeDashGap by remember { mutableStateOf((openedShape?.dashGap ?: 8.0).toFloat()) }
     var shapeNeon by remember { mutableStateOf(openedShape?.neon ?: false) }
     var shapeNeonStrength by remember { mutableStateOf((openedShape?.neonStrength ?: 0.6).toFloat()) }
-    var makeDefault by remember { mutableStateOf(false) }
-    var followPenColor by remember { mutableStateOf(host.holdShapeFollowsPenColor) }
-    var followPenStyle by remember { mutableStateOf(false) }
-    var defaultActive by remember { mutableStateOf(host.holdShapeDefaultActive) }
-    var defaultFollowsPen by remember { mutableStateOf(host.holdShapeFollowsPenStyle) }
+    // True right after tapping "Match current pen" until any manual colour/width/fill/dash/neon edit occurs.
+    var matchingPen by remember { mutableStateOf(false) }
+    // Truthful readout of the persisted Hold-to-Draw default ("Matches current pen" vs "Custom style").
+    var savedDefaultIsCustom by remember { mutableStateOf(host.holdShapeDefaultActive && !host.holdShapeFollowsPenStyle) }
 
     fun currentShapeSnapshot(): com.xnotes.custom.shapes.ShapeStyleSnapshot? {
         val base = openedShape ?: return null
@@ -441,85 +489,149 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
         )
     }
 
-    fun syncDefaultIfArmed() {
-        if (!makeDefault) return
-        val snap = currentShapeSnapshot() ?: return
-        host.saveHoldShapeDefault(snap, followPenColor, followPenStyle)
-        defaultActive = true
-        defaultFollowsPen = followPenStyle
+    fun settlePreviews() {
+        host.restyleSelection(null, null)
+        if (openedShape != null) host.restyleSelectionShapes(null, preview = false)
     }
 
     fun applyShapeExtras(preview: Boolean = false) {
+        matchingPen = false
         val snap = currentShapeSnapshot() ?: return
         host.restyleSelectionShapes(snap, preview = preview)
-        if (!preview) syncDefaultIfArmed()
     }
 
-    fun applyCurrentPenStyle(saveAsDefault: Boolean) {
+    fun previewCurrentPen() {
         val pen = host.activePenShapeStyle() ?: return
         color = pen.color
         width = pen.shapeWidth.toFloat()
+        shapeFill = false
+        shapeFillColor = null
         shapeNeon = pen.neon
         shapeNeonStrength = pen.neonStrength.toFloat()
         shapeDashed = pen.dashed
         shapeDashLen = pen.dashLength.toFloat()
         shapeDashGap = pen.dashGap.toFloat()
+        matchingPen = true
         val snap = currentShapeSnapshot() ?: return
         host.applyShapeStyleAtomically(snap)
-        if (saveAsDefault) {
-            host.saveHoldShapeDefault(snap, followPenColor = true, followPenStyle = true)
-            defaultActive = true
-            defaultFollowsPen = true
-        }
     }
 
     // Ensure any active slider preview settles into a single undo step if the popup is dismissed mid-drag.
     DisposableEffect(Unit) {
-        onDispose {
-            host.restyleSelection(null, null)
-            if (openedShape != null) host.restyleSelectionShapes(null, preview = false)
-        }
+        onDispose { settlePreviews() }
     }
 
     // Only dropped colours selected: they have a fill and nothing else to restyle.
     val fillsOnly = first == null
     if (fillsOnly && fills.isEmpty()) return
 
-    ToolMenu(stringResource(R.string.title_change_style), onDismiss, focusable = false) {
-        MenuCard(buildList<MenuGroup> {
-            if (!fillsOnly) add {
-                Column(Modifier.padding(10.dp)) {
-                    PanelCaption(stringResource(R.string.caption_colour))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        host.hostToolbarColors.forEach { c ->
-                            ColorDot(c.toComposeColor(), selected = color == c) {
-                                color = c
-                                followPenStyle = false
-                                host.restyleSelection(c, null)
-                                syncDefaultIfArmed()
-                            }
-                        }
-                        ColorPickerDot(
-                            color,
-                            custom = color !in host.hostToolbarColors,
-                            onPick = {
-                                color = it
-                                followPenStyle = false
-                                host.restyleSelection(it, null)
-                                syncDefaultIfArmed()
-                            },
-                            dismissOnPick = false,
-                        ) { dismiss, pick ->
-                            ColorPickerPopup(
-                                initial = color,
-                                recents = host.hostRecentColors,
-                                onDismiss = dismiss,
-                                onPick = pick,
-                            )
-                        }
+    val gapPx = with(density) { 12.dp.roundToPx() }
+    val marginPx = with(density) { 10.dp.roundToPx() }
+    val positionProvider = remember(selectionRect, barOffsetX, barOffsetY, gapPx, marginPx) {
+        SelectionAvoidancePositionProvider(
+            selectionRect = selectionRect,
+            barOffsetX = barOffsetX,
+            barOffsetY = barOffsetY,
+            gapPx = gapPx,
+            marginPx = marginPx,
+        )
+    }
+
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            clippingEnabled = false,
+        ),
+    ) {
+        val cardShape = MaterialTheme.shapes.large
+        ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
+            Column(
+                modifier = Modifier
+                    .width(TOOL_MENU_WIDTH)
+                    .heightIn(max = 520.dp)
+                    .shadow(10.dp, cardShape)
+                    .clip(cardShape)
+                    .background(panelColors().sheet)
+                    .border(1.dp, palette.border.toComposeColor(), cardShape),
+            ) {
+                // Pinned header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, top = 8.dp, end = 10.dp, bottom = 4.dp)
+                        .height(30.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.title_change_style),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = { settlePreviews(); onDismiss() }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            XnotesIcons.close,
+                            contentDescription = stringResource(R.string.close),
+                            tint = palette.textDim.toComposeColor(),
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
-            }
+
+                // Scrollable live controls (changes preview in real time on the visible drawing!)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MenuCard(buildList<MenuGroup> {
+                        if (!fillsOnly) add {
+                            Column(Modifier.padding(10.dp)) {
+                                PanelCaption(stringResource(R.string.caption_colour))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    host.hostToolbarColors.forEach { c ->
+                                        ColorDot(c.toComposeColor(), selected = color == c) {
+                                            color = c
+                                            matchingPen = false
+                                            host.restyleSelection(c, null)
+                                        }
+                                    }
+                                    ColorPickerDot(
+                                        color,
+                                        custom = color !in host.hostToolbarColors,
+                                        onPick = {
+                                            color = it
+                                            matchingPen = false
+                                            host.restyleSelection(it, null)
+                                        },
+                                        dismissOnPick = false,
+                                    ) { dismiss, pick ->
+                                        ColorPickerPopup(
+                                            initial = color,
+                                            recents = host.hostRecentColors,
+                                            onDismiss = dismiss,
+                                            onPick = pick,
+                                        )
+                                    }
+                                }
+                            }
+                        }
             host.selectionTapePattern()?.let { opened ->
                 add {
                     var pattern by remember { mutableStateOf(opened) }
@@ -599,11 +711,10 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                     step = ToolConversions.WIDTH_STEP.toFloat(),
                     onChangeFinished = {
                         host.restyleSelection(null, null)
-                        syncDefaultIfArmed()
                     },
                 ) { w ->
                     width = w
-                    followPenStyle = false
+                    matchingPen = false
                     host.restyleSelection(null, w.toDouble(), preview = true)
                 }
             }
@@ -664,7 +775,6 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                             child = true,
                             onChangeFinished = {
                                 host.restyleSelectionShapes(null, preview = false)
-                                syncDefaultIfArmed()
                             },
                         ) { pct ->
                             shapeFillAlpha = (pct / 100.0).coerceIn(
@@ -688,7 +798,6 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                             child = true,
                             onChangeFinished = {
                                 host.restyleSelectionShapes(null, preview = false)
-                                syncDefaultIfArmed()
                             },
                         ) { v ->
                             shapeDashLen = v
@@ -701,7 +810,6 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                             child = true,
                             onChangeFinished = {
                                 host.restyleSelectionShapes(null, preview = false)
-                                syncDefaultIfArmed()
                             },
                         ) { v ->
                             shapeDashGap = v
@@ -712,7 +820,6 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                 add {
                     MenuSwitch(stringResource(R.string.caption_neon), shapeNeon) { on ->
                         shapeNeon = on
-                        followPenStyle = false
                         applyShapeExtras(preview = false)
                     }
                     if (shapeNeon) {
@@ -724,166 +831,289 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                             child = true,
                             onChangeFinished = {
                                 host.restyleSelectionShapes(null, preview = false)
-                                syncDefaultIfArmed()
                             },
                         ) { v ->
                             shapeNeonStrength = ToolConversions.intensityToNeonStrength(v.toDouble()).toFloat()
-                            followPenStyle = false
                             applyShapeExtras(preview = true)
                         }
                     }
                 }
             }
         })
-        // [FORK:shapes] Explicit "Apply to this" vs "Make default" selector + "Match current pen" / Follow pen colour / Reset default
-        if (openedShape != null) {
-            MenuCard(buildList<MenuGroup> {
-                add {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            ShapeScopeChip(
-                                label = stringResource(R.string.shape_style_apply_this),
-                                selected = !makeDefault,
-                                modifier = Modifier.weight(1f),
-                                onClick = { makeDefault = false },
-                            )
-                            ShapeScopeChip(
-                                label = stringResource(R.string.shape_style_make_default),
-                                selected = makeDefault,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    makeDefault = true
+                    // [FORK:shapes] 1-tap "Match current pen" live preview + truthful Hold-to-Draw default readout
+                    if (openedShape != null) {
+                        val activePen = host.activePenShapeStyle()
+                        MenuCard(buildList<MenuGroup> {
+                            if (activePen != null) {
+                                add {
+                                    val widthLabel = "%.1f".format(activePen.shapeWidth).trimEnd('0').trimEnd('.', ',')
+                                    val tag = buildString {
+                                        append(widthLabel)
+                                        if (activePen.neon) append(" · ").append(stringResource(R.string.caption_neon))
+                                        else if (activePen.dashed) append(" · ").append(stringResource(R.string.caption_dashed))
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                if (matchingPen) palette.selectionBackground.toComposeColor().copy(alpha = 0.55f)
+                                                else Color.Transparent,
+                                            )
+                                            .clickable { previewCurrentPen() }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(activePen.color.toComposeColor())
+                                                .border(
+                                                    width = if (activePen.neon) 2.dp else 1.dp,
+                                                    color = if (activePen.neon) Color.White else palette.border.toComposeColor(),
+                                                    shape = CircleShape,
+                                                ),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.shape_style_match_pen),
+                                            color = palette.text.toComposeColor(),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = tag,
+                                            color = palette.textDim.toComposeColor(),
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                        )
+                                        if (matchingPen) {
+                                            Icon(
+                                                XnotesIcons.check,
+                                                contentDescription = null,
+                                                tint = palette.accent.toComposeColor(),
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            add {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (savedDefaultIsCustom) R.string.shape_style_default_hint
+                                            else R.string.shape_style_default_pen_hint,
+                                        ),
+                                        color = palette.textDim.toComposeColor(),
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    )
+                                    if (savedDefaultIsCustom) {
+                                        PanelChip(stringResource(R.string.shape_style_reset_to_pen)) {
+                                            host.resetHoldShapeDefault()
+                                            savedDefaultIsCustom = false
+                                        }
+                                    }
+                                }
+                            }
+                        })
+                    } else if (!fillsOnly) {
+                        Text(
+                            stringResource(R.string.change_style_hint),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 2.dp),
+                        )
+                    }
+                }
+
+                // Pinned bottom Apply buttons: apply & immediately close the popup
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(palette.border.withAlpha(120).toComposeColor()),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (openedShape != null) {
+                        StyleActionButton(
+                            label = stringResource(R.string.shape_style_apply_this),
+                            primary = false,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                settlePreviews()
+                                onDismiss()
+                            },
+                        )
+                        StyleActionButton(
+                            label = stringResource(R.string.shape_style_apply_default),
+                            primary = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                settlePreviews()
+                                if (matchingPen) {
+                                    host.resetHoldShapeDefault()
+                                    savedDefaultIsCustom = false
+                                } else {
                                     currentShapeSnapshot()?.let {
                                         host.saveHoldShapeDefault(
                                             style = it,
-                                            followPenColor = if (followPenStyle) true else followPenColor,
-                                            followPenStyle = followPenStyle,
+                                            followPenColor = false,
+                                            followPenStyle = false,
                                         )
+                                        savedDefaultIsCustom = true
                                     }
-                                    defaultActive = true
-                                    defaultFollowsPen = followPenStyle
-                                },
-                            )
-                        }
-                        if (host.activePenShapeStyle() != null) {
-                            MenuSwitch(
-                                stringResource(R.string.shape_style_match_pen),
-                                followPenStyle,
-                            ) { on ->
-                                followPenStyle = on
-                                if (on) {
-                                    followPenColor = true
-                                    applyCurrentPenStyle(saveAsDefault = makeDefault)
-                                } else if (makeDefault) {
-                                    currentShapeSnapshot()?.let {
-                                        host.saveHoldShapeDefault(it, followPenColor, followPenStyle = false)
-                                    }
-                                    defaultActive = true
-                                    defaultFollowsPen = false
                                 }
-                            }
-                        }
-                        if (makeDefault && !followPenStyle) {
-                            MenuSwitch(
-                                stringResource(R.string.shape_style_follow_pen_color),
-                                followPenColor,
-                            ) { on ->
-                                followPenColor = on
-                                currentShapeSnapshot()?.let {
-                                    host.saveHoldShapeDefault(it, on, followPenStyle = false)
-                                }
-                                defaultActive = true
-                                defaultFollowsPen = false
-                            }
-                        }
-                        if (defaultActive) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    stringResource(
-                                        if (defaultFollowsPen) R.string.shape_style_default_pen_hint
-                                        else R.string.shape_style_default_hint,
-                                    ),
-                                    color = palette.textDim.toComposeColor(),
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                )
-                                PanelChip(stringResource(R.string.shape_style_reset_default)) {
-                                    host.resetHoldShapeDefault()
-                                    makeDefault = false
-                                    followPenStyle = false
-                                    defaultActive = false
-                                    defaultFollowsPen = false
-                                }
-                            }
-                        }
+                                onDismiss()
+                            },
+                        )
+                    } else {
+                        StyleActionButton(
+                            label = stringResource(R.string.apply),
+                            primary = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                settlePreviews()
+                                onDismiss()
+                            },
+                        )
                     }
                 }
-            })
-        } else if (!fillsOnly) {
-            Text(
-                stringResource(R.string.change_style_hint),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 2.dp),
-            )
+            }
         }
     }
 }
 
-// [FORK:shapes] Checkmark scope toggle chip ("Apply to this" vs "Make default") in Change style popup
+// [FORK:shapes] Explicit bottom Apply button ("Apply to this" / "Apply as default") that commits & closes Change style
 @Composable
-private fun ShapeScopeChip(
+private fun StyleActionButton(
     label: String,
-    selected: Boolean,
+    primary: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.small
-    val bg = if (selected) palette.selectionBackground.toComposeColor() else palette.bg.toComposeColor()
-    val border = if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor()
-    val fg = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor()
-    Row(
+    val bg = if (primary) palette.accent.toComposeColor() else palette.bg.toComposeColor()
+    val border = if (primary) palette.accent.toComposeColor() else palette.border.toComposeColor()
+    val fg = if (primary) {
+        if (palette.accent.luminance() > 0.55) Color(0xFF1C1E24) else Color.White
+    } else {
+        palette.text.toComposeColor()
+    }
+    Box(
         modifier = modifier
-            .height(34.dp)
+            .height(36.dp)
             .clip(shape)
             .background(bg)
             .border(1.dp, border, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
-        if (selected) {
-            Icon(
-                XnotesIcons.check,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.padding(end = 4.dp).size(14.dp),
-            )
-        }
         Text(
             text = label,
             color = fg,
             fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-// [FORK:ui] Live 0°–360° Rotate slider popup anchored to the selection bar's Rotate button
+/**
+ * [FORK:ui] Places [SelectionStylePopup] beside (right or left) or above the selected drawing so
+ * live style changes remain unobstructed in real time. Computes the drawing's exact window-space
+ * bounds from [anchorBounds] minus the bar's pane-local offset ([barOffsetX], [barOffsetY]).
+ */
+private class SelectionAvoidancePositionProvider(
+    private val selectionRect: com.xnotes.core.geometry.Rect,
+    private val barOffsetX: Float,
+    private val barOffsetY: Float,
+    private val gapPx: Int,
+    private val marginPx: Int,
+) : PopupPositionProvider {
+
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val pw = popupContentSize.width
+        val ph = popupContentSize.height
+        val maxX = (windowSize.width - pw - marginPx).coerceAtLeast(marginPx)
+        val maxY = (windowSize.height - ph - marginPx).coerceAtLeast(marginPx)
+
+        val paneOriginX = anchorBounds.left - barOffsetX.roundToInt()
+        val paneOriginY = anchorBounds.top - barOffsetY.roundToInt()
+        val selL = paneOriginX + selectionRect.left.roundToInt()
+        val selT = paneOriginY + selectionRect.top.roundToInt()
+        val selR = paneOriginX + selectionRect.right.roundToInt()
+        val selB = paneOriginY + selectionRect.bottom.roundToInt()
+
+        val sideY = anchorBounds.top.coerceIn(marginPx, maxY)
+        val centerX = (anchorBounds.left + (anchorBounds.width - pw) / 2).coerceIn(marginPx, maxX)
+
+        // 1) Right of selection (best for landscape/portrait tablets: zero overlap with drawing)
+        if (selR + gapPx + pw <= windowSize.width - marginPx) {
+            return IntOffset((selR + gapPx).coerceIn(marginPx, maxX), sideY)
+        }
+        // 2) Left of selection
+        if (selL - gapPx - pw >= marginPx) {
+            return IntOffset((selL - gapPx - pw).coerceIn(marginPx, maxX), sideY)
+        }
+        // 3) Above the selection bar
+        if (anchorBounds.top - gapPx - ph >= marginPx) {
+            return IntOffset(centerX, (anchorBounds.top - gapPx - ph).coerceIn(marginPx, maxY))
+        }
+        // 4) Below the selection (away from the drawing)
+        if (selB + gapPx + ph <= windowSize.height - marginPx) {
+            return IntOffset(centerX, (selB + gapPx).coerceIn(marginPx, maxY))
+        }
+
+        // 5) Fallback for huge full-screen selections: pick the screen edge with minimum overlap area
+        val candidates = listOf(
+            IntOffset(maxX, sideY),
+            IntOffset(marginPx, sideY),
+            IntOffset(centerX, marginPx),
+            IntOffset(centerX, maxY),
+        )
+        return candidates.minBy { pos -> overlapArea(pos.x, pos.y, pw, ph, selL, selT, selR, selB) }
+    }
+
+    private fun overlapArea(x: Int, y: Int, w: Int, h: Int, l: Int, t: Int, r: Int, b: Int): Long {
+        val ow = (minOf(x + w, r) - maxOf(x, l)).coerceAtLeast(0).toLong()
+        val oh = (minOf(y + h, b) - maxOf(y, t)).coerceAtLeast(0).toLong()
+        return ow * oh
+    }
+}
+
+// [FORK:ui] Compact 0°–360° Rotate slider popup anchored ABOVE the selection bar (never covering the drawing)
 @Composable
-private fun SelectionRotatePopup(host: SelectionMenuHost, onDismiss: () -> Unit) {
+private fun SelectionRotatePopup(
+    host: SelectionMenuHost,
+    preferAbove: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val density = LocalDensity.current
     val initialDeg = remember { host.selectionRotationDegrees().roundToInt().toFloat().coerceIn(0f, 360f) }
     var committedDeg by remember { mutableStateOf(initialDeg) }
     var angle by remember { mutableStateOf(initialDeg) }
@@ -892,71 +1122,143 @@ private fun SelectionRotatePopup(host: SelectionMenuHost, onDismiss: () -> Unit)
         onDispose { host.finishRotateSelection() }
     }
 
-    ToolMenu(stringResource(R.string.rotate), onDismiss, focusable = false) {
-        MenuCard(listOf {
-            Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PanelCaption(stringResource(R.string.shape_math_angle)) {
-                    CaptionValue("${angle.roundToInt()}°")
+    val gapPx = with(density) { 8.dp.roundToPx() }
+    val marginPx = with(density) { 8.dp.roundToPx() }
+    val positionProvider = remember(preferAbove, gapPx, marginPx) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                val x = (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
+                    .coerceIn(marginPx, maxX)
+                val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+                val y = if (preferAbove) {
+                    // Always sit ABOVE the selection bar so the drawing preview below remains unobstructed.
+                    (anchorBounds.top - popupContentSize.height - gapPx).coerceIn(marginPx, maxY)
+                } else {
+                    // Selection is touching the top edge (bar flipped below it): stay BELOW the bar away from the drawing.
+                    (anchorBounds.bottom + gapPx).coerceIn(marginPx, maxY)
                 }
-                Slider(
-                    value = angle,
-                    onValueChange = { raw ->
-                        val snapped = raw.roundToInt().toFloat().coerceIn(0f, 360f)
-                        angle = snapped
-                        host.rotateSelectionBy((snapped - committedDeg).toDouble(), preview = true)
-                    },
-                    onValueChangeFinished = {
-                        val delta = (angle - committedDeg).toDouble()
-                        host.rotateSelectionBy(delta, preview = false)
-                        committedDeg = angle
-                    },
-                    valueRange = 0f..360f,
-                    steps = 359,
-                    colors = NoTicks,
-                    modifier = Modifier.fillMaxWidth().height(32.dp),
+                return IntOffset(x, y)
+            }
+        }
+    }
+
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            clippingEnabled = false,
+        ),
+    ) {
+        val cardShape = MaterialTheme.shapes.large
+        Column(
+            modifier = Modifier
+                .width(264.dp)
+                .shadow(8.dp, cardShape)
+                .clip(cardShape)
+                .background(panelColors().sheet)
+                .border(1.dp, palette.border.toComposeColor(), cardShape)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.rotate),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Text(
+                    text = "${angle.roundToInt()}°",
+                    color = palette.accent.toComposeColor(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(end = 6.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    val palette = LocalPalette.current
-                    val chipShape = MaterialTheme.shapes.small
-                    val currentMod = angle.roundToInt() % 360
-                    for (preset in intArrayOf(0, 90, 180, 270)) {
-                        val selected = currentMod == preset
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(32.dp)
-                                .clip(chipShape)
-                                .background(
-                                    (if (selected) palette.selectionBackground else palette.bg).toComposeColor(),
-                                )
-                                .border(
-                                    1.dp,
-                                    (if (selected) palette.accent else palette.border).toComposeColor(),
-                                    chipShape,
-                                )
-                                .clickable {
-                                    val target = preset.toFloat()
-                                    val delta = (target - committedDeg).toDouble()
-                                    angle = target
-                                    host.rotateSelectionBy(delta, preview = false)
-                                    committedDeg = target
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "$preset°",
-                                color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
-                                fontSize = 12.sp,
-                                maxLines = 1,
+                    Icon(
+                        XnotesIcons.close,
+                        contentDescription = stringResource(R.string.close),
+                        tint = palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Slider(
+                value = angle,
+                onValueChange = { raw ->
+                    val snapped = raw.roundToInt().toFloat().coerceIn(0f, 360f)
+                    angle = snapped
+                    host.rotateSelectionBy((snapped - committedDeg).toDouble(), preview = true)
+                },
+                onValueChangeFinished = {
+                    val delta = (angle - committedDeg).toDouble()
+                    host.rotateSelectionBy(delta, preview = false)
+                    committedDeg = angle
+                },
+                valueRange = 0f..360f,
+                steps = 359,
+                colors = NoTicks,
+                modifier = Modifier.fillMaxWidth().height(28.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val chipShape = MaterialTheme.shapes.small
+                val currentMod = angle.roundToInt() % 360
+                for (preset in intArrayOf(0, 90, 180, 270)) {
+                    val selected = currentMod == preset
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                            .clip(chipShape)
+                            .background(
+                                (if (selected) palette.selectionBackground else palette.bg).toComposeColor(),
                             )
-                        }
+                            .border(
+                                1.dp,
+                                (if (selected) palette.accent else palette.border).toComposeColor(),
+                                chipShape,
+                            )
+                            .clickable {
+                                val target = preset.toFloat()
+                                val delta = (target - committedDeg).toDouble()
+                                angle = target
+                                host.rotateSelectionBy(delta, preview = false)
+                                committedDeg = target
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "$preset°",
+                            color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
-        })
+        }
     }
 }
 

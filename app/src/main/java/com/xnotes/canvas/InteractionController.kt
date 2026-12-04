@@ -1725,15 +1725,16 @@ class InteractionController(
     /** Replace the (uncommitted) live stroke with a recognized [ShapeItem], as one undoable add. */
     private fun commitRecognizedShape(stroke: Stroke, pageIndex: Int, rec: RecognizedShape) {
         val page = state.document.pages.getOrNull(pageIndex) ?: return
-        val penWidth = stroke.config.baseWidth * SHAPE_PEN_PARITY
-        val penColor = stroke.config.rgba // the as-drawn ink colour (not renderColor's alpha-scaled one)
+        // [FORK:shapes] Discard upstream 0.675x SHAPE_PEN_PARITY shrinkage: preserve exact drawn pen width & colour
+        val penWidth = com.xnotes.custom.shapes.HoldShapeStyle.exactPenHoldWidth(stroke)
+        val penColor = com.xnotes.custom.shapes.HoldShapeStyle.exactPenHoldColor(stroke)
         val penDashed = stroke.tool == Tool.DASHED // a dashed pen snaps to a dashed shape
-        // [FORK:shapes] Apply user's saved HoldShapeStyle default when enabled, else follow pen + shapeConfig.fill
+        // [FORK:shapes] Apply user's saved HoldShapeStyle default when enabled, else follow exact active pen
         val resolved = holdShapeStyle.resolveForHold(
             kind = rec.kind,
             penColor = penColor,
             penShapeWidth = penWidth,
-            penNeon = stroke.config.neon,
+            penNeon = stroke.config.neon && !penDashed,
             penNeonStrength = stroke.config.neonStrength,
             penDashed = penDashed,
             penDashLength = stroke.config.dashLength,
@@ -4363,20 +4364,22 @@ class InteractionController(
     fun selectionShapeStyle(): com.xnotes.custom.shapes.ShapeStyleSnapshot? =
         com.xnotes.custom.shapes.ShapeStyleSnapshot.fromShapes(selection.mapNotNull { it.item as? ShapeItem })
 
-    /** Current active pen's visual attributes (colour, hold-shape parity width, neon, intensity, dash). */
+    /** Current active pen's exact visual attributes (colour, exact 1.0x width, neon, intensity, dash). */
     fun activePenShapeStyle(): com.xnotes.custom.shapes.ActivePenStyle {
         val penTool = when {
             tool.isStroke && tool != Tool.HIGHLIGHTER -> tool
             else -> lastPenTool
         }
         val cfg = configFor(penTool)
-        val drawColor = (cfg.colorOverride ?: inkColor).copy(a = 255)
-        val baseW = if (!cfg.scale) cfg.baseWidth / state.zoom.coerceAtLeast(1e-6) else cfg.baseWidth
-        val shapeW = (baseW * SHAPE_PEN_PARITY).coerceIn(DrawStyle.MIN_WIDTH, DrawStyle.MAX_WIDTH)
+        val penNeon = cfg.neon && penTool != Tool.DASHED
+        val baseColor = (cfg.colorOverride ?: inkColor).copy(a = 255)
+        val drawColor = if (!penNeon && cfg.opacityEnabled) baseColor.scaleAlpha(cfg.opacity) else baseColor
+        val exactW = (if (!cfg.scale) cfg.baseWidth / state.zoom.coerceAtLeast(1e-6) else cfg.baseWidth)
+            .coerceIn(DrawStyle.MIN_WIDTH, DrawStyle.MAX_WIDTH)
         return com.xnotes.custom.shapes.ActivePenStyle(
             color = drawColor,
-            shapeWidth = shapeW,
-            neon = cfg.neon,
+            shapeWidth = exactW,
+            neon = penNeon,
             neonStrength = cfg.neonStrength.coerceIn(0.0, 1.0),
             dashed = penTool == Tool.DASHED,
             dashLength = cfg.dashLength.coerceIn(2.0, 40.0),

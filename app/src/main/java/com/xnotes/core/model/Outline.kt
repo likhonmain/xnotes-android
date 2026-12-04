@@ -56,18 +56,44 @@ internal object Outline {
         (width * (GLOW_FACTOR_MIN + GLOW_FACTOR_SPAN * strength.coerceIn(0.0, 1.0))).coerceAtLeast(GLOW_MIN)
 
     /**
-     * Neon: the lines as a glowing glass tube. A blurred halo in the line's colour (composited once
-     * at a glow alpha so corners don't blow out), the opaque body, then a thinner white-hot core
-     * down the middle so the colour reads at the tube's edges. [strength] scales the halo only.
+     * [FORK:shapes] 4-layer neon tube matching [Stroke.paintNeon] (wide outer bloom + tight
+     * saturated inner bloom + 10%-lightened body + exact 30% white-hot core without a 1px floor
+     * that washed out thin neon lines on white paper), while keeping [glowRadius] within upstream
+     * `paintBounds()`.
      */
     fun paintNeon(r: Renderer, paths: List<ShapePath>, fill: Rgba?, pen: Pen, strength: Double, bounds: Rect) {
         val s = strength.coerceIn(0.0, 1.0)
-        ShapePainter.fill(r, paths, fill, pen.color)
-        r.saveLayerAlpha(bounds, GLOW_ALPHA_MIN + GLOW_ALPHA_SPAN * s)
-        ShapePainter.stroke(r, paths, pen.copy(color = pen.color.withAlpha(255), glowRadius = glowRadius(pen.width, s)))
-        r.restore()
-        ShapePainter.stroke(r, paths, pen)
-        ShapePainter.stroke(r, paths, pen.copy(color = Rgba(255, 255, 255, 255), width = (pen.width * CORE_WIDTH_FRAC).coerceAtLeast(CORE_WIDTH_MIN)))
+        val body = pen.color.withAlpha(255)
+        val wideR = glowRadius(pen.width, s)
+        ShapePainter.fill(r, paths, fill, body)
+
+        // 1) Wide, faint outer bloom.
+        val wideAlpha = Stroke.NEON_BLOOM_WIDE_ALPHA_MIN + Stroke.NEON_BLOOM_WIDE_ALPHA_SPAN * s
+        if (wideAlpha > 0.0) {
+            r.saveLayerAlpha(bounds, wideAlpha)
+            ShapePainter.stroke(r, paths, pen.copy(color = body, glowRadius = wideR))
+            r.restore()
+        }
+
+        // 2) Tight, brighter saturated bloom hugging the line.
+        val tightAlpha = Stroke.NEON_BLOOM_TIGHT_ALPHA_MIN + Stroke.NEON_BLOOM_TIGHT_ALPHA_SPAN * s
+        if (tightAlpha > 0.0) {
+            val tightR = (pen.width * (Stroke.NEON_BLOOM_TIGHT_FACTOR_MIN + Stroke.NEON_BLOOM_TIGHT_FACTOR_SPAN * s))
+                .coerceAtLeast(Stroke.NEON_BLOOM_TIGHT_MIN)
+                .coerceAtMost(wideR)
+            r.saveLayerAlpha(bounds, tightAlpha)
+            ShapePainter.stroke(r, paths, pen.copy(color = body, glowRadius = tightR))
+            r.restore()
+        }
+
+        // 3) Tube body, lifted slightly toward white so it reads as lit.
+        ShapePainter.stroke(r, paths, pen.copy(color = Stroke.lighten(body, Stroke.NEON_BODY_LIGHTEN), glowRadius = 0.0))
+
+        // 4) Solid white-hot core at exact 30% of the tube width (no 1px floor).
+        val coreWidth = pen.width * Stroke.NEON_CORE_FRAC
+        if (coreWidth > 0.0) {
+            ShapePainter.stroke(r, paths, pen.copy(color = Rgba(255, 255, 255, 255), width = coreWidth, glowRadius = 0.0))
+        }
     }
 
     /**

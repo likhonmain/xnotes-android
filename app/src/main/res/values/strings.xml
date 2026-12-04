@@ -938,14 +938,13 @@
     <string name="preset_move_up">Move up</string>
     <string name="preset_move_down">Move down</string>
     <string name="preset_tap_line_hint">Tap a line to apply this preset</string>
-    <!-- [FORK:shapes] Hold-to-shape style defaults & Change style scope options -->
+    <!-- [FORK:shapes] Hold-to-draw style defaults & Change style action buttons -->
     <string name="shape_style_apply_this">Apply to this</string>
-    <string name="shape_style_make_default">Make default</string>
+    <string name="shape_style_apply_default">Apply as default</string>
     <string name="shape_style_match_pen">Match current pen</string>
-    <string name="shape_style_follow_pen_color">Follow pen colour</string>
-    <string name="shape_style_reset_default">Reset</string>
-    <string name="shape_style_default_hint">Custom default active for hold-to-shape</string>
-    <string name="shape_style_default_pen_hint">Hold-to-shape matches current pen style</string>
+    <string name="shape_style_reset_to_pen">Reset to pen</string>
+    <string name="shape_style_default_hint">Default: Custom style</string>
+    <string name="shape_style_default_pen_hint">Default: Matches current pen</string>
 
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>

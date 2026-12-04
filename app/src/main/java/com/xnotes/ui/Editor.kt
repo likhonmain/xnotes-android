@@ -10536,22 +10536,6 @@ class Editor(
             followPenStyle = followPenStyle,
         )
         applyHoldShapeStyle(next)
-        // Also mirror fill/dash/neon/width onto ShapeConfig so the Shape tool matches too
-        val synced = shapeConfig.copy(
-            strokeWidth = (style.strokeWidth / InteractionController.SHAPE_PEN_PARITY).coerceIn(1.0, 20.0),
-            fill = style.fill,
-            fillColor = style.fillColor,
-            fillAlpha = style.fillAlpha,
-            dashed = style.dashed,
-            dashLength = style.dashLength,
-            dashGap = style.dashGap,
-            neon = style.neon,
-            neonStrength = style.neonStrength,
-        )
-        updateShapeConfig(synced)
-        infiniteOrNull?.armShapeConfig(synced)
-        settings = settings.copy(shapeConfig = synced, holdShapeStyle = next)
-        settingsRepo.save(settings)
     }
 
     override fun resetHoldShapeDefault() {

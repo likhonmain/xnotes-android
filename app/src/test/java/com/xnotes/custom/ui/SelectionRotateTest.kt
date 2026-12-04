@@ -127,7 +127,7 @@ class SelectionRotateTest {
 
         val pen = ctrl.activePenShapeStyle()
         assertEquals(purple, pen.color)
-        assertEquals(6.0 * InteractionController.SHAPE_PEN_PARITY, pen.shapeWidth, 1e-6)
+        assertEquals(6.0, pen.shapeWidth, 1e-6)
         assertTrue(pen.neon)
         assertEquals(0.82, pen.neonStrength, 1e-6)
 

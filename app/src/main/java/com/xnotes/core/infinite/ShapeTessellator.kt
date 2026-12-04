@@ -5,9 +5,11 @@ import com.xnotes.core.vector.VectorContour
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.ConnectorItem
+import com.xnotes.core.model.Outline
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.ShapeLabel
+import com.xnotes.core.model.Stroke
 import com.xnotes.core.pal.FillRule
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.shapes.PathRole
@@ -33,14 +35,21 @@ import kotlin.math.atan2
 object ShapeTessellator {
 
     fun tessellate(shape: ShapeItem, tolerance: Double = StrokeTessellator.DEFAULT_TOLERANCE): List<MeshPart> =
-        tessellate(shape.paths(), shape.fillRgba, shape.pen(), tolerance)
+        tessellate(shape.paths(), shape.fillRgba, shape.pen(), tolerance, shape.neon && !shape.isFill, shape.neonStrength)
 
     /** A connector's line and heads, drawn like an open shape's. */
     fun tessellate(connector: ConnectorItem, tolerance: Double = StrokeTessellator.DEFAULT_TOLERANCE): List<MeshPart> =
-        tessellate(connector.paths(), null, connector.pen(), tolerance)
+        tessellate(connector.paths(), null, connector.pen(), tolerance, connector.neon, connector.neonStrength)
 
     /** [paths] filled with [fill] when there is one, then stroked with [pen]: a shape's parts. */
-    internal fun tessellate(paths: List<ShapePath>, fill: Rgba?, pen: Pen, tolerance: Double): List<MeshPart> {
+    internal fun tessellate(
+        paths: List<ShapePath>,
+        fill: Rgba?,
+        pen: Pen,
+        tolerance: Double,
+        neon: Boolean = false,
+        neonStrength: Double = 0.6,
+    ): List<MeshPart> {
         val flat = flatten(paths, tolerance)
         val parts = ArrayList<MeshPart>(2)
         for (path in flat) {
@@ -48,7 +57,32 @@ object ShapeTessellator {
             fillPart(path, color)?.let(parts::add)
         }
         val outline = outlineMesh(flat, pen, tolerance)
-        if (!outline.isEmpty) parts.add(MeshPart(outline, pen.color, InkPass.OPAQUE))
+        if (!outline.isEmpty) {
+            // [FORK:shapes] Emit InkPass.GLOW with the exact same 4-layer GlowSpec as neon strokes
+            val part = if (neon) {
+                val s = neonStrength.coerceIn(0.0, 1.0)
+                val body = pen.color.withAlpha(255)
+                val wideRadius = Outline.glowRadius(pen.width, s)
+                val tightRadius = (
+                    pen.width * (Stroke.NEON_BLOOM_TIGHT_FACTOR_MIN + Stroke.NEON_BLOOM_TIGHT_FACTOR_SPAN * s)
+                    ).coerceAtLeast(Stroke.NEON_BLOOM_TIGHT_MIN).coerceAtMost(wideRadius)
+                val glow = GlowSpec(
+                    wideRadius = wideRadius,
+                    wideAlpha = Stroke.NEON_BLOOM_WIDE_ALPHA_MIN + Stroke.NEON_BLOOM_WIDE_ALPHA_SPAN * s,
+                    tightRadius = tightRadius,
+                    tightAlpha = Stroke.NEON_BLOOM_TIGHT_ALPHA_MIN + Stroke.NEON_BLOOM_TIGHT_ALPHA_SPAN * s,
+                    bodyColor = Stroke.lighten(body, Stroke.NEON_BODY_LIGHTEN),
+                    coreColor = Rgba(255, 255, 255, 255),
+                    coreScale = Stroke.NEON_CORE_FRAC,
+                )
+                MeshPart(outline, body, InkPass.GLOW, glow)
+            } else if (pen.color.a < 255) {
+                MeshPart(outline, pen.color, InkPass.TRANSLUCENT)
+            } else {
+                MeshPart(outline, pen.color, InkPass.OPAQUE)
+            }
+            parts.add(part)
+        }
         return parts
     }
 

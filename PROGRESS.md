@@ -34,8 +34,9 @@ Set-Location 'd:\Antigravity\Xnotes-integration\xnotes-android'
 # 3. Build side-by-side debug APK
 .\gradlew.bat assembleDebug --no-configuration-cache
 
-# 4. Push to GitHub (HTTP/1.1 avoids occasional Windows HTTP/2 stream resets; triggers Release CI)
-git -c http.version=HTTP/1.1 push origin custom/main
+# 4. ALWAYS commit & push to GitHub once unit tests + assembleDebug pass (NO need to ask first; triggers Release CI)
+#    Uses OpenSSL TLS backend + HTTP/1.1 to avoid Windows schannel SEC_E_UNTRUSTED_ROOT & HTTP/2 resets
+git -c http.sslBackend=openssl -c http.version=HTTP/1.1 push origin custom/main
 ```
 
 ---
@@ -256,6 +257,14 @@ git -c http.version=HTTP/1.1 push origin custom/main
      - Added `ActivePenStyle` and persisted `followPenStyle: Boolean` (`"follow_pen_style"` in `settings.json`, backward-compatible) to `HoldShapeStyle`; tracked `lastPenTool` so active pen attributes (color, width, neon on/off, neon intensity, plus dash if dashed) resolve accurately even while in Lasso/Select mode.
      - Added a **`Match current pen`** switch inside **Change style**'s Hold-to-Shape card working cleanly with both **`Apply to this`** (atomically restyles the selected shape in 1 undo step via `applyShapeStyleAtomically` without modifying defaults) and **`Make default`** (persists `followPenStyle = true` so all future Hold-to-Draw shapes track the live active pen dynamically while respecting Fill choices).
 - **Verification:** **1,940 / 1,940** unit tests passing (`testDebugUnitTest` across `custom.*` [110], `canvas.*`, `format.*`, `core.model.*`, `core.text.*`, `settings.*`, `core.tools.*`, `core.infinite.*` — exit 0, 0 failed, 0 skipped); `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, exit 0).
+- **Post-Device Fixes & Polish (`2026-12-04`, follow-up to `38f4c6e`):**
+  1. **Rotate Slider Positioned Above the Selection Bar (`CanvasMenus.kt`):** Replaced `ToolMenu` (Material3 downward `DropdownMenu`, which dropped straight over the selected drawing below the bar) with a compact floating `Popup` anchored to the full `SelectionMenu` bar using an upward-preferring `PopupPositionProvider` (`preferAbove = barAbove`) so the Rotate slider always sits cleanly above the bar (or below when the selection touches the top edge) and never blocks the live rotation preview.
+  2. **Hold-to-Draw Exact Pen Width & 4-Layer Neon Fidelity (`HoldShapeStyle.kt`, `Outline.kt`, `ShapeTessellator.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`, `InfiniteEditor.kt`):**
+     - Discarded upstream's `SHAPE_PEN_PARITY = 0.675` shrinkage on Hold-to-Draw and active-pen style matching (`HoldShapeStyle.exactPenHoldWidth` preserves exact `1.0× baseWidth` when pressure is off and the live interior ribbon pressure width when pressure is on; `exactPenHoldColor` preserves pen opacity when non-neon).
+     - Upgraded `Outline.paintNeon` (paged shapes & connectors) and `ShapeTessellator.tessellate` (infinite canvas shapes & connectors via `InkPass.GLOW` + `GlowSpec`) to match `Stroke.paintNeon`'s 4-layer neon tube (wide bloom + tight saturated inner bloom + 10%-lightened body + exact 30% white core with no `1.0px` floor that washed out thin red neon lines on white paper), while preserving `Outline.glowRadius` bounds for upstream `NeonPaintBoundsTest`.
+     - Fixed `InfiniteEditor.activePenShapeStyle()` reading stale `cfg.rgba` instead of `cfg.colorOverride ?: inkColor`, and stopped `saveHoldShapeDefault` from mutating unrelated `ShapeConfig` (preventing standalone Shape tool Fill from leaking into Hold-to-Draw).
+  3. **Redesigned & Repositioned Change Style Popup (`CanvasMenus.kt`, `strings.xml`):** Moved `SelectionStylePopup` out of the downward `DropdownMenu` into a custom `Popup` using `SelectionAvoidancePositionProvider` (automatically opening to the right, left, or above the selected drawing so real-time live changes are never covered); removed the confusing `Follow pen colour` switch; added a live-preview 1-tap **`Match current pen`** row (colour/neon dot + exact width/neon/dash badge), truthful `Default: ...` status + `Reset to pen` chip, and pinned bottom **`Apply to this`** and **`Apply as default`** buttons that immediately apply and close the popup.
+  - **Verification:** **1,514 / 1,514** targeted unit tests passing (`testDebugUnitTest` across `custom.*` [111], `canvas.*`, `core.model.*`, `core.infinite.*`, `settings.*`, `format.*` — exit 0) + `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, exit 0).
 
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
@@ -322,9 +331,9 @@ git -c http.version=HTTP/1.1 push origin custom/main
 
 ### Modified Upstream Files (Keep Diffs Minimal & Marked with `// [FORK:...]`)
 - **Build & Identity:** `gradle/libs.versions.toml`, `app/build.gradle.kts`, `app/proguard-rules.pro`, `app/src/main/AndroidManifest.xml`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
-- **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Preferences.kt`, `Settings.kt`, `SettingsBackup.kt`, `JsonStore.kt`, `ViewStateStore.kt`
+- **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Outline.kt`, `Preferences.kt`, `Settings.kt`, `SettingsBackup.kt`, `JsonStore.kt`, `ViewStateStore.kt`
 - **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
-- **Templates & Interaction:** `TemplateLibrary.kt`, `ShapeRecognizer.kt`, `CanvasState.kt`, `CanvasSelection.kt`, `FlowTextController.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`
+- **Templates & Interaction:** `TemplateLibrary.kt`, `ShapeRecognizer.kt`, `ShapeTessellator.kt`, `CanvasState.kt`, `CanvasSelection.kt`, `FlowTextController.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`
 - **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `SidePanel.kt`, `ColorPicker.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`
 - **Tools Model & Tests:** `ToolbarLayout.kt`, `ToolbarLayoutTest.kt`
 
@@ -376,4 +385,5 @@ After completing any new phase or notable fix on `custom/main`:
 1. Append a new `### Phase N — ...` entry under **Section 3** with commit hash, goal, root cause/fix, and exact files created/modified.
 2. Update **Section 2 (Current Snapshot)** and **Section 4 (Master File Edit Map)** if new files were added.
 3. Keep `XNOTES_MD_ECOSYSTEM.md` (both repo root and skill reference) in sync for architectural changes.
-4. For docs-only commits (no code changes), include `[skip ci]` in the commit message so GitHub Actions does not publish a duplicate APK release.
+4. **MANDATORY AUTO-PUSH RULE (User-Requested Standing Rule):** After every code change, once unit tests (`testDebugUnitTest`) AND debug APK build (`assembleDebug`) pass and verify cleanly, **ALWAYS commit on `custom/main` and push to `origin/custom/main` automatically without asking first** (`git -c http.sslBackend=openssl -c http.version=HTTP/1.1 push origin custom/main`), so GitHub Actions immediately builds and publishes the updated Release APK for the user's tablet.
+5. For docs-only commits (no code changes), include `[skip ci]` in the commit message so GitHub Actions does not publish a duplicate APK release.

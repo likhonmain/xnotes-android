@@ -1141,13 +1141,15 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             else -> lastPenTool
         }
         val cfg = configFor(penTool)
-        val drawColor = cfg.rgba.copy(a = 255)
-        val baseW = if (!cfg.scale) cfg.baseWidth / viewport.zoom.coerceAtLeast(1e-6) else cfg.baseWidth
-        val shapeW = (baseW * InteractionController.SHAPE_PEN_PARITY).coerceIn(DrawStyle.MIN_WIDTH, DrawStyle.MAX_WIDTH)
+        val penNeon = cfg.neon && penTool != Tool.DASHED
+        val baseColor = (cfg.colorOverride ?: inkColor).copy(a = 255)
+        val drawColor = if (!penNeon && cfg.opacityEnabled) baseColor.scaleAlpha(cfg.opacity) else baseColor
+        val exactW = (if (!cfg.scale) cfg.baseWidth / viewport.zoom.coerceAtLeast(1e-6) else cfg.baseWidth)
+            .coerceIn(DrawStyle.MIN_WIDTH, DrawStyle.MAX_WIDTH)
         return com.xnotes.custom.shapes.ActivePenStyle(
             color = drawColor,
-            shapeWidth = shapeW,
-            neon = cfg.neon,
+            shapeWidth = exactW,
+            neon = penNeon,
             neonStrength = cfg.neonStrength.coerceIn(0.0, 1.0),
             dashed = penTool == Tool.DASHED,
             dashLength = cfg.dashLength.coerceIn(2.0, 40.0),
@@ -1211,18 +1213,6 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             followPenStyle = followPenStyle,
         )
         holdShapeStyle = next
-        val synced = shapeConfig.copy(
-            strokeWidth = (style.strokeWidth / InteractionController.SHAPE_PEN_PARITY).coerceIn(1.0, 20.0),
-            fill = style.fill,
-            fillColor = style.fillColor,
-            fillAlpha = style.fillAlpha,
-            dashed = style.dashed,
-            dashLength = style.dashLength,
-            dashGap = style.dashGap,
-            neon = style.neon,
-            neonStrength = style.neonStrength,
-        )
-        updateShapeConfig(synced)
         onHoldShapeStyleChanged?.invoke(next)
     }
 

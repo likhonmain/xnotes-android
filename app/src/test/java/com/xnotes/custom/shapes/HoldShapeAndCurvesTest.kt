@@ -1,12 +1,18 @@
 package com.xnotes.custom.shapes
 
 import com.xnotes.core.geometry.Pt
+import com.xnotes.core.infinite.InkPass
+import com.xnotes.core.infinite.ShapeTessellator
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.model.Stroke
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.CubicFit
+import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.ShapeRecognizer
 import com.xnotes.core.tools.ShapeConfig
+import com.xnotes.core.tools.Tool
+import com.xnotes.core.tools.ToolConfig
 import com.xnotes.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,7 +35,7 @@ class HoldShapeAndCurvesTest {
     // --- HoldShapeStyle & Settings persistence ---
 
     @Test
-    fun holdShapeStyle_factoryDefaultFollowsPenAndShapeConfigFill() {
+    fun holdShapeStyle_factoryDefaultMatchesExactPenWithoutLeakingShapeConfigFill() {
         val style = HoldShapeStyle.DEFAULT
         val penColor = Rgba(25, 118, 210, 255)
         val cfg = ShapeConfig(fill = true, fillAlpha = 0.30)
@@ -39,16 +45,57 @@ class HoldShapeAndCurvesTest {
             penShapeWidth = 4.0,
             penNeon = true,
             penNeonStrength = 0.7,
-            penDashed = true,
+            penDashed = false,
             penDashLength = 12.0,
             penDashGap = 6.0,
             shapeConfig = cfg,
         )
         assertEquals(penColor, resolved.color)
         assertEquals(4.0, resolved.width, 1e-6)
-        assertNotNull(resolved.fill)
+        assertNull("Default pen matching must not leak standalone ShapeConfig fill", resolved.fill)
         assertTrue(resolved.neon)
-        assertTrue(resolved.dashed)
+        assertEquals(0.7, resolved.neonStrength, 1e-6)
+        assertFalse(resolved.dashed)
+    }
+
+    @Test
+    fun exactPenHoldWidthAndColorPreserveFullWidthPressureAndOpacity() {
+        val red = Rgba(229, 57, 53, 255)
+        // Pressure OFF: exact 1.0x baseWidth (no 0.675 shrinkage)
+        val noPressure = Stroke(
+            tool = Tool.PEN,
+            config = ToolConfig(baseWidth = 5.0, pressureEnabled = false, rgba = red, neon = true, neonStrength = 0.75),
+            samples = MutableList(12) { i -> Sample(i * 10.0, 50.0, 0.4) },
+        )
+        assertEquals(5.0, HoldShapeStyle.exactPenHoldWidth(noPressure), 1e-6)
+        assertEquals(red, HoldShapeStyle.exactPenHoldColor(noPressure))
+
+        // Pressure ON at full pressure: exact 1.0x baseWidth
+        val firmPressure = Stroke(
+            tool = Tool.PEN,
+            config = ToolConfig(baseWidth = 5.0, pressureEnabled = true, pressureMinFactor = 0.35, rgba = red, neon = true),
+            samples = MutableList(12) { i -> Sample(i * 10.0, 50.0, 1.0) },
+        )
+        assertEquals(5.0, HoldShapeStyle.exactPenHoldWidth(firmPressure), 0.15)
+
+        // Pressure ON at light pressure: stays thinner than firm pressure (matches drawn pressure ribbon)
+        val lightPressure = Stroke(
+            tool = Tool.PEN,
+            config = ToolConfig(baseWidth = 5.0, pressureEnabled = true, pressureMinFactor = 0.35, rgba = red, neon = false, opacityEnabled = true, opacity = 0.5),
+            samples = MutableList(12) { i -> Sample(i * 10.0, 50.0, 0.2) },
+        )
+        val lightW = HoldShapeStyle.exactPenHoldWidth(lightPressure)
+        assertTrue("Light pressure width ($lightW) should reflect light drawn ribbon (< 3.5)", lightW < 3.5)
+        assertTrue("Light pressure width ($lightW) should stay above min floor", lightW >= 1.5)
+        assertEquals(red.scaleAlpha(0.5), HoldShapeStyle.exactPenHoldColor(lightPressure))
+
+        // Neon shape on infinite canvas emits InkPass.GLOW matching Stroke's 4-layer glow spec
+        val neonRect = ShapeItem(ShapeKind.RECTANGLE, Pt(0.0, 0.0), Pt(100.0, 80.0), red, 5.0, neon = true, neonStrength = 0.8)
+        val parts = ShapeTessellator.tessellate(neonRect, 0.5)
+        val glowPart = parts.singleOrNull { it.pass == InkPass.GLOW }
+        assertNotNull("Neon ShapeItem on infinite canvas must emit InkPass.GLOW", glowPart)
+        assertNotNull(glowPart?.glow)
+        assertEquals(Stroke.NEON_CORE_FRAC, glowPart!!.glow!!.coreScale, 1e-6)
     }
 
     @Test

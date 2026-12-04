@@ -1814,15 +1814,16 @@ class InfiniteInteraction(
         val path = stroke.tip?.let { stroke.samples + it } ?: stroke.samples
         if (path.size < InteractionController.SHAPE_MIN_SAMPLES) return
         val rec = ShapeRecognizer.recognize(path) ?: return
-        val penWidth = stroke.config.baseWidth * InteractionController.SHAPE_PEN_PARITY
-        val penColor = stroke.config.rgba // the as-drawn colour, not the alpha-scaled render one
+        // [FORK:shapes] Discard upstream 0.675x SHAPE_PEN_PARITY shrinkage: preserve exact drawn pen width & colour
+        val penWidth = com.xnotes.custom.shapes.HoldShapeStyle.exactPenHoldWidth(stroke)
+        val penColor = com.xnotes.custom.shapes.HoldShapeStyle.exactPenHoldColor(stroke)
         val penDashed = stroke.tool == Tool.DASHED // a dashed pen snaps to a dashed shape
-        // [FORK:shapes] Apply user's saved HoldShapeStyle default when enabled, else follow pen + shapeConfig.fill
+        // [FORK:shapes] Apply user's saved HoldShapeStyle default when enabled, else follow exact active pen
         val resolved = holdShapeStyle().resolveForHold(
             kind = rec.kind,
             penColor = penColor,
             penShapeWidth = penWidth,
-            penNeon = stroke.config.neon,
+            penNeon = stroke.config.neon && !penDashed,
             penNeonStrength = stroke.config.neonStrength,
             penDashed = penDashed,
             penDashLength = stroke.config.dashLength,

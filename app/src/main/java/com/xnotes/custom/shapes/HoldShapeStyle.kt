@@ -2,11 +2,14 @@ package com.xnotes.custom.shapes
 
 import com.xnotes.core.history.Command
 import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.model.Stroke
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.ShapeConfig
+import com.xnotes.core.tools.Tool
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -66,27 +69,41 @@ data class HoldShapeStyle(
         penDashGap: Double,
         shapeConfig: ShapeConfig,
     ): ResolvedShapeStyle {
-        if (!enabled) {
+        val exactPenWidth = penShapeWidth.coerceIn(0.5, DrawStyle.MAX_WIDTH)
+        val exactPenNeon = penNeon && !penDashed
+        val exactPenNeonStrength = penNeonStrength.coerceIn(0.0, 1.0)
+        val exactPenDashLen = penDashLength.coerceIn(2.0, 40.0)
+        val exactPenDashGap = penDashGap.coerceIn(2.0, 40.0)
+
+        // Default mode (not enabled, or explicitly following pen style): reproduce the active pen's
+        // exact attributes verbatim (zero shrinkage, zero unexpected fill/dash overrides).
+        if (!enabled || followPenStyle) {
+            val resolvedFill = if (enabled && fill && kind.isClosed) {
+                (fillColor ?: penColor.withAlpha(255))
+                    .scaleAlpha(fillAlpha.coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX))
+            } else {
+                null
+            }
             return ResolvedShapeStyle(
                 color = penColor,
-                width = penShapeWidth,
-                fill = shapeConfig.fillFor(kind, penColor),
-                neon = penNeon,
-                neonStrength = penNeonStrength,
+                width = exactPenWidth,
+                fill = resolvedFill,
+                neon = exactPenNeon,
+                neonStrength = exactPenNeonStrength,
                 dashed = penDashed,
-                dashLength = penDashLength,
-                dashGap = penDashGap,
+                dashLength = exactPenDashLen,
+                dashGap = exactPenDashGap,
             )
         }
-        val outline = if (followPenStyle || followPenColor) penColor else strokeColor
-        val resolvedWidth = if (followPenStyle) penShapeWidth.coerceIn(1.0, 80.0) else strokeWidth.coerceIn(1.0, 80.0)
-        val resolvedNeon = if (followPenStyle) penNeon else neon
-        val resolvedNeonStrength = (if (followPenStyle) penNeonStrength else neonStrength).coerceIn(0.0, 1.0)
-        val resolvedDashed = if (followPenStyle) (dashed || penDashed) else dashed
-        val resolvedDashLength = (if (followPenStyle && penDashed && !dashed) penDashLength else dashLength).coerceIn(2.0, 40.0)
-        val resolvedDashGap = (if (followPenStyle && penDashed && !dashed) penDashGap else dashGap).coerceIn(2.0, 40.0)
+        val outline = if (followPenColor) penColor else strokeColor
+        val resolvedWidth = strokeWidth.coerceIn(0.5, DrawStyle.MAX_WIDTH)
+        val resolvedNeon = neon && !dashed
+        val resolvedNeonStrength = neonStrength.coerceIn(0.0, 1.0)
+        val resolvedDashLength = dashLength.coerceIn(2.0, 40.0)
+        val resolvedDashGap = dashGap.coerceIn(2.0, 40.0)
         val resolvedFill = if (fill && kind.isClosed) {
-            (fillColor ?: outline).scaleAlpha(fillAlpha.coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX))
+            (fillColor ?: outline.withAlpha(255))
+                .scaleAlpha(fillAlpha.coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX))
         } else {
             null
         }
@@ -96,7 +113,7 @@ data class HoldShapeStyle(
             fill = resolvedFill,
             neon = resolvedNeon,
             neonStrength = resolvedNeonStrength,
-            dashed = resolvedDashed,
+            dashed = dashed,
             dashLength = resolvedDashLength,
             dashGap = resolvedDashGap,
         )
@@ -121,6 +138,42 @@ data class HoldShapeStyle(
     companion object {
         val DEFAULT = HoldShapeStyle()
 
+        /**
+         * Exact visual stroke width for a Hold-to-Draw snap with ZERO upstream `0.675` shrinkage:
+         * - When pressure is off (or dashed pen): exact `1.0 × stroke.config.baseWidth`.
+         * - When pressure is on: the actual rendered body width from the live stroke's interior
+         *   pressure-modulated ribbon (`2 × halfWidth`, 65th percentile skipping touch-down/dwell
+         *   endpoints), so the snapped shape stays pixel-identical to what the user just drew.
+         */
+        fun exactPenHoldWidth(stroke: Stroke): Double {
+            val base = stroke.config.baseWidth.coerceIn(0.5, DrawStyle.MAX_WIDTH)
+            if (!stroke.config.pressureEnabled || stroke.tool == Tool.DASHED) return base
+            val hws = stroke.geometry().halfWidths
+            if (hws.isEmpty()) return base
+            val n = hws.size
+            val trim = if (n >= 8) (n * 0.15).toInt().coerceAtMost(n / 4) else 0
+            val sampled = DoubleArray(n - 2 * trim)
+            var count = 0
+            for (i in trim until (n - trim)) {
+                val d = hws[i].toDouble() * 2.0
+                if (d.isFinite() && d > 0.0) sampled[count++] = d
+            }
+            if (count == 0) return base
+            sampled.sort(0, count)
+            val idx = ((count - 1) * 0.65).roundToInt().coerceIn(0, count - 1)
+            return sampled[idx].coerceIn(0.5, DrawStyle.MAX_WIDTH)
+        }
+
+        /**
+         * Exact ink colour for a Hold-to-Draw snap: full-alpha body when neon is enabled, or the
+         * stroke's opacity-scaled render colour when pen opacity is enabled.
+         */
+        fun exactPenHoldColor(stroke: Stroke): Rgba = when {
+            stroke.config.neon && stroke.tool != Tool.DASHED -> stroke.config.rgba.withAlpha(255)
+            stroke.config.opacityEnabled -> stroke.renderColor
+            else -> stroke.config.rgba
+        }
+
         fun fromSnapshot(
             snap: ShapeStyleSnapshot,
             followPenColor: Boolean = false,
@@ -130,8 +183,8 @@ data class HoldShapeStyle(
                 enabled = true,
                 followPenColor = followPenColor || followPenStyle,
                 followPenStyle = followPenStyle,
-                strokeColor = snap.strokeColor.copy(a = 255),
-                strokeWidth = snap.strokeWidth.coerceIn(1.0, 80.0),
+                strokeColor = snap.strokeColor,
+                strokeWidth = snap.strokeWidth.coerceIn(0.5, DrawStyle.MAX_WIDTH),
                 fill = snap.fill,
                 fillColor = snap.fillColor?.copy(a = 255),
                 fillAlpha = snap.fillAlpha.coerceIn(ShapeConfig.FILL_ALPHA_MIN, ShapeConfig.FILL_ALPHA_MAX),
