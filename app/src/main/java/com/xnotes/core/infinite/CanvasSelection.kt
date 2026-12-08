@@ -16,6 +16,7 @@ import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.GeometrySnapshot
 import com.xnotes.core.model.GlueFollow
+import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.ShapeHandle
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.TapeItem
@@ -90,6 +91,9 @@ class CanvasSelection(private val doc: InfiniteDocument) {
     /** True when the selection is one shape boxed by its own frame, which a drag keeps turned. */
     val isFramedShape: Boolean get() = (items.singleOrNull() as? ShapeItem)?.frameObb() != null || loneTapeBox != null
 
+    // [FORK:anchor] True when the selection is a single ImageItem, which carries its own turned box.
+    val isFramedImage: Boolean get() = items.singleOrNull() is ImageItem
+
     /** The lone selected rectangle of tape, boxed by its own turned frame, whose corners move freely. */
     private val loneTapeBox: TapeItem? get() = (items.singleOrNull() as? TapeItem)?.takeIf { it.mode == TapeMode.RECTANGLE }
 
@@ -103,6 +107,7 @@ class CanvasSelection(private val doc: InfiniteDocument) {
 
     private fun boxOf(of: List<CanvasItem>): Obb? =
         (of.singleOrNull() as? ShapeItem)?.frameObb()
+            ?: (of.singleOrNull() as? ImageItem)?.let { img -> Obb(img.rect.center, img.rect.w / 2.0, img.rect.h / 2.0, img.angle) }
             ?: (of.singleOrNull() as? TapeItem)?.takeIf { it.mode == TapeMode.RECTANGLE }?.shape?.frame()
             ?: boundsOf(of)?.let { Obb.fromAabb(it) }
 
@@ -300,6 +305,22 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         applyLive(Affine.rotateAbout(from.center, swept))
     }
 
+    // [FORK:shapes] Apply a live polar corner resize+rotate (used on selected images to match Hold-to-Draw)
+    fun applyCornerTransformLive(nextBox: Obb, transform: Affine) {
+        box = nextBox
+        applyLive(transform)
+    }
+
+    // [FORK:shapes] Starting box orientation & raw swept angle helpers for 45° magnetic rotate snapping
+    fun startBoxAngle(): Double = startBox?.angle ?: 0.0
+
+    fun sweptAngleFor(pointer: Pt): Double = startBox?.let { sweptAngle(it, pointer) } ?: 0.0
+
+    fun previewRotateBy(deltaRad: Double) {
+        val from = startBox ?: return
+        box = from.copy(angle = from.angle + deltaRad)
+    }
+
     // [FORK:ui] Turn the selection about its start box centre by an explicit radian delta (Rotate slider).
     fun rotateLiveBy(deltaRad: Double) {
         val from = startBox ?: return
@@ -335,6 +356,17 @@ class CanvasSelection(private val doc: InfiniteDocument) {
     /** Put the box back where the drag started, for a gesture that was cancelled rather than ended. */
     fun previewBack() {
         startBox?.let { box = it }
+    }
+
+    // [FORK:shapes] Restore un-lifted geometry and box if a live transform gesture is cancelled mid-drag
+    fun cancelTransform() {
+        if (startSnapshots.size == items.size) {
+            for (i in items.indices) items[i].restoreGeometry(startSnapshots[i])
+            follow.restore()
+            doc.itemsChanged(items)
+            doc.itemsChanged(follow.items)
+        }
+        previewBack()
     }
 
     /** The point a transform turns and scales about: the box as it was when the gesture began. */
@@ -391,7 +423,7 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         beginTransform(rigid = true)
         applyLive(if (upsideDown) Affine.scaleAbout(c, 1.0, -1.0) else Affine.scaleAbout(c, -1.0, 1.0))
         val command = buildCommand(movedOnly = false)
-        box = if (isFramedShape) boxOf(items) else b.copy(angle = -b.angle)
+        box = if (isFramedShape || isFramedImage) boxOf(items) else b.copy(angle = -b.angle)
         return command
     }
 

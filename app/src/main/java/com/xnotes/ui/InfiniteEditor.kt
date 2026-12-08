@@ -143,6 +143,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         onAudioTap = { tapAudio(it) },
         onPeelTape = { peelTape(it) },
         onUserMovedView = { AudioPlayback.userMoved(this) },
+        // [FORK:shapes] Haptic detent tick on hold-to-shape snap & 45° magnetic rotation
+        onHaptic = { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) },
     )
 
     private val devicePxPerDp = appContext.resources.displayMetrics.density.toDouble()
@@ -1871,7 +1873,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         history.push(command)
         markDirty()
         refresh()
-        maybeSwitchBackAfterSelect()
+        if (!selection.isFramedImage) maybeSwitchBackAfterSelect()
     }
 
     /** The shape or connector being drawn, shown live under the chrome until it is committed. */
@@ -1922,7 +1924,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val h = ih * scale
         val centre = atContent ?: viewport.centerContent
         val rect = Rect(centre.x - w / 2.0, centre.y - h / 2.0, w, h)
-        commitItem(ImageItem(ImageData(file, size.width, size.height), rect, orientation = turn))
+        val item = ImageItem(ImageData(file, size.width, size.height), rect, orientation = turn)
+        commitItem(item)
+        // [FORK:anchor] Auto-select newly pasted/inserted image so it can be resized & rotated immediately
+        selection.select(listOf(item))
+        publishOverlay()
+        refresh()
         return true
     }
 

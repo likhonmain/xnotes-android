@@ -43,14 +43,14 @@ git -c http.sslBackend=openssl -c http.version=HTTP/1.1 push origin custom/main
 
 ## 2. Current Snapshot
 
-- **Last Code Commit:** Phase 14 — Floating Window Full-Screen Scroll/Lag Fix, Lasso Selection Rotate Slider (`0°–360°`), Side Panel Whole-Page PDF/Image Insertion (Beginning / After Page / End), and Hold-to-Draw Change Style "Match Current Pen" (`Apply to this` / `Make default`) (2026-12-04).
-- **Completed Phases:** Phases 1–14 + CI Auto-Release.
-- **Test Status:** **1,940 / 1,940** unit tests passing (`testDebugUnitTest` across `custom.*` [110], `canvas.*`, `format.*`, `core.model.*`, `core.text.*`, `settings.*`, `core.tools.*`, `core.infinite.*` — exit 0, 0 failed, 0 skipped).
+- **Last Code Commit:** Phase 15 — Notewise-Style Continuous Hold-to-Draw Manipulation (All Shapes + 45° Magnetic Snap), Push-Text Image Persistence Fix (`Clone.kt`), Right-Side Vertical Page Slider, and Auto-Selected Image Polar Corner Resize/Rotate (2026-12-08).
+- **Completed Phases:** Phases 1–15 + CI Auto-Release.
+- **Test Status:** **1,953 / 1,953** unit tests passing (`testDebugUnitTest` across 147 suites: `custom.*` [123], `canvas.*`, `format.*`, `core.model.*`, `core.text.*`, `settings.*`, `core.tools.*`, `core.infinite.*` — exit 0, 0 failed, 0 skipped).
 - **Build Status:** `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, exit 0).
 - **Custom Isolated Packages:**
   - `com.xnotes.custom.markdown` — AI Markdown/LaTeX normalizer, KaTeX alias sanitizer, serializer, raw Markdown editor dialog, proportional font scaler (`FlowFontScaler.kt`), floating customizable text style presets (`TextStylePreset.kt`, `TextPresetsBar.kt`)
-  - `com.xnotes.custom.ui` — Notewise-style floating page-number pill & "Go to page" jump dialog (`FloatingPageIndicator.kt`), WCAG contrast-adaptive swatch rings & outer halo glow (`SwatchContrast.kt`)
-  - `com.xnotes.custom.shapes` — Persistent hold-to-shape default style (`HoldShapeStyle.kt`, including live `ActivePenStyle` & `followPenStyle`) + extended curve/closed-shape fitter for parabolas, sine/cosine waves, multi-bend curves, lap trimming, moment-based circles/ellipses, and soft-corner boxes (`CurveShapeFitter.kt`)
+  - `com.xnotes.custom.ui` — Notewise-style floating page-number pill & "Go to page" jump dialog (`FloatingPageIndicator.kt`), right-edge S-Pen-safe draggable vertical page navigation slider (`VerticalPageSlider.kt`), WCAG contrast-adaptive swatch rings & outer halo glow (`SwatchContrast.kt`)
+  - `com.xnotes.custom.shapes` — Persistent hold-to-shape default style (`HoldShapeStyle.kt`, including live `ActivePenStyle` & `followPenStyle`), extended curve/closed-shape fitter (`CurveShapeFitter.kt`), and live Notewise-style continuous hold-to-draw + image polar corner resize/rotate & 45° magnetic detent snapper (`HoldShapeManipulator.kt`)
   - `com.xnotes.custom.pdfinsert` — Whole-page PDF & image insertion placement math (`PageInsertPlacement.kt`), EXIF-aware lossless/downsampled image-to-PDF builder (`ImagePagePdfBuilder.kt`), and Side Panel insert modal (`InsertPagesDialog.kt`)
   - `com.xnotes.custom.anchor` — Flow-anchored ink, images, writing spaces, cross-page migration, `.xnote` sidecar persistence
   - `com.xnotes.custom.pagecolor` — Unified page-color & PDF filter resolver + PDF/image magic-byte detector
@@ -266,6 +266,24 @@ git -c http.sslBackend=openssl -c http.version=HTTP/1.1 push origin custom/main
   3. **Redesigned & Repositioned Change Style Popup (`CanvasMenus.kt`, `strings.xml`):** Moved `SelectionStylePopup` out of the downward `DropdownMenu` into a custom `Popup` using `SelectionAvoidancePositionProvider` (automatically opening to the right, left, or above the selected drawing so real-time live changes are never covered); removed the confusing `Follow pen colour` switch; added a live-preview 1-tap **`Match current pen`** row (colour/neon dot + exact width/neon/dash badge), truthful `Default: ...` status + `Reset to pen` chip, and pinned bottom **`Apply to this`** and **`Apply as default`** buttons that immediately apply and close the popup.
   - **Verification:** **1,514 / 1,514** targeted unit tests passing (`testDebugUnitTest` across `custom.*` [111], `canvas.*`, `core.model.*`, `core.infinite.*`, `settings.*`, `format.*` — exit 0) + `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, exit 0).
 
+### Phase 15 — Notewise-Style Continuous Hold-to-Draw Manipulation (All Shapes), Push-Text Image Persistence Fix, Right-Side Vertical Page Slider & Image Polar Corner Gestures
+- **Date:** `2026-12-08`
+- **Goal:** Keep hold-to-draw shapes live-adjustable while the pen remains held down after snapping (with 45° magnetic detents for every shape), fix the bug where push-text (`INLINE_BLOCK`) images turned into overlays after switching tabs or exiting/reopening, add a right-side draggable vertical page navigation slider, and keep pasted/inserted images selected with matching hold-gesture corner resize + 45°-snapped rotate.
+- **What Changed:**
+  1. **Notewise-Style Continuous Hold-to-Draw Manipulation for Every Shape (`com.xnotes.custom.shapes.HoldShapeManipulator.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`, `InfiniteEditor.kt`, `HoldShapeManipulatorTest.kt`):**
+     - Added `HoldShapeManipulator` with `AngleSnapper` (45° magnetic detents at `0°, 45°, 90°, 135°, 180°, 225°, 270°, 315°` using `±5.5°` enter / `±8.0°` exit hysteresis + tactile haptic tick on snap) and `HoldSession` covering every recognized shape via 4 anchor modes: `ENDPOINT` (lines/arrows: fixed far endpoint, pen stretches/rotates near end), `CORNER` (rectangles/squares/diamonds/triangles/polygons: grabs corner nearest pen tip, anchors opposite corner or opposite edge midpoint for triangles), `CENTER_RADIAL` (circles/ellipses/capsules/rings/pies/arcs/clouds/hearts: center-anchored radial resize & rotation), and `OPEN_CHORD` (parabolas/sine-cosine waves/open curves/polylines: far-end anchored chord scale & rotation).
+     - Added `PointerMode.HOLD_SHAPE` (paged notes) and `CanvasPointerMode.HOLD_SHAPE` (infinite canvases) with stylus palm rejection, `3dp` jitter slop so stationary lifts stay crisp, live visual pivot dot + active grabbed handle halo + dashed snap guide + viewport degree badge (`drawReadout(..., snapped)`), deferred `SelectionMenu` until pen-up, clean `abortGesture`/`beginPinch` finalization, and 1-step Undo.
+  2. **Fixed Push-Text (`INLINE_BLOCK`) Images Turning Into Overlays After Tab Switch or Exit/Reopen (`Clone.kt`, `AnchorEngine.kt`, `Editor.kt`, `AnchorEngineTest.kt`):**
+     - **Root Cause:** `Document.snapshot()` (used by every autosave, tab switch `flushAutosave()`, exit `flushThen()`, and session persist) and `Document.deepCopy()` constructed fresh `Document` instances with empty `AnchorRegistry` maps, silently stripping `anchors.json` and `xnotes:uid` attributes on every save!
+     - Fixed `Document.snapshot()` to copy `anchors.snapshot()` and `anchors.snapshotSpacers()`, fixed `Document.deepCopy(measurer)` to remap item anchors onto cloned items + copy spacers, added `noteWriteJob?.join()` in `Editor.openFrom()` after `flushOutgoingBeforeSwitch()` to eliminate rapid-tab-switch read races, and updated `AnchorEngine` (`itemOrigin`, `inlineBlocksFor`, `inlineBlocksStamp`, `bindInlineImage`, `computeAnchorForItem`, overlay-stroke inheritance) to use `item.bounds()` so rotated push-text images reserve their full rotated bounding-box height and reflow text cleanly.
+  3. **Right-Side Draggable Vertical Page Navigation Slider (`com.xnotes.custom.ui.VerticalPageSlider.kt`, `Editor.kt`, `EditorActivity.kt`, `FloatingCanvasViewer.kt`, `strings.xml`, `PageSliderMathTest.kt`):**
+     - Built S-Pen-safe `VerticalPageSlider` + pure-JVM `PageSliderMath` mounted at `Alignment.CenterEnd` in `EditorPane` (respecting `LocalToolbarCover` & floating strip clearance) and `PagedFloatingViewer` (10 dp inset clear of floating card resize border), replacing `CanvasView`'s raw 4dp square scrollbar (`view.scrollbarEnabled = false`).
+     - Only the compact right-edge thumb hit target (`34.dp × 64.dp`) consumes touch (leaving the rest of the right margin completely free for S Pen writing); press-and-hold scrubs smoothly across continuous vertical scroll and paginated horizontal modes with a floating `"current / total"` page bubble, `try/finally` cancellation guard, `onGloballyPositioned` offset-loop immunity, and `controller.haltFling()`.
+  4. **Auto-Selected Pasted/Inserted Images + Matching Hold-Gesture Corner Resize & Rotate (`HoldShapeManipulator.kt`, `CanvasSelection.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`, `Editor.kt`, `InfiniteEditor.kt`):**
+     - `Editor.insertImageAt`, `Editor.insertImageInlineAt`, and `InfiniteEditor.insertImage` end any active text session and immediately select the newly added/pasted image (scrolling it into view if push-text reflow placed it on another page).
+     - `selectionBox()` / `CanvasSelection.boxOf()` give lone `ImageItem`s their true rotated `Obb`; dragging any corner (`TL/TR/BL/BR`) invokes `CornerTransformSession` (opposite corner anchored, zero-tilt diagonal resize within `±8°`, smooth 45°-snapped rotation past `±8°` with haptic ticks & angle HUD); top rotate grip also snaps at 45° detents; `maybeSwitchBackAfterSelect()` never dismisses selected images; `syncSelectionPages()` and `endMove()` re-sync selection frame after inline reflow; Lasso single-tap image selection preserved on paged notes and mirrored on infinite canvases.
+- **Verification:** **1,953 / 1,953** unit tests passing (`testDebugUnitTest` across 147 suites, `custom.*` [123] — exit 0, 0 failed, 0 skipped); `assembleDebug` passing (`com.xnotes.md.debug`, `XNotes MD`, exit 0).
+
 ### Upstream PR Prep — Isolated Bug-Fix Branches Off `master` (Pending User Confirmation)
 - **Date:** `2026-11-29`
 - **Goal:** Prepare clean, minimal, `CONTRIBUTING.md`-compliant bug-fix branches directly off `upstream/master` (`96357d8`) for the highest-acceptance upstream fixes (zero fork bloat, zero `[FORK:...]` comments, plain imperative commit messages wrapped <= 72 columns, no AI commit trailers), verified with upstream unit tests and Kotlin compilation, pushed to `origin` without submitting upstream yet.
@@ -292,8 +310,10 @@ git -c http.sslBackend=openssl -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/main/java/com/xnotes/custom/markdown/TextStylePreset.kt`
 - `app/src/main/java/com/xnotes/custom/markdown/TextPresetsBar.kt`
 - `app/src/main/java/com/xnotes/custom/ui/FloatingPageIndicator.kt`
+- `app/src/main/java/com/xnotes/custom/ui/VerticalPageSlider.kt`
 - `app/src/main/java/com/xnotes/custom/ui/SwatchContrast.kt`
 - `app/src/main/java/com/xnotes/custom/shapes/HoldShapeStyle.kt`
+- `app/src/main/java/com/xnotes/custom/shapes/HoldShapeManipulator.kt`
 - `app/src/main/java/com/xnotes/custom/shapes/CurveShapeFitter.kt`
 - `app/src/main/java/com/xnotes/custom/pdfinsert/{PageInsertPlacement,ImagePagePdfBuilder,InsertPagesDialog}.kt`
 - `app/src/main/java/com/xnotes/custom/anchor/FlowAnchor.kt`
@@ -317,6 +337,8 @@ git -c http.sslBackend=openssl -c http.version=HTTP/1.1 push origin custom/main
 - `app/src/test/java/com/xnotes/custom/markdown/AiMarkdownTest.kt`
 - `app/src/test/java/com/xnotes/custom/markdown/FlowFontScalerAndPresetsTest.kt`
 - `app/src/test/java/com/xnotes/custom/shapes/HoldShapeAndCurvesTest.kt`
+- `app/src/test/java/com/xnotes/custom/shapes/HoldShapeManipulatorTest.kt`
+- `app/src/test/java/com/xnotes/custom/ui/PageSliderMathTest.kt`
 - `app/src/test/java/com/xnotes/custom/ui/SwatchContrastTest.kt`
 - `app/src/test/java/com/xnotes/custom/ui/SelectionRotateTest.kt`
 - `app/src/test/java/com/xnotes/custom/pdfinsert/PageInsertMathTest.kt`
@@ -331,7 +353,7 @@ git -c http.sslBackend=openssl -c http.version=HTTP/1.1 push origin custom/main
 
 ### Modified Upstream Files (Keep Diffs Minimal & Marked with `// [FORK:...]`)
 - **Build & Identity:** `gradle/libs.versions.toml`, `app/build.gradle.kts`, `app/proguard-rules.pro`, `app/src/main/AndroidManifest.xml`, `app/src/debug/res/values/strings.xml`, `app/src/main/res/values/strings.xml`
-- **Model & Serialization:** `Document.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Outline.kt`, `Preferences.kt`, `Settings.kt`, `SettingsBackup.kt`, `JsonStore.kt`, `ViewStateStore.kt`
+- **Model & Serialization:** `Document.kt`, `Clone.kt`, `DocumentCodec.kt`, `FlowXml.kt`, `Outline.kt`, `Preferences.kt`, `Settings.kt`, `SettingsBackup.kt`, `JsonStore.kt`, `ViewStateStore.kt`
 - **Text, Layout & LaTeX:** `TextFlow.kt`, `FlowEditor.kt`, `FlowFrame.kt`, `FlowLayout.kt`, `FlowPainter.kt`, `LatexInternals.kt`, `MathRendering.kt`
 - **Templates & Interaction:** `TemplateLibrary.kt`, `ShapeRecognizer.kt`, `ShapeTessellator.kt`, `CanvasState.kt`, `CanvasSelection.kt`, `FlowTextController.kt`, `InteractionController.kt`, `InfiniteInteraction.kt`
 - **UI & Editors:** `EditorActivity.kt`, `Editor.kt`, `InfiniteEditor.kt`, `SidePanel.kt`, `ColorPicker.kt`, `Toolbar.kt`, `InfiniteToolbar.kt`, `ToolbarCustomizer.kt`, `Labels.kt`, `ReadingIslands.kt`, `Backstage.kt`, `ExplorerTiles.kt`, `FilePreview.kt`, `CanvasMenus.kt`, `TextFormatBar.kt`, `TextStyleBar.kt`, `TextToolConfigPopup.kt`, `NoteSettingsPanel.kt`, `CanvasSettingsPanel.kt`, `TemplatePicker.kt`, `NewNoteScreen.kt`, `PreferencesPane.kt`

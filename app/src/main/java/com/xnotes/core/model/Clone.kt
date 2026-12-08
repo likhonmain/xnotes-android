@@ -67,23 +67,39 @@ fun Page.deepCopy(measurer: TextMeasurer): Page =
  * live document on the main thread before an off-thread save, keeping the writer off the mutating
  * model (no [ConcurrentModificationException]).
  */
-fun Document.deepCopy(measurer: TextMeasurer): Document = Document(
-    pages = pages.mapTo(mutableListOf()) { p -> p.deepCopy(measurer).also { it.cover = p.cover } },
-    dpi = dpi,
-    path = path,
-    displayName = displayName,
-    dirty = dirty,
-    pdfFile = pdfFile,
-    bookmarks = bookmarks.mapTo(mutableListOf()) { Bookmark(it.page, it.label) },
-    style = style,
-    margins = margins,
-    // The flow must be cloned too or the autosave snapshot would race live edits.
-    flow = flow.deepCopy(),
-    created = created,
-    templates = templates,
-    templatePackages = templatePackages,
-    newPageSize = newPageSize,
-)
+fun Document.deepCopy(measurer: TextMeasurer): Document {
+    val copiedPages = pages.mapTo(mutableListOf()) { p -> p.deepCopy(measurer).also { it.cover = p.cover } }
+    return Document(
+        pages = copiedPages,
+        dpi = dpi,
+        path = path,
+        displayName = displayName,
+        dirty = dirty,
+        pdfFile = pdfFile,
+        bookmarks = bookmarks.mapTo(mutableListOf()) { Bookmark(it.page, it.label) },
+        style = style,
+        margins = margins,
+        // The flow must be cloned too or the autosave snapshot would race live edits.
+        flow = flow.deepCopy(),
+        created = created,
+        templates = templates,
+        templatePackages = templatePackages,
+        newPageSize = newPageSize,
+    ).also { copy ->
+        // [FORK:anchor] Preserve flow anchors & writing spacers across full document clones
+        if (!anchors.isEmpty) {
+            for (pi in pages.indices) {
+                val srcItems = pages[pi].items
+                val dstItems = copiedPages[pi].items
+                val n = minOf(srcItems.size, dstItems.size)
+                for (ii in 0 until n) {
+                    anchors[srcItems[ii]]?.let { copy.anchors[dstItems[ii]] = it }
+                }
+            }
+            copy.anchors.restoreSpacers(anchors.snapshotSpacers())
+        }
+    }
+}
 
 /**
  * The document as the writer should see it: fresh [Page] objects over fresh item *lists*, sharing
@@ -116,4 +132,11 @@ fun Document.snapshot(): Document = Document(
     templates = templates,
     templatePackages = templatePackages,
     newPageSize = newPageSize,
-)
+).also { snap ->
+    // [FORK:anchor] Snapshot flow anchors & writing spacers alongside shared item identities so
+    // autosave, tab-switch flush, and session persistence always write anchors.json and xnotes:uid.
+    if (!anchors.isEmpty) {
+        snap.anchors.restore(anchors.snapshot())
+        snap.anchors.restoreSpacers(anchors.snapshotSpacers())
+    }
+}

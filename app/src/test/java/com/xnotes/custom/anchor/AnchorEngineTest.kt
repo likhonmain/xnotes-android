@@ -8,6 +8,8 @@ import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.deepCopy
+import com.xnotes.core.model.snapshot
 import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.LineMetrics
 import com.xnotes.core.pal.TextFlags
@@ -537,5 +539,103 @@ class AnchorEngineTest {
         reloaded.anchors.spacers.clear()
         reloaded.anchors.remove(reloadedStroke)
         assertEquals(0L, AnchorEngine.inlineBlocksStamp(reloaded))
+    }
+
+    @Test
+    fun documentSnapshotAndDeepCopyPreserveInlineBlockImagesAndSpacersThroughDocumentCodec() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("xnotes-anchor-snap").toFile()
+        try {
+            val imgFile = File(tmpDir, "figure.png").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+            val fakeCodec = object : com.xnotes.core.pal.ImageCodec {
+                override fun probeFile(path: String) = com.xnotes.core.pal.ImageSize(220, 120)
+            }
+            val docCodec = com.xnotes.format.DocumentCodec(fakeCodec, measurer)
+
+            val doc = Document.blankPixels(count = 2, width = 800.0, height = 900.0, dpi = 150)
+            val p0 = Paragraph(mutableListOf(Run("Introduction paragraph above image.", CharStyle.DEFAULT)))
+            val p1 = Paragraph(mutableListOf(Run("Discussion paragraph below image.", CharStyle.DEFAULT)))
+            doc.flow.paragraphs.addAll(listOf(p0, p1))
+            val frame0 = layoutDoc(doc)
+            val belowTopBefore = frame0.placedLineFor(FlowPos(1, 0))!!.second.top
+
+            val img = ImageItem(ImageData(imgFile, 220, 120), Rect(200.0, 120.0, 220.0, 120.0))
+            doc.pages[0].items.add(img)
+            AnchorEngine.bindInlineImage(doc, frame0, 0, img, p0.uid, centerInColumn = true)
+            val frame1 = layoutDoc(doc)
+            AnchorEngine.syncToFrame(doc, frame1)
+
+            val overlay = circleStrokeAround(img.rect.centerX, img.rect.centerY, 12.0)
+            doc.pages[0].items.add(overlay)
+            AnchorEngine.bindItems(doc, frame1, listOf(0 to overlay), isMove = false)
+            val spacer = AnchorEngine.newSpacer(p1.uid, heightPx = 180.0)
+            doc.anchors.spacers.add(spacer)
+
+            // Simulate exact autosave / tab-switch path: Document.snapshot() -> DocumentCodec.write() -> read()
+            val snap = doc.snapshot()
+            assertFalse("Snapshot must retain anchors", snap.anchors.isEmpty)
+            assertEquals(AnchorKind.INLINE_BLOCK, snap.anchors[img]?.kind)
+            assertEquals(1, snap.anchors.spacers.size)
+
+            val baos = java.io.ByteArrayOutputStream()
+            docCodec.write(snap, baos)
+            val loaded = docCodec.read(java.io.ByteArrayInputStream(baos.toByteArray()), imageDir = tmpDir)
+
+            val loadedImg = loaded.pages[0].items.filterIsInstance<ImageItem>().single()
+            val loadedStroke = loaded.pages[0].items.filterIsInstance<Stroke>().single()
+            val loadedImgAnchor = loaded.anchors[loadedImg]
+            assertNotNull("Reloaded push-text image must keep its anchor", loadedImgAnchor)
+            assertEquals("Push-text image must NOT turn into overlay on reload", AnchorKind.INLINE_BLOCK, loadedImgAnchor!!.kind)
+            assertEquals(p0.uid, loaded.flow.paragraphs[0].uid)
+            assertEquals(p0.uid, loadedImgAnchor.paraUid)
+            assertEquals(AnchorKind.INLINE_BLOCK, loaded.anchors[loadedStroke]?.kind)
+            assertEquals(1, loaded.anchors.spacers.size)
+            assertEquals(p1.uid, loaded.anchors.spacers[0].paraUid)
+
+            // Lay out reloaded document and confirm text below stays cleanly pushed below the image!
+            val reloadedFrame = layoutDoc(loaded)
+            AnchorEngine.syncToFrame(loaded, reloadedFrame)
+            val belowTopReloaded = reloadedFrame.placedLineFor(FlowPos(1, 0))!!.second.top
+            assertTrue(
+                "Paragraph below must stay pushed down after reload (not overlap image)",
+                belowTopReloaded >= belowTopBefore + 120.0 + 2.0 * FlowLayout.INLINE_BLOCK_PAD_PX - 0.5,
+            )
+
+            // Also verify Document.deepCopy() remaps item anchors onto cloned items
+            val cloned = doc.deepCopy(measurer)
+            val clonedImg = cloned.pages[0].items.filterIsInstance<ImageItem>().single()
+            assertTrue(clonedImg !== img)
+            assertEquals(AnchorKind.INLINE_BLOCK, cloned.anchors[clonedImg]?.kind)
+            assertEquals(1, cloned.anchors.spacers.size)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rotatedInlineBlockImageReservesRotatedBoundsHeightAndReflowsText() {
+        val doc = Document.blankPixels(count = 2, width = 800.0, height = 1000.0, dpi = 150)
+        doc.flow.paragraphs.add(Paragraph(mutableListOf(Run("Paragraph above", CharStyle.DEFAULT))))
+        doc.flow.paragraphs.add(Paragraph(mutableListOf(Run("Paragraph below", CharStyle.DEFAULT))))
+        val frame0 = layoutDoc(doc)
+        val image = dummyImage(Rect(200.0, 100.0, 260.0, 100.0))
+        doc.pages[0].items.add(image)
+        AnchorEngine.bindInlineImage(doc, frame0, 0, image, doc.flow.paragraphs[0].uid)
+
+        val stampUpright = AnchorEngine.inlineBlocksStamp(doc)
+        val frameUpright = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frameUpright)
+        val belowTopUpright = frameUpright.placedLineFor(FlowPos(1, 0))!!.second.top
+
+        // Rotate inline image 90° -> visual height expands from 100px to 260px!
+        image.angle = Math.PI / 2.0
+        assertTrue("Rotating inline image must invalidate inlineBlocksStamp", AnchorEngine.inlineBlocksStamp(doc) != stampUpright)
+        val frameRotated = layoutDoc(doc)
+        AnchorEngine.syncToFrame(doc, frameRotated)
+        val belowTopRotated = frameRotated.placedLineFor(FlowPos(1, 0))!!.second.top
+        assertEquals(belowTopUpright + 160.0, belowTopRotated, 1.0)
+        assertTrue(
+            "Paragraph below must stay below rotated image's visual bottom",
+            belowTopRotated >= image.bounds().bottom + FlowLayout.INLINE_BLOCK_PAD_PX - 0.5,
+        )
     }
 }

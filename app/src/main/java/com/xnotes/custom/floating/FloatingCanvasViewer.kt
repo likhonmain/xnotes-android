@@ -187,6 +187,10 @@ private fun PagedFloatingViewer(
     val context = LocalContext.current
     val latestTelemetryState = rememberUpdatedState(onViewTelemetry)
     val latestContentTapState = rememberUpdatedState(onContentTap)
+    var sliderVisible by remember(session) { androidx.compose.runtime.mutableStateOf(false) }
+    var sliderFraction by remember(session) { mutableFloatStateOf(0f) }
+    var sliderPage by remember(session) { androidx.compose.runtime.mutableIntStateOf(1) }
+    var sliderCount by remember(session) { androidx.compose.runtime.mutableIntStateOf(session.pageCount.coerceAtLeast(1)) }
 
     val holder = remember(session) {
         val canvasView = CanvasView(context).apply {
@@ -207,6 +211,23 @@ private fun PagedFloatingViewer(
                 val pageIdx = session.currentPageIndex()
                 val total = session.pageCount
                 val zoomPct = session.zoomPercent()
+                val st = session.state
+                sliderCount = total.coerceAtLeast(1)
+                sliderPage = (pageIdx + 1).coerceIn(1, sliderCount)
+                sliderVisible = com.xnotes.custom.ui.PageSliderMath.canScrub(
+                    minScrollY = st.minScrollY(),
+                    maxScrollY = st.maxScrollY(),
+                    verticalScroll = st.verticalScroll,
+                    pageCount = total,
+                )
+                sliderFraction = com.xnotes.custom.ui.PageSliderMath.scrollFraction(
+                    scrollY = st.scrollY,
+                    minScrollY = st.minScrollY(),
+                    maxScrollY = st.maxScrollY(),
+                    verticalScroll = st.verticalScroll,
+                    pageIndex = pageIdx,
+                    pageCount = total,
+                )
                 val pdfKey = session.document.pages.getOrNull(pageIdx)?.pdfKey
                 if (pdfKey != null && pdfKey != lastWarmedPdfKey) {
                     lastWarmedPdfKey = pdfKey
@@ -302,7 +323,7 @@ private fun PagedFloatingViewer(
         canvasView.afterLayout = reportView
 
         val requestRender: () -> Unit = { canvasView.requestRender() }
-        PagedViewerHolder(canvasView, requestRender, reportView)
+        PagedViewerHolder(canvasView, controller, requestRender, reportView)
     }
 
     DisposableEffect(session, holder) {
@@ -322,22 +343,50 @@ private fun PagedFloatingViewer(
         }
     }
 
-    AndroidView(
-        factory = {
-            (holder.canvasView.parent as? ViewGroup)?.removeView(holder.canvasView)
-            holder.canvasView
-        },
-        modifier = Modifier.fillMaxSize(),
-        update = { view ->
-            if (view.state !== session.state) {
-                view.state = session.state
-            }
-        },
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = {
+                (holder.canvasView.parent as? ViewGroup)?.removeView(holder.canvasView)
+                holder.canvasView
+            },
+            modifier = Modifier.fillMaxSize(),
+            update = { view ->
+                if (view.state !== session.state) {
+                    view.state = session.state
+                }
+            },
+        )
+        com.xnotes.custom.ui.VerticalPageSlider(
+            visible = sliderVisible,
+            fraction = sliderFraction,
+            currentPage = sliderPage,
+            pageCount = sliderCount,
+            onScrubStart = { holder.controller.haltFling() },
+            onScrubFraction = { f ->
+                if (!session.isClosed) {
+                    val st = session.state
+                    val total = session.pageCount
+                    if (st.verticalScroll && st.maxScrollY() - st.minScrollY() > 1.0) {
+                        st.scrollY = com.xnotes.custom.ui.PageSliderMath.scrollYForFraction(f, st.minScrollY(), st.maxScrollY())
+                        st.clampScroll()
+                    } else if (total > 1) {
+                        val target = com.xnotes.custom.ui.PageSliderMath.pageIndexForFraction(f, total)
+                        if (target != st.currentPageIndex()) st.goToPage(target)
+                    }
+                    holder.canvasView.requestRender()
+                    holder.reportView()
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(top = 16.dp, bottom = 16.dp, end = 10.dp),
+        )
+    }
 }
 
 private class PagedViewerHolder(
     val canvasView: CanvasView,
+    val controller: InteractionController,
     val requestRender: () -> Unit,
     val reportView: () -> Unit,
 )

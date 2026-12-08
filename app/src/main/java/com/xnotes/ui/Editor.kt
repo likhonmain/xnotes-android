@@ -630,6 +630,11 @@ class Editor(
         private set
     var pageCount by mutableStateOf(state.document.pages.size)
         private set
+    // [FORK:ui] Live scroll fraction & visibility for the right-side vertical page navigation slider
+    var pageScrollFraction by androidx.compose.runtime.mutableFloatStateOf(0f)
+        private set
+    var pageSliderVisible by mutableStateOf(false)
+        private set
     var canUndo by mutableStateOf(false)
         private set
     var canRedo by mutableStateOf(false)
@@ -2998,6 +3003,9 @@ class Editor(
         if (anchorSync.pagesAdded) {
             state.relayout()
         }
+        if (anchorSync.movedCount > 0) {
+            controller.syncSelectionPages()
+        }
         // What this frame actually shows, not what the caller meant it to: an edit
         // republishes before it moves the caret, so a frame can be laid out against
         // a caret the edit has already invalidated. Recording the intent instead
@@ -3140,6 +3148,9 @@ class Editor(
             )
         }
         state.document.dirty = true
+        // [FORK:anchor] Keep newly pasted/added overlay image selected so it can be resized & rotated immediately
+        if (flowText.active) flowText.endSession()
+        controller.selectPlaced(index, listOf(item))
         refreshContent()
         view.requestRender()
     }
@@ -3267,7 +3278,8 @@ class Editor(
             republishFlow(invalidate = true)
         }
 
-        val finalPage = doc.pages.firstOrNull { pg -> pg.items.any { it === item } } ?: page
+        val finalPageIdx = doc.pages.indexOfFirst { pg -> pg.items.any { it === item } }.takeIf { it >= 0 } ?: pageIndex
+        val finalPage = doc.pages[finalPageIdx]
         cmds.add(AddItem(finalPage, item))
         val anchorsAfter = doc.anchors.snapshot()
         if (anchorsAfter != anchorsBefore) {
@@ -3275,6 +3287,12 @@ class Editor(
         }
         history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
         doc.dirty = true
+        // [FORK:anchor] Keep newly pasted/added push-text image selected so it can be resized & rotated immediately
+        if (flowText.active) flowText.endSession()
+        controller.selectPlaced(finalPageIdx, listOf(item))
+        if (finalPageIdx != pageIndex && state.pageRects.getOrNull(finalPageIdx) != null) {
+            state.scrollIntoView(state.fromPageSpaceRect(finalPageIdx, item.bounds()), 24.0 * state.devicePxPerDp)
+        }
         refreshContent()
         view.requestRender()
     }
@@ -4166,10 +4184,59 @@ class Editor(
         if (!canvasTouched) settlePdfTextMenu()
         zoomPercent = (state.zoom * 100).roundToInt()
         pageIndex = state.currentPageIndex()
+        // [FORK:ui] Keep right-side vertical page slider synchronized with live scroll & page count
+        val count = state.document.pages.size
+        pageSliderVisible = !canvasOpen && com.xnotes.custom.ui.PageSliderMath.canScrub(
+            minScrollY = state.minScrollY(),
+            maxScrollY = state.maxScrollY(),
+            verticalScroll = state.verticalScroll,
+            pageCount = count,
+        )
+        pageScrollFraction = com.xnotes.custom.ui.PageSliderMath.scrollFraction(
+            scrollY = state.scrollY,
+            minScrollY = state.minScrollY(),
+            maxScrollY = state.maxScrollY(),
+            verticalScroll = state.verticalScroll,
+            pageIndex = pageIndex,
+            pageCount = count,
+        )
         warmVisibleLinks(pageIndex)
         if (controller.isEditingText) editingField = controller.editingField()
         refreshTextBar()
         // [FORK:floating] Keep persisted scroll/zoom/page fresh for tab switches, split screen & floating windows
+        scheduleSaveViewState()
+    }
+
+    // [FORK:ui] Right-side vertical page slider scrubbing API
+    fun beginPageSliderScrub() {
+        setAutoScroll(false)
+        controller.haltFling()
+    }
+
+    fun scrubPageSlider(fraction: Float) {
+        if (canvasOpen) return
+        val count = state.document.pages.size
+        if (count <= 0) return
+        val f = fraction.coerceIn(0f, 1f)
+        if (state.verticalScroll) {
+            val minY = state.minScrollY()
+            val maxY = state.maxScrollY()
+            if (maxY - minY > 1.0) {
+                state.scrollY = com.xnotes.custom.ui.PageSliderMath.scrollYForFraction(f, minY, maxY)
+                state.clampScroll()
+            } else {
+                val target = com.xnotes.custom.ui.PageSliderMath.pageIndexForFraction(f, count)
+                if (target != state.currentPageIndex()) state.goToPage(target)
+            }
+        } else {
+            val target = com.xnotes.custom.ui.PageSliderMath.pageIndexForFraction(f, count)
+            if (target != state.currentPageIndex()) state.goToPage(target)
+        }
+        refreshView()
+        view.requestRender()
+    }
+
+    fun endPageSliderScrub() {
         scheduleSaveViewState()
     }
 
@@ -4957,6 +5024,9 @@ class Editor(
         if (opening) return
         // [FORK:tabs] Flush active edits before reading incoming document off-thread
         flushOutgoingBeforeSwitch()
+        // [FORK:anchor] Wait for any in-flight autosave write to finish before reading from disk so
+        // rapid tab switches back to a recently edited note always load the newly saved anchors & flow.
+        noteWriteJob?.join()
         openCancelled.set(false)
         opening = true
         val t0 = System.nanoTime()
@@ -7922,7 +7992,8 @@ class Editor(
             currentUri?.let { invalidateThumb(it) } // the recents tile re-renders with the new filter
         }
         if (!new.verticalScroll && autoScrollOn) setAutoScroll(false)
-        view.scrollbarEnabled = new.scrollbar
+        // [FORK:ui] Right-side VerticalPageSlider replaces CanvasView's legacy 4dp square scrollbar to prevent overlap
+        view.scrollbarEnabled = false
         view.requestRender()
     }
 

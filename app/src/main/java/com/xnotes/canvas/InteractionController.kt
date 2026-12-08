@@ -99,7 +99,7 @@ import com.xnotes.core.model.sourcePoint
 
 /** The pointer state machine modes (spec 06 §1). */
 enum class PointerMode {
-    IDLE, DRAW, ERASE, BAND, LASSO_DRAW, SHOT, SHAPE, MOVE, RESIZE, TRANSFORM, PAN, PINCH, FLOW_TEXT,
+    IDLE, DRAW, ERASE, BAND, LASSO_DRAW, SHOT, SHAPE, HOLD_SHAPE, MOVE, RESIZE, TRANSFORM, PAN, PINCH, FLOW_TEXT,
     TEXT_DRAG, RULER_MOVE, RULER_TRANSFORM, RULER_ROTATE, PDF_TEXT, VERTEX, POLYGON, CONNECT, JOINT, SLIDE, TAPE, ROOM,
     ROOM_BUTTON, SHOT_RESIZE, SHOT_MOVE, SPACER_RESIZE,
 }
@@ -345,6 +345,11 @@ class InteractionController(
     private var dwellEligible = false
     /** A mid-stroke snap auto-selected a shape; show its menu once the pen lifts (endDraw). */
     private var snappedSelectionPendingMenu = false
+    // [FORK:shapes] Live Notewise-style hold-to-draw manipulation session (active while pen stays down after snap)
+    private var holdShapeSession: com.xnotes.custom.shapes.HoldShapeManipulator.HoldSession? = null
+    private var holdShapePageIndex: Int = -1
+    private var holdShapeSnapViewport = Pt.ZERO
+    private var holdShapeMoved = false
     /** This stroke began by dismissing an active selection; a bare tap then leaves no dot. */
     private var strokeDismissedSelection = false
 
@@ -555,6 +560,14 @@ class InteractionController(
     private var txCenter = Pt.ZERO
     private var txGrabAngle = 0.0
     private var txStartAngle = 0.0
+    // [FORK:shapes] Polar corner resize+rotate for images, 45° magnetic snap for rotate grip, and live HUD readout
+    private var txCornerSession: com.xnotes.custom.shapes.HoldShapeManipulator.CornerTransformSession? = null
+    private var txRotateSnapper: com.xnotes.custom.shapes.HoldShapeManipulator.AngleSnapper? = null
+    private var txAngleHudText: String? = null
+    private var txAngleHudViewport = Pt.ZERO
+    private var txAngleHudSnapped = false
+    private var txActivePivotContent: Pt? = null
+    private var txActiveHandleContent: Pt? = null
 
     // LONG-PRESS GRAB
     private val handler by lazy { Handler(Looper.getMainLooper()) } // lazy: see [choreographer]
@@ -900,9 +913,10 @@ class InteractionController(
             // selection a pen or tape draws and dismisses it (see beginDraw); the Shape tool only dismisses.
             hasSelection && drawingIsStylus && (tool.isStroke || tool == Tool.SHAPE || tool == Tool.TAPE || tool == Tool.TEXT) &&
                 drawingGrabsSelection(content) -> Tool.SELECT
-            // A finger may grab/resize the ACTIVE selection even when finger-draw is off (and in Text mode too!).
+            // A finger may grab/resize the ACTIVE selection even when finger-draw is off (and in Text mode or on a selected image!).
             toolType == MotionEvent.TOOL_TYPE_FINGER && hasSelection &&
-                ((!fingerDraws && tool.fingerPansWhenOff) || tool == Tool.TEXT) &&
+                ((!fingerDraws && tool.fingerPansWhenOff) || tool == Tool.TEXT ||
+                    selection.singleOrNull()?.item is ImageItem) &&
                 fingerHitsSelection(content) -> Tool.SELECT
             // Likewise a frozen capture: a finger on a handle or inside it adjusts it.
             toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool == Tool.SCREENSHOT &&
@@ -1146,6 +1160,8 @@ class InteractionController(
         }
         if (mode == PointerMode.RULER_ROTATE) return // handle-drag rotation ignores extra fingers
         if (mode == PointerMode.SPACER_RESIZE) return // writing-space resize ignores palm/extra fingers
+        // [FORK:shapes] Stylus hold-shape adjustment ignores resting palm/extra fingers just like DRAW
+        if (mode == PointerMode.HOLD_SHAPE && drawingIsStylus) return
         if (mode == PointerMode.DRAW && drawingIsStylus) return
         // Tape laid with the pen ignores a resting hand as its ink does; laid with a finger, it yields to the pinch.
         if (mode == PointerMode.TAPE && drawingIsStylus) return
@@ -1178,6 +1194,7 @@ class InteractionController(
         maybeCancelLongPress(Pt(vx, vy))
         when (mode) {
             PointerMode.DRAW -> extendDraw(e)
+            PointerMode.HOLD_SHAPE -> extendHoldShape(e)
             PointerMode.PAN -> extendPan(vx, vy)
             PointerMode.PINCH -> updatePinch(e)
             PointerMode.RULER_MOVE -> { ruler.center = Pt(vx, vy) + rulerGrabOffset; requestRender() }
@@ -1241,6 +1258,7 @@ class InteractionController(
         val content = state.viewportToContent(Pt(e.getX(idx).toDouble(), e.getY(idx).toDouble()))
         when (mode) {
             PointerMode.DRAW -> endDraw(e)
+            PointerMode.HOLD_SHAPE -> endHoldShape()
             PointerMode.PAN -> {
                 mode = PointerMode.IDLE
                 val upViewport = Pt(e.getX(idx).toDouble(), e.getY(idx).toDouble())
@@ -1348,7 +1366,6 @@ class InteractionController(
             PointerMode.RULER_MOVE -> { mode = PointerMode.IDLE; requestRender() }
             PointerMode.RULER_TRANSFORM -> { mode = PointerMode.IDLE; requestRender() }
             PointerMode.RULER_ROTATE -> { mode = PointerMode.IDLE; requestRender() }
-            else -> Unit
         }
     }
 
@@ -1719,11 +1736,11 @@ class InteractionController(
         val path = stroke.tip?.let { stroke.samples + it } ?: stroke.samples
         if (path.size < SHAPE_MIN_SAMPLES) return // not enough yet; the next move re-arms
         val rec = ShapeRecognizer.recognize(path) ?: return // not a shape; the next move re-arms
-        commitRecognizedShape(stroke, pi, rec)
+        commitRecognizedShape(stroke, pi, rec, path.last().pos)
     }
 
-    /** Replace the (uncommitted) live stroke with a recognized [ShapeItem], as one undoable add. */
-    private fun commitRecognizedShape(stroke: Stroke, pageIndex: Int, rec: RecognizedShape) {
+    /** Replace the (uncommitted) live stroke with a recognized [ShapeItem], then keep it live-adjustable while held. */
+    private fun commitRecognizedShape(stroke: Stroke, pageIndex: Int, rec: RecognizedShape, penAtSnap: Pt) {
         val page = state.document.pages.getOrNull(pageIndex) ?: return
         // [FORK:shapes] Discard upstream 0.675x SHAPE_PEN_PARITY shrinkage: preserve exact drawn pen width & colour
         val penWidth = com.xnotes.custom.shapes.HoldShapeStyle.exactPenHoldWidth(stroke)
@@ -1752,17 +1769,92 @@ class InteractionController(
         // [FORK:anchor] Auto-anchor recognized shape to nearby flowing text
         onItemsPlaced?.invoke(listOf(pageIndex to shape), false)
         // The stroke was never added to the page, so clearing liveStroke makes the live ink preview
-        // vanish the instant it snaps; the eventual pen-up in endDraw then commits nothing.
+        // vanish the instant it snaps.
         liveStroke = null
         dwellEligible = false
         cancelDwell()
-        // Auto-select the new shape so it can be resized right away. The menu only shows once the
-        // gesture settles, so flag it for the pen lift (endDraw) rather than mid-stroke here.
+        // [FORK:shapes] Enter continuous Hold-to-Shape manipulation mode while the pen remains down:
+        // dragging forward/backward resizes, dragging up/down rotates with 45° magnetic snapping.
         setSelection(listOf(Selected(pageIndex, shape)))
+        onSelectionMenu(null) // menu surfaces once pen lifts
+        val session = com.xnotes.custom.shapes.HoldShapeManipulator.HoldSession.start(shape, penAtSnap)
+        holdShapeSession = session
+        holdShapePageIndex = pageIndex
+        holdShapeSnapViewport = dwellAnchor
+        holdShapeMoved = false
+        mode = PointerMode.HOLD_SHAPE
         snappedSelectionPendingMenu = true
+        if (state.pageRects.getOrNull(pageIndex) != null) {
+            txActivePivotContent = state.fromPageSpace(pageIndex, session.pivot)
+            txActiveHandleContent = state.fromPageSpace(pageIndex, session.initialHandle)
+            txAngleHudText = null // wait until user moves past jitter slop to show angle badge
+            txAngleHudSnapped = session.lastUpdate.isSnapped
+        }
         onContentChanged()
         onHaptic()
         requestRender()
+    }
+
+    // [FORK:shapes] Continuous Notewise-style resize & 45°-snapped rotate while keeping pen held after snap
+    private fun extendHoldShape(e: MotionEvent) {
+        val session = holdShapeSession ?: return
+        val pi = holdShapePageIndex
+        if (state.pageRects.getOrNull(pi) == null) return
+        val idx = e.findPointerIndex(drawingPointerId).coerceAtLeast(0)
+        val vx = e.getX(idx).toDouble()
+        val vy = e.getY(idx).toDouble()
+        val moveSlop = max(4.0, 3.0 * state.devicePxPerDp)
+        if (!holdShapeMoved) {
+            if (Pt(vx, vy).distanceTo(holdShapeSnapViewport) < moveSlop) return
+            holdShapeMoved = true
+        }
+        val content = state.viewportToContent(Pt(vx, vy))
+        val local = state.toPageSpace(pi, content)
+        val upd = session.update(local)
+        selObb = selectionBox()
+        val pivotContent = state.fromPageSpace(pi, upd.pivot)
+        val handleContent = state.fromPageSpace(pi, upd.handle)
+        txActivePivotContent = pivotContent
+        txActiveHandleContent = handleContent
+        txAngleHudText = "${upd.displayDeg}°"
+        txAngleHudSnapped = upd.isSnapped
+        val handleVp = state.contentToViewport(handleContent)
+        txAngleHudViewport = Pt(handleVp.x, handleVp.y - 38.0 * state.devicePxPerDp)
+        if (upd.justSnapped) onHaptic()
+        requestRender()
+    }
+
+    private fun endHoldShape() {
+        val moved = holdShapeMoved
+        holdShapeSession = null
+        holdShapePageIndex = -1
+        holdShapeMoved = false
+        clearTransformHud()
+        strokeDismissedSelection = false
+        liveStroke = null
+        strokePageIndex = null
+        snapEngaged = false
+        snapRunStartEdge = null
+        snapCurrentEdge = null
+        snapPenViewport = null
+        if (moved && selection.isNotEmpty()) {
+            state.document.dirty = true
+            // [FORK:anchor] Re-anchor adjusted shape at its final size/angle/position
+            onItemsPlaced?.invoke(selection.map { it.pageIndex to it.item }, true)
+            onContentChanged()
+        }
+        selObb = selectionBox()
+        mode = PointerMode.IDLE
+        snappedSelectionPendingMenu = false
+        refreshSelectionMenu()
+        requestRender()
+    }
+
+    private fun clearTransformHud() {
+        txAngleHudText = null
+        txAngleHudSnapped = false
+        txActivePivotContent = null
+        txActiveHandleContent = null
     }
 
     /**
@@ -2462,6 +2554,10 @@ class InteractionController(
         moveOffset = Pt.ZERO
         looseBefore = null
         endFollow()
+        if (moved && selection.singleOrNull()?.item is ImageItem) {
+            // [FORK:anchor] Re-sync selection box if AnchorEngine snapped a moved push-text image into its slot
+            selObb = selectionBox()
+        }
         mode = PointerMode.IDLE
         val opens = textTapEdits && !moved
         textTapEdits = false
@@ -2472,7 +2568,7 @@ class InteractionController(
         }
         refreshSelectionMenu()
         requestRender()
-        if (moved) maybeSwitchBackAfterSelect()
+        if (moved && selection.singleOrNull()?.item !is ImageItem) maybeSwitchBackAfterSelect()
     }
 
     // --- RESIZE ---
@@ -2537,7 +2633,7 @@ class InteractionController(
         mode = PointerMode.IDLE
         refreshSelectionMenu()
         requestRender()
-        if (changed) maybeSwitchBackAfterSelect()
+        if (changed && selection.singleOrNull()?.item !is ImageItem) maybeSwitchBackAfterSelect()
     }
 
     // --- POINT EDITING ---
@@ -2677,7 +2773,7 @@ class InteractionController(
 
     /** A lone shape's point dots over its chrome: faint ones halfway along edges, solid ones on vertices. */
     private fun drawEditDots(r: Renderer) {
-        if (mode == PointerMode.MOVE || mode == PointerMode.TRANSFORM || mode == PointerMode.RESIZE) return
+        if (mode == PointerMode.MOVE || mode == PointerMode.TRANSFORM || mode == PointerMode.RESIZE || mode == PointerMode.HOLD_SHAPE) return
         val sel = pointShape() ?: return
         val shape = sel.item as ShapeItem
         if (state.pageRects.getOrNull(sel.pageIndex) == null) return
@@ -2709,11 +2805,29 @@ class InteractionController(
         txStartObb = selObb
         txMargin = selectionChromeMargin()
         txHandle = handle
+        txCornerSession = null
+        txRotateSnapper = null
+        clearTransformHud()
         if (handle == null) {
             val c = selObb?.center ?: content
             txCenter = c
             txGrabAngle = atan2(content.y - c.y, content.x - c.x)
             txStartAngle = selObb?.angle ?: 0.0
+            // [FORK:shapes] Magnetic 45° detent snapping on rotate grip
+            txRotateSnapper = com.xnotes.custom.shapes.HoldShapeManipulator.AngleSnapper(txStartAngle)
+        } else if (
+            com.xnotes.custom.shapes.HoldShapeManipulator.CornerTransformSession.isCorner(handle) &&
+            txItems.singleOrNull()?.item is ImageItem &&
+            selObb != null
+        ) {
+            // [FORK:shapes] Hold-gesture-style polar corner resize + 45°-snapped rotate on selected images
+            txCornerSession = com.xnotes.custom.shapes.HoldShapeManipulator.CornerTransformSession(
+                obb0 = selObb!!,
+                handle = handle,
+                pointerStart = content,
+                margin = txMargin,
+            )
+            txActivePivotContent = txCornerSession!!.pivot
         }
         mode = PointerMode.TRANSFORM
         onSelectionMenu(null) // hide while transforming
@@ -2726,7 +2840,19 @@ class InteractionController(
         txItems.forEachIndexed { i, sel -> sel.item.restoreGeometry(txSnaps[i]) }
         val world: Affine
         val handle = txHandle
-        if (handle != null) {
+        val cornerSession = txCornerSession
+        if (cornerSession != null) {
+            val res = cornerSession.update(content)
+            selObb = res.obb
+            world = res.transform
+            txActivePivotContent = res.pivot
+            txActiveHandleContent = res.handle
+            txAngleHudText = "${res.displayDeg}°"
+            txAngleHudSnapped = res.isSnapped
+            val handleVp = state.contentToViewport(res.handle)
+            txAngleHudViewport = Pt(handleVp.x, handleVp.y - 38.0 * state.devicePxPerDp)
+            if (res.justSnapped) onHaptic()
+        } else if (handle != null) {
             val res = if (loneTapeBox() != null && handle in CORNER_HANDLES) {
                 ResizeMath.obbResizeFree(obb0, handle, content)
             } else {
@@ -2735,9 +2861,20 @@ class InteractionController(
             selObb = res.obb
             world = res.transform
         } else {
-            val theta = atan2(content.y - txCenter.y, content.x - txCenter.x) - txGrabAngle
-            selObb = obb0.copy(angle = txStartAngle + theta)
-            world = Affine.rotateAbout(txCenter, theta)
+            val rawTheta = atan2(content.y - txCenter.y, content.x - txCenter.x) - txGrabAngle
+            val snapper = txRotateSnapper
+            val snapped = snapper?.snap(txStartAngle + rawTheta)
+            val targetAngle = snapped?.angleRad ?: (txStartAngle + rawTheta)
+            val appliedTheta = targetAngle - txStartAngle
+            selObb = obb0.copy(angle = targetAngle)
+            world = Affine.rotateAbout(txCenter, appliedTheta)
+            if (snapped != null) {
+                txAngleHudText = "${snapped.displayDeg}°"
+                txAngleHudSnapped = snapped.isSnapped
+                val gripVp = state.contentToViewport(ResizeMath.obbRotateGrip(selObb!!, ROTATE_ARM / state.zoom))
+                txAngleHudViewport = Pt(gripVp.x, gripVp.y - 34.0 * state.devicePxPerDp)
+                if (snapped.justSnapped) onHaptic()
+            }
         }
         // Items hold page-space geometry, so express the content-space transform per page
         // (a translation shift, plus the display rotation when the view is rotated).
@@ -2781,13 +2918,18 @@ class InteractionController(
         txSnaps = emptyList()
         txStartObb = null
         txHandle = null
+        txCornerSession = null
+        txRotateSnapper = null
+        clearTransformHud()
         endFollow()
-        // A lone shape knows its own frame, so its box is refound rather than kept as dragged.
-        if ((selection.singleOrNull()?.item as? ShapeItem)?.frameObb() != null) selObb = selectionBox()
+        // A lone shape or lone image knows its own turned frame, so its box is refound cleanly.
+        val singleItem = selection.singleOrNull()?.item
+        if ((singleItem as? ShapeItem)?.frameObb() != null || singleItem is ImageItem) selObb = selectionBox()
         mode = PointerMode.IDLE
         refreshSelectionMenu()
         requestRender()
-        if (changed) maybeSwitchBackAfterSelect()
+        // [FORK:anchor] Keep selected images active after resize/rotate instead of switching tools away
+        if (changed && singleItem !is ImageItem) maybeSwitchBackAfterSelect()
     }
 
     // --- SHAPE ---
@@ -3727,7 +3869,8 @@ class InteractionController(
             }
         }
         endFollow()
-        if ((selection.singleOrNull()?.item as? ShapeItem)?.frameObb() != null) selObb = selectionBox()
+        val lone = selection.singleOrNull()?.item
+        if ((lone as? ShapeItem)?.frameObb() != null || lone is ImageItem) selObb = selectionBox()
         requestRender()
     }
 
@@ -4053,6 +4196,40 @@ class InteractionController(
         refreshSelectionMenu()
     }
 
+    // [FORK:anchor] Reconcile selection page indices & frame box after AnchorEngine reflow migrates items across pages
+    fun syncSelectionPages() {
+        if (selection.isEmpty()) return
+        var moved = false
+        val updated = ArrayList<Selected>(selection.size)
+        for (sel in selection) {
+            val currentIdx = state.document.pages.indexOfFirst { p -> p.items.any { it === sel.item } }
+            if (currentIdx >= 0) {
+                if (currentIdx != sel.pageIndex) moved = true
+                updated.add(Selected(currentIdx, sel.item))
+            } else {
+                moved = true
+            }
+        }
+        if (moved) {
+            selection.clear()
+            selection.addAll(updated)
+        }
+        if (selection.isEmpty()) {
+            selObb = null
+            onSelectionMenu(null)
+            onSelectionChanged(false)
+        } else if (mode == PointerMode.IDLE) {
+            selObb = selectionBox()
+            refreshSelectionMenu()
+        }
+    }
+
+    // [FORK:ui] Stop active inertial fling (used when grabbing the vertical page slider)
+    fun haltFling() {
+        stopFling()
+        stopPageFlipAnimation()
+    }
+
     fun clearSelection() {
         // [FORK:ui] Commit any in-flight slider rotation before releasing the selection
         commitRotateSession()
@@ -4159,10 +4336,12 @@ class InteractionController(
         return if (best >= 0) best else nearest.takeIf { it >= 0 }
     }
 
-    /** A lone shape's or rectangle of tape's own turned frame, or else the upright box around everything selected. */
+    /** A lone shape's, image's, or rectangle of tape's own turned frame, or else the upright box around everything selected. */
     private fun selectionBox(): Obb? {
         val one = selection.singleOrNull()
-        val frame = (one?.item as? ShapeItem)?.frameObb() ?: loneTapeBox()?.shape?.frame()
+        val frame = (one?.item as? ShapeItem)?.frameObb()
+            ?: (one?.item as? ImageItem)?.let { img -> Obb(img.rect.center, img.rect.w / 2.0, img.rect.h / 2.0, img.angle) }
+            ?: loneTapeBox()?.shape?.frame()
         if (one != null && frame != null && state.pageRects.getOrNull(one.pageIndex) != null) {
             val turn = frame.angle + Math.toRadians(state.rotationDeg.toDouble())
             return Obb(state.fromPageSpace(one.pageIndex, frame.center), frame.halfW, frame.halfH, turn)
@@ -4965,6 +5144,12 @@ class InteractionController(
         crossedSegments.clear() // they belong to the outgoing document, whose history is gone
         crossedPieces.clear()
         dwellEligible = false
+        holdShapeSession = null
+        holdShapePageIndex = -1
+        holdShapeMoved = false
+        txCornerSession = null
+        txRotateSnapper = null
+        clearTransformHud()
         mode = PointerMode.IDLE
         dismissPressAt = null
         lastPan = Pt.ZERO
@@ -4990,6 +5175,7 @@ class InteractionController(
     // --- PINCH ---
 
     private fun beginPinch(e: MotionEvent) {
+        if (mode == PointerMode.HOLD_SHAPE) endHoldShape()
         liveStroke = null
         strokePageIndex = null
         dropTapeDraft()
@@ -5104,6 +5290,13 @@ class InteractionController(
         cancelDwell()
         dwellEligible = false
         snappedSelectionPendingMenu = false
+        if (mode == PointerMode.HOLD_SHAPE) endHoldShape()
+        holdShapeSession = null
+        holdShapePageIndex = -1
+        holdShapeMoved = false
+        txCornerSession = null
+        txRotateSnapper = null
+        clearTransformHud()
         strokeDismissedSelection = false
         panMayCommitText = false
         stopFling()
@@ -5297,6 +5490,27 @@ class InteractionController(
                 drawConnectorChrome(r)
             }
 
+            // [FORK:shapes] Visual pivot dot, snap guide, and active grabbed corner/endpoint highlight during hold-shape or polar corner transform
+            val activeHandle = txActiveHandleContent
+            val activePivot = txActivePivotContent
+            if (activeHandle != null && (mode == PointerMode.HOLD_SHAPE || mode == PointerMode.TRANSFORM)) {
+                val accentColor = state.palette.accent
+                val rPx = (HANDLE_SIZE * 0.72) / state.zoom
+                if (activePivot != null) {
+                    if (txAngleHudSnapped) {
+                        r.strokePolyline(
+                            listOf(activePivot, activeHandle),
+                            Pen(accentColor.withAlpha(115), 1.4, cosmetic = true, dashed = true, dashOn = 6.0 * state.devicePxPerDp, dashGap = 5.0 * state.devicePxPerDp),
+                        )
+                    }
+                    r.fillCircle(activePivot, rPx * 0.62, state.palette.paper)
+                    r.strokeEllipse(activePivot, rPx * 0.62, rPx * 0.62, Pen(accentColor, 1.8, cosmetic = true))
+                }
+                r.fillCircle(activeHandle, rPx * 1.45, accentColor.withAlpha(75))
+                r.fillCircle(activeHandle, rPx * 0.95, state.palette.paper)
+                r.fillCircle(activeHandle, rPx * 0.62, accentColor)
+            }
+
             // Where a connector can glue, while one is armed or an end is being dragged.
             if (marking && !readOnly) drawConnectionMarks(r)
 
@@ -5318,6 +5532,11 @@ class InteractionController(
 
         // Ruler (viewport space; floats above all content and the live stroke).
         if (ruler.visible && !readOnly) drawRuler(r)
+
+        // [FORK:shapes] Live angle readout badge during Hold-to-Shape or polar corner/rotate-grip manipulation
+        txAngleHudText?.let { label ->
+            drawReadout(r, label, txAngleHudViewport, state.devicePxPerDp, state.palette, snapped = txAngleHudSnapped)
+        }
     }
 
     /**
@@ -5569,7 +5788,7 @@ class InteractionController(
     }
 
     /** A small pill + text readout in viewport space, kept on-screen. */
-    private fun drawReadout(r: Renderer, text: String, at: Pt, density: Double, pal: Palette) {
+    private fun drawReadout(r: Renderer, text: String, at: Pt, density: Double, pal: Palette, snapped: Boolean = false) {
         val font = FontSpec(7.0 * density, bold = true)
         val padX = 7.0 * density
         val padY = 4.0 * density
@@ -5579,9 +5798,11 @@ class InteractionController(
         val h = textH + padY * 2
         val left = (at.x - w / 2.0).coerceIn(2.0, (state.viewportW - w - 2.0).coerceAtLeast(2.0))
         val top = (at.y - h / 2.0).coerceIn(2.0, (state.viewportH - h - 2.0).coerceAtLeast(2.0))
-        r.fillRect(Rect(left, top, w, h), pal.menuBg.scaleAlpha(0.92))
-        r.strokeRect(Rect(left, top, w, h), Pen(pal.textDim, 1.2, cosmetic = true))
-        r.drawText(text, Rect(left + padX, top + padY, textW + 2.0, textH), font, pal.text)
+        r.fillRect(Rect(left, top, w, h), pal.menuBg.scaleAlpha(0.94))
+        val borderColor = if (snapped) pal.accent else pal.textDim
+        val borderW = if (snapped) 1.8 else 1.2
+        r.strokeRect(Rect(left, top, w, h), Pen(borderColor, borderW, cosmetic = true))
+        r.drawText(text, Rect(left + padX, top + padY, textW + 2.0, textH), font, if (snapped) pal.accent else pal.text)
     }
 
     companion object {

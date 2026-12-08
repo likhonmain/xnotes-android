@@ -1311,4 +1311,6 @@
     <string name="toolbar_size_compact">Compact</string>
     <string name="toolbar_size_regular">Regular</string>
     <string name="toolbar_size_comfortable">Comfortable</string>
+    <!-- [FORK:ui] Right-side vertical page slider accessibility label -->
+    <string name="page_slider_desc">Page slider, page %1$d of %2$d</string>
 </resources>

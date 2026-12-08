@@ -47,7 +47,7 @@ import com.xnotes.core.tools.ToolConfig
 import kotlin.math.exp
 
 /** What the current gesture is doing. */
-enum class CanvasPointerMode { IDLE, PAN, PINCH, DRAW, ERASE, SHAPE, BAND, LASSO, MOVE, RESIZE, ROTATE, VERTEX, POLYGON, CONNECT, JOINT, SLIDE, TAPE }
+enum class CanvasPointerMode { IDLE, PAN, PINCH, DRAW, ERASE, SHAPE, HOLD_SHAPE, BAND, LASSO, MOVE, RESIZE, ROTATE, VERTEX, POLYGON, CONNECT, JOINT, SLIDE, TAPE }
 
 /**
  * Gestures on the infinite canvas.
@@ -130,6 +130,8 @@ class InfiniteInteraction(
     private val onPeelTape: (TapeItem) -> Unit = {},
     /** The view was panned or pinched by hand, as distinct from moved by the app. */
     private val onUserMovedView: () -> Unit = {},
+    // [FORK:shapes] Tactile feedback tick on hold-to-shape snap & 45° magnetic angle detents
+    private val onHaptic: () -> Unit = {},
 ) {
 
     private val choreographer = Choreographer.getInstance()
@@ -289,6 +291,14 @@ class InfiniteInteraction(
     private var dwellRunnable: Runnable? = null
     private var dwellEligible = false
     private var dwellAnchor = Pt.ZERO
+    // [FORK:shapes] Live Hold-to-Shape manipulation session (active while pen remains down after snap)
+    private var holdShapeSession: com.xnotes.custom.shapes.HoldShapeManipulator.HoldSession? = null
+    private var holdShapeSnapViewport = Pt.ZERO
+    private var holdShapeMoved = false
+    // [FORK:shapes] Polar corner resize+rotate for images & 45° magnetic rotate-grip snapper
+    private var cornerSession: com.xnotes.custom.shapes.HoldShapeManipulator.CornerTransformSession? = null
+    private var rotateSnapper: com.xnotes.custom.shapes.HoldShapeManipulator.AngleSnapper? = null
+    private var lastRotateDeltaRad = 0.0
 
     var mode = CanvasPointerMode.IDLE
         private set
@@ -638,10 +648,12 @@ class InfiniteInteraction(
         // A stylus stroke ignores an incidental palm or second finger; a finger stroke yields to a
         // pinch, since two fingers can only mean a zoom.
         if (mode == CanvasPointerMode.DRAW && drawingIsStylus) return
+        if (mode == CanvasPointerMode.HOLD_SHAPE && drawingIsStylus) return
         if (mode == CanvasPointerMode.ERASE && drawingIsStylus) return
         if (mode == CanvasPointerMode.TAPE && drawingIsStylus) return
         if (e.pointerCount >= 2) {
             if (mode == CanvasPointerMode.DRAW) abandonStroke()
+            if (mode == CanvasPointerMode.HOLD_SHAPE) endHoldShape()
             if (mode == CanvasPointerMode.TAPE) abandonTape()
             // A finger erase yields to a pinch: commit what it already removed rather than lose it.
             if (mode == CanvasPointerMode.ERASE) endErase()
@@ -659,6 +671,7 @@ class InfiniteInteraction(
             CanvasPointerMode.PAN -> extendPan(e.getX(0).toDouble(), e.getY(0).toDouble())
             CanvasPointerMode.PINCH -> updatePinch(e)
             CanvasPointerMode.DRAW -> extendDraw(e)
+            CanvasPointerMode.HOLD_SHAPE -> extendHoldShape(e)
             CanvasPointerMode.ERASE -> extendErase(e)
             CanvasPointerMode.SHAPE -> extendShape(e.getX(0).toDouble(), e.getY(0).toDouble())
             CanvasPointerMode.TAPE -> extendTape(e.getX(0).toDouble(), e.getY(0).toDouble())
@@ -708,6 +721,7 @@ class InfiniteInteraction(
         if (mode == CanvasPointerMode.PAN && panMayCommit && panWasTap(e.getX(0).toDouble(), e.getY(0).toDouble())) onCommitText()
         panMayCommit = false
         if (mode == CanvasPointerMode.DRAW) endDraw(e)
+        if (mode == CanvasPointerMode.HOLD_SHAPE) endHoldShape()
         if (mode == CanvasPointerMode.ERASE) {
             endErase()
             onEraseLifted()
@@ -743,6 +757,10 @@ class InfiniteInteraction(
     private fun abortGesture() {
         cancelLongPress()
         if (mode == CanvasPointerMode.DRAW) abandonStroke()
+        if (mode == CanvasPointerMode.HOLD_SHAPE) endHoldShape()
+        cornerSession = null
+        rotateSnapper = null
+        lastRotateDeltaRad = 0.0
         if (mode == CanvasPointerMode.ERASE) endErase()
         if (mode == CanvasPointerMode.SHAPE) abandonShape()
         if (mode == CanvasPointerMode.TAPE) abandonTape()
@@ -759,12 +777,16 @@ class InfiniteInteraction(
         if (mode == CanvasPointerMode.JOINT) abandonJoint()
         if (mode == CanvasPointerMode.SLIDE) abandonSlide()
         if (mode == CanvasPointerMode.POLYGON) showPolygonDraft(null)
-        if ((mode == CanvasPointerMode.ROTATE || mode == CanvasPointerMode.RESIZE) && liftedTransform) {
-            selection()?.previewBack()
-            if (bakedInLift.isNotEmpty()) selection()?.applyLiveTo(bakedInLift, Affine.IDENTITY)
-            selection()?.unfollow()
-            onLiftSelection(emptyList(), LiftTransform.NONE)
-            endLift()
+        if (mode == CanvasPointerMode.ROTATE || mode == CanvasPointerMode.RESIZE) {
+            if (liftedTransform) {
+                selection()?.previewBack()
+                if (bakedInLift.isNotEmpty()) selection()?.applyLiveTo(bakedInLift, Affine.IDENTITY)
+                selection()?.unfollow()
+                onLiftSelection(emptyList(), LiftTransform.NONE)
+                endLift()
+            } else {
+                selection()?.cancelTransform()
+            }
             onSelectionChanged()
         }
         mode = CanvasPointerMode.IDLE
@@ -932,7 +954,7 @@ class InfiniteInteraction(
 
     /** False while a move or a handle drag is in flight, when the shader carries the ink and dots would lag. */
     val showsEditDots: Boolean
-        get() = mode != CanvasPointerMode.MOVE && mode != CanvasPointerMode.RESIZE && mode != CanvasPointerMode.ROTATE
+        get() = mode != CanvasPointerMode.MOVE && mode != CanvasPointerMode.RESIZE && mode != CanvasPointerMode.ROTATE && mode != CanvasPointerMode.HOLD_SHAPE
 
     /**
      * Whether [at] grabs the settled selection: its rotate grip, one of its handles, or its body.
@@ -1022,6 +1044,9 @@ class InfiniteInteraction(
         val grip = sel.rotateGrip(OverlayTessellator.GRIP_ARM_PX / viewport.zoom, margin)
         if (grip != null && at.distanceTo(grip) <= tolerance) {
             sel.beginTransform(at, rigid = true)
+            cornerSession = null
+            rotateSnapper = com.xnotes.custom.shapes.HoldShapeManipulator.AngleSnapper(sel.startBoxAngle())
+            lastRotateDeltaRad = 0.0
             beginLiftedTransform(sel, at, resize = false)
             mode = CanvasPointerMode.ROTATE
             return true
@@ -1031,8 +1056,13 @@ class InfiniteInteraction(
             grabHandle = handle
             transformMargin = sel.chromeMargin(margin)
             sel.beginTransform(rigid = true)
-            // Moving one end reshapes a line rather than mapping it, so the model carries that drag.
-            if (handle == HandleId.START || handle == HandleId.END) endLift() else beginLiftedTransform(sel, at, resize = true)
+            rotateSnapper = null
+            val loneImgBox = if (sel.isFramedImage && com.xnotes.custom.shapes.HoldShapeManipulator.CornerTransformSession.isCorner(handle)) sel.box else null
+            cornerSession = loneImgBox?.let {
+                com.xnotes.custom.shapes.HoldShapeManipulator.CornerTransformSession(it, handle, at, transformMargin)
+            }
+            // Moving one end reshapes a line rather than mapping it, and polar image corner drag updates live directly.
+            if (handle == HandleId.START || handle == HandleId.END || cornerSession != null) endLift() else beginLiftedTransform(sel, at, resize = true)
             mode = CanvasPointerMode.RESIZE
             return true
         }
@@ -1177,7 +1207,13 @@ class InfiniteInteraction(
 
     private fun endLasso() {
         val sel = selection()
-        if (sel != null && lassoPoints.size >= 3) {
+        val startPt = lassoPoints.firstOrNull()
+        if (sel != null && startPt != null && lassoPoints.all { it.distanceTo(startPt) * viewport.zoom <= TAP_SLOP_PX }) {
+            // [FORK:anchor] Single tap on an image in Lasso mode selects it without needing to circle it
+            val probe = Rect(startPt.x - 1.0, startPt.y - 1.0, 2.0, 2.0)
+            val hitImg = itemsIn(probe).lastOrNull { it is ImageItem && !it.locked && it.contains(startPt) }
+            if (hitImg != null) sel.select(listOf(hitImg)) else sel.clear()
+        } else if (sel != null && lassoPoints.size >= 3) {
             val bounds = Rect.bounding(lassoPoints)
             sel.select(SelectionMath.lassoMembers(itemsIn(bounds), lassoPoints.toList()))
         }
@@ -1249,6 +1285,15 @@ class InfiniteInteraction(
         val handle = grabHandle ?: return
         val at = viewport.viewportToContent(Pt(vx, vy))
         transformPointer = at
+        val cs = cornerSession
+        if (cs != null) {
+            val res = cs.update(at)
+            sel.applyCornerTransformLive(res.obb, res.transform)
+            if (res.justSnapped) onHaptic()
+            onSelectionChanged()
+            requestRender()
+            return
+        }
         if (liftedTransform) {
             val map = sel.previewResize(handle, at, transformMargin) ?: return
             if (bakedInLift.isNotEmpty()) sel.applyLiveTo(bakedInLift, map)
@@ -1260,18 +1305,25 @@ class InfiniteInteraction(
         requestRender()
     }
 
-    /** A turn in progress, drawn the same way a resize is. */
+    /** A turn in progress, drawn the same way a resize is, with 45° magnetic detent snapping. */
     private fun extendRotate(vx: Double, vy: Double) {
         val sel = selection() ?: return
         val at = viewport.viewportToContent(Pt(vx, vy))
         transformPointer = at
+        val baseAngle = sel.startBoxAngle()
+        val rawSwept = sel.sweptAngleFor(at)
+        val snapper = rotateSnapper
+        val snapped = snapper?.snap(baseAngle + rawSwept)
+        val swept = if (snapped != null) snapped.angleRad - baseAngle else rawSwept
+        lastRotateDeltaRad = swept
+        if (snapped?.justSnapped == true) onHaptic()
         if (liftedTransform) {
-            val swept = sel.previewRotate(at)
+            sel.previewRotateBy(swept)
             val turn = Affine.rotateAbout(sel.transformPivot ?: Pt.ZERO, swept)
             sel.followShown(turn, turn)
             onLiftSelection(liftItems, LiftTransform.turn(sel.transformPivot ?: Pt.ZERO, swept))
         } else {
-            sel.rotateLive(at)
+            sel.rotateLiveBy(swept)
         }
         onSelectionChanged()
         requestRender()
@@ -1281,23 +1333,22 @@ class InfiniteInteraction(
         val sel = selection() ?: return
         val handle = grabHandle
         val wasResize = handle != null
+        val hadCorner = cornerSession != null
         grabHandle = null
+        cornerSession = null
+        rotateSnapper = null
         // Finger up on a lifted drag: apply the whole thing to the model once, then hand the drawing
         // back to it.
         if (liftedTransform) {
             if (handle != null) sel.resizeLive(handle, transformPointer, transformMargin)
-            else sel.rotateLive(transformPointer)
+            else sel.rotateLiveBy(lastRotateDeltaRad)
             onLiftSelection(emptyList(), LiftTransform.NONE)
             endLift()
         }
+        lastRotateDeltaRad = 0.0
         onCommitSelection(sel.buildCommand(movedOnly = false))
-        // A resize of an upright box snaps onto the real bounds, which is what keeps the chrome
-        // honest around a text box that refused to shrink past its own text. A turned box cannot be
-        // re-derived at all: item bounds are axis aligned, so measuring one and then tilting the
-        // result grew the box by its own rotation and made every release jump. A lone shape is the
-        // exception, since it carries its own frame.
         val upright = sel.box?.let { kotlin.math.abs(it.angle) < 1e-9 } == true
-        if ((wasResize && upright) || sel.isFramedShape) sel.refreshBox()
+        if ((wasResize && !hadCorner && upright) || sel.isFramedShape || sel.isFramedImage) sel.refreshBox()
         onSelectionChanged()
         requestRender()
     }
@@ -1834,6 +1885,7 @@ class InfiniteInteraction(
             resolved.color, resolved.width, resolved.fill, resolved.neon, resolved.neonStrength,
             resolved.dashed, resolved.dashLength, resolved.dashGap,
         )
+        val penAtSnap = path.last().pos
         // The stroke was never committed, so dropping it makes the wet ink vanish the moment it
         // snaps; the eventual pen up then commits nothing.
         liveStroke = null
@@ -1841,12 +1893,46 @@ class InfiniteInteraction(
         dwellEligible = false
         cancelDwell()
         onCommitShape(shape)
-        mode = CanvasPointerMode.IDLE
-        // Leave the new shape selected, as a note does, so it can be resized or turned straight
-        // away. The chrome only shows over a settled selection, so the handles arrive at pen up.
+        // [FORK:shapes] Enter continuous Hold-to-Shape manipulation while pen stays held down:
+        // dragging forward/backward resizes, up/down rotates with 45° magnetic snapping.
         selection()?.select(listOf(shape))
+        holdShapeSession = com.xnotes.custom.shapes.HoldShapeManipulator.HoldSession.start(shape, penAtSnap)
+        holdShapeSnapViewport = dwellAnchor
+        holdShapeMoved = false
+        mode = CanvasPointerMode.HOLD_SHAPE
+        onHaptic()
         onSelectionChanged()
         requestRender()
+    }
+
+    private fun extendHoldShape(e: MotionEvent) {
+        val session = holdShapeSession ?: return
+        val idx = e.findPointerIndex(drawingPointerId).coerceAtLeast(0)
+        val vx = e.getX(idx).toDouble()
+        val vy = e.getY(idx).toDouble()
+        val moveSlop = kotlin.math.max(4.0, 3.0 * devicePxPerDp())
+        if (!holdShapeMoved) {
+            if (Pt(vx, vy).distanceTo(holdShapeSnapViewport) < moveSlop) return
+            holdShapeMoved = true
+        }
+        val at = viewport.viewportToContent(Pt(vx, vy))
+        val upd = session.update(at)
+        selection()?.itemChanged(session.shape)
+        if (upd.justSnapped) onHaptic()
+        onSelectionChanged()
+        requestRender()
+    }
+
+    private fun endHoldShape() {
+        val session = holdShapeSession ?: return
+        holdShapeSession = null
+        val moved = holdShapeMoved
+        holdShapeMoved = false
+        if (moved) {
+            selection()?.itemChanged(session.shape)
+        } else {
+            selection()?.refreshBox()
+        }
     }
 
     // --- erasing ---

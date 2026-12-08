@@ -79,11 +79,8 @@ object AnchorEngine {
         val movedCount: Int,
     )
 
-    /** Stable item origin invariant under pure `translate(dx, dy)`. */
-    fun itemOrigin(item: CanvasItem): Pt = when (item) {
-        is ImageItem -> Pt(item.rect.left, item.rect.top)
-        else -> item.bounds().let { Pt(it.left, it.top) }
-    }
+    /** Stable item origin invariant under pure `translate(dx, dy)`. Uses rotated bounds for images. */
+    fun itemOrigin(item: CanvasItem): Pt = item.bounds().let { Pt(it.left, it.top) }
 
     /** Resolves an anchor's current `(pageIndex, referencePoint)` in [frame], or null if unplaced/deleted. */
     fun resolveRefPoint(
@@ -129,7 +126,7 @@ object AnchorEngine {
         for ((item, anchor) in doc.anchors.entries()) {
             if (item is ImageItem && anchor.kind == AnchorKind.INLINE_BLOCK && anchor.paraUid == para.uid) {
                 if (doc.pages.any { p -> p.items.any { it === item } }) {
-                    matches.add(FlowLayout.InlineBlockSpec(anchor.clusterId, item.rect.h, isSpacer = false))
+                    matches.add(FlowLayout.InlineBlockSpec(anchor.clusterId, item.bounds().h, isSpacer = false))
                 }
             }
         }
@@ -151,7 +148,9 @@ object AnchorEngine {
         for ((item, anchor) in doc.anchors.entries()) {
             if (item is ImageItem && anchor.kind == AnchorKind.INLINE_BLOCK) {
                 if (doc.pages.any { p -> p.items.any { it === item } }) {
-                    entries.add(Triple(anchor.paraUid, anchor.clusterId, item.rect.h.toRawBits()))
+                    val b = item.bounds()
+                    val bits = b.h.toRawBits() xor (b.w.toRawBits() * 31L) xor (item.angle.toRawBits() * 131L)
+                    entries.add(Triple(anchor.paraUid, anchor.clusterId, bits))
                 }
             }
         }
@@ -179,11 +178,12 @@ object AnchorEngine {
     ): FlowAnchor {
         val blockId = clusterCounter.getAndIncrement()
         val contentRect = frame?.pages?.getOrNull(pageIdx)?.contentRect
+        val b = item.bounds()
         val offsetX = if (contentRect != null) {
             if (centerInColumn) {
-                ((contentRect.w - item.rect.w) / 2.0).coerceAtLeast(0.0)
+                ((contentRect.w - b.w) / 2.0).coerceAtLeast(0.0)
             } else {
-                (item.rect.left - contentRect.left).coerceIn(0.0, (contentRect.w - item.rect.w).coerceAtLeast(0.0))
+                (b.left - contentRect.left).coerceIn(0.0, (contentRect.w - b.w).coerceAtLeast(0.0))
             }
         } else {
             0.0
@@ -297,12 +297,18 @@ object AnchorEngine {
             val contentRect0 = pageFlow0?.contentRect
             val oldSlot = frame.inlineSlotFor(existing.paraUid, existing.clusterId)
             val newOffsetX = if (contentRect0 != null) {
-                (origin.x - contentRect0.left).coerceIn(0.0, (contentRect0.w - item.rect.w).coerceAtLeast(0.0))
+                (origin.x - contentRect0.left).coerceIn(0.0, (contentRect0.w - bounds.w).coerceAtLeast(0.0))
             } else {
                 existing.offsetX
             }
-            // Pure resize or horizontal slide on same page: keep exact same paragraph anchor.
-            if (oldSlot != null && oldSlot.page == pageIdx && abs(origin.y - oldSlot.top) <= 36.0) {
+            // Pure resize, rotate, or horizontal slide on same page: keep exact same paragraph anchor.
+            // Use generous tolerance around either the old slot top or center so rotating/resizing from
+            // a corner never accidentally re-anchors the inline image onto a different paragraph!
+            val oldCenterY = oldSlot?.let { it.top + it.height / 2.0 }
+            val sameSlotBand = oldSlot != null && oldSlot.page == pageIdx &&
+                (abs(origin.y - oldSlot.top) <= 64.0 ||
+                    (oldCenterY != null && abs(bounds.centerY - oldCenterY) <= maxOf(oldSlot.height, bounds.h) * 0.65 + 48.0))
+            if (sameSlotBand) {
                 return existing.copy(offsetX = newOffsetX, offsetY = 0.0)
             }
             // Vertical drag to a new spot: bind below the paragraph above the drop center.
@@ -341,9 +347,10 @@ object AnchorEngine {
                 if (hostImage != null) {
                     val imgAnchor = doc.anchors[hostImage]!!
                     if (imgAnchor.kind == AnchorKind.INLINE_BLOCK) {
+                        val hostBounds = hostImage.bounds()
                         return imgAnchor.copy(
-                            offsetX = origin.x - hostImage.rect.left,
-                            offsetY = origin.y - hostImage.rect.top,
+                            offsetX = origin.x - hostBounds.left,
+                            offsetY = origin.y - hostBounds.top,
                         )
                     }
                     val imgRef = resolveRefPoint(doc.flow, frame, imgAnchor, uidToIdx, hostImage, doc)

@@ -2620,6 +2620,20 @@ private fun EditorPane(
                                     .padding(com.xnotes.ui.LocalToolbarCover.current)
                                     .padding(start = 12.dp, bottom = 12.dp + floatingStripClearance),
                             )
+                            // [FORK:ui] Right-side draggable page navigation slider (works in editing, read-only, and split panes)
+                            com.xnotes.custom.ui.VerticalPageSlider(
+                                visible = !editor.canvasOpen && editor.pageSliderVisible,
+                                fraction = editor.pageScrollFraction,
+                                currentPage = (editor.pageIndex + 1).coerceIn(1, editor.pageCount.coerceAtLeast(1)),
+                                pageCount = editor.pageCount,
+                                onScrubStart = { editor.beginPageSliderScrub() },
+                                onScrubFraction = { f -> editor.scrubPageSlider(f) },
+                                onScrubEnd = { editor.endPageSliderScrub() },
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(com.xnotes.ui.LocalToolbarCover.current)
+                                    .padding(top = 14.dp, bottom = 14.dp + floatingStripClearance),
+                            )
                             com.xnotes.ui.SelectionMenu(
                                 editor,
                                 onSaveAudio = { actions.onSaveAudio(editor, it) },
