@@ -185,6 +185,8 @@ class XnoteBundle private constructor(
         /**
          * Three-way merges [local] and [remote] against [basePages]/[baseDoc] into [out].
          * Returns [Refused] whenever merging could drop or misalign content (including `anchors.json`).
+         * When [preferRemote] is true (e.g. remote device has higher priority), clashed pages keep
+         * remote's version instead of local's while still merging non-overlapping edits from both sides.
          */
         fun merge(
             basePages: List<String>,
@@ -192,6 +194,7 @@ class XnoteBundle private constructor(
             local: File,
             remote: File,
             out: File,
+            preferRemote: Boolean = false,
         ): Outcome = FileInputStream(local).use { lIn ->
             FileInputStream(remote).use { rIn ->
                 val l = parse(lIn.channel) ?: return Refused(Reason.UNREADABLE)
@@ -201,12 +204,14 @@ class XnoteBundle private constructor(
                 val lf = l.fingerprints()
                 val rf = r.fingerprints()
                 val docFrom = when {
-                    lf.doc == rf.doc || rf.doc == baseDoc -> l
+                    lf.doc == rf.doc -> if (preferRemote) r else l
+                    rf.doc == baseDoc -> l
                     lf.doc == baseDoc -> r
                     else -> return Refused(Reason.NOTE_SETTINGS)
                 }
                 if (!PageMerge.fits(basePages, lf.pages, rf.pages)) return Refused(Reason.TOO_LONG)
-                val result = PageMerge.merge(basePages, lf.pages, rf.pages) ?: return Refused(Reason.MOVED)
+                val result = PageMerge.merge(basePages, lf.pages, rf.pages, preferRemote = preferRemote)
+                    ?: return Refused(Reason.MOVED)
 
                 // Verify that any page index referenced in docFrom's anchors.json did not shift or disappear.
                 val docFromIsLocal = docFrom === l

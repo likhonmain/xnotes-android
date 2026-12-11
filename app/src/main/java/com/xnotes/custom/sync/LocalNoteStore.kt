@@ -29,6 +29,7 @@ object LocalNoteStore {
         "pins.json",
         "conflicts.json",
         "descriptions.json",
+        "sync-devices.json",
     )
 
     private const val TEMP_SUFFIX = ".synctmp"

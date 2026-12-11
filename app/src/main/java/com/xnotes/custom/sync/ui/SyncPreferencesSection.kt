@@ -73,16 +73,22 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.xnotes.R
+import com.xnotes.custom.multiwindow.WindowRegistry
 import com.xnotes.custom.sync.CloudFolder
 import com.xnotes.custom.sync.CloudService
 import com.xnotes.custom.sync.CloudServices
+import com.xnotes.custom.sync.CloudSettingsSync
 import com.xnotes.custom.sync.CloudStorage
 import com.xnotes.custom.sync.SyncConfig
 import com.xnotes.custom.sync.SyncConfigStore
+import com.xnotes.custom.sync.SyncCoordinator
+import com.xnotes.custom.sync.SyncDeviceRegistry
 import com.xnotes.custom.sync.SyncDirection
+import com.xnotes.custom.sync.SyncEngine
 import com.xnotes.custom.sync.SyncLog
 import com.xnotes.custom.sync.SyncManager
 import com.xnotes.custom.sync.SyncTimeFormat
+import com.xnotes.ui.Editor
 import com.xnotes.custom.sync.dropbox.DropboxApi
 import com.xnotes.custom.sync.dropbox.DropboxService
 import com.xnotes.custom.sync.gdrive.GoogleDriveService
@@ -103,6 +109,14 @@ private val SYNC_INTERVAL_OPTIONS = listOf(
     360 to R.string.sync_interval_6h,
     1440 to R.string.sync_interval_daily,
     0 to R.string.sync_interval_manual,
+)
+
+private val SYNC_CLOSE_DELAY_OPTIONS = listOf(
+    0 to R.string.sync_close_delay_immediate,
+    10 to R.string.sync_close_delay_10s,
+    30 to R.string.sync_close_delay_30s,
+    60 to R.string.sync_close_delay_1m,
+    300 to R.string.sync_close_delay_5m,
 )
 
 private enum class SetupStep { PROVIDER, SIGN_IN, FOLDER, OPTIONS }
@@ -805,8 +819,10 @@ private fun SignedInSyncPanel(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val anySyncEnabled = config.direction != SyncDirection.OFF ||
+                config.fileRules.values.any { it.direction != SyncDirection.OFF }
             Button(
-                enabled = !status.running && config.direction != SyncDirection.OFF,
+                enabled = !status.running && anySyncEnabled,
                 onClick = {
                     onRequestNotifications()
                     scope.launch { SyncManager.syncNow(context, "manual") }
@@ -825,7 +841,7 @@ private fun SignedInSyncPanel(
     }
 
     // Battery restriction warning for periodic sync
-    if (config.intervalMinutes > 0 && !rememberBatteryUnrestricted()) {
+    if (config.effectivePeriodicIntervalMinutes() > 0 && !rememberBatteryUnrestricted()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -876,6 +892,68 @@ private fun SignedInSyncPanel(
     // Sync options card
     SyncCard {
         SyncOptionsControls(service = service, config = config, onUpdateConfig = onUpdateConfig)
+    }
+
+    // Device priority for conflicts card
+    DevicePriorityCard(config = config, onUpdateConfig = onUpdateConfig)
+
+    // Manual on-demand App Settings & Preferences cloud sync card
+    ManualSettingsSyncCard(serviceId = service.id, folderId = folder.id)
+
+    // Per-file custom sync rules summary (shown only when any file has a custom override)
+    if (config.fileRules.isNotEmpty()) {
+        SyncCard {
+            var expandedRules by remember { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().clickable { expandedRules = !expandedRules },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(SyncIcons.tune, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
+                Text(
+                    stringResource(R.string.sync_file_custom_rules_count, config.fileRules.size),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onUpdateConfig { it.copy(fileRules = emptyMap()) } }) {
+                    Text(stringResource(R.string.sync_file_clear_all_rules), color = palette.danger.toComposeColor(), fontSize = 12.sp)
+                }
+                Icon(
+                    if (expandedRules) SyncIcons.expandLess else SyncIcons.expandMore,
+                    contentDescription = null,
+                    tint = palette.textDim.toComposeColor(),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (expandedRules) {
+                config.fileRules.entries.sortedBy { it.key.lowercase(Locale.US) }.forEach { (path, rule) ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(path, color = palette.text.toComposeColor(), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val desc = buildString {
+                                append(rule.direction.name.lowercase(Locale.US).replaceFirstChar { it.uppercase() })
+                                if (rule.syncOnNoteExit && rule.noteExitDelaySeconds > 0) append(" · close +${rule.noteExitDelaySeconds}s")
+                                if (rule.intervalMinutes > 0) append(" · ${rule.intervalMinutes}m") else append(" · manual")
+                                if (rule.wifiOnly) append(" · Wi-Fi")
+                            }
+                            Text(desc, color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                        }
+                        IconButton(
+                            onClick = { SyncCoordinator.setFileRule(context, path, null) },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(SyncIcons.close, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showFolderDialog) {
@@ -941,6 +1019,14 @@ private fun SyncOptionsControls(
         checked = config.syncOnNoteExit,
         onCheckedChange = { v -> onUpdateConfig { it.copy(syncOnNoteExit = v) } },
     )
+    if (config.syncOnNoteExit) {
+        SyncDropdownField(
+            label = stringResource(R.string.sync_close_delay),
+            options = SYNC_CLOSE_DELAY_OPTIONS.map { (sec, res) -> sec to context.getString(res) },
+            selected = config.noteExitDelaySeconds,
+            onSelect = { sec -> onUpdateConfig { it.copy(noteExitDelaySeconds = sec) } },
+        )
+    }
     SyncSwitchRow(
         label = stringResource(R.string.sync_on_app_close),
         checked = config.syncOnAppClose,
@@ -951,6 +1037,289 @@ private fun SyncOptionsControls(
         checked = config.syncTrash,
         onCheckedChange = { v -> onUpdateConfig { it.copy(syncTrash = v) } },
     )
+}
+
+@Composable
+private fun DevicePriorityCard(
+    config: SyncConfig,
+    onUpdateConfig: ((SyncConfig) -> SyncConfig) -> Unit,
+) {
+    val palette = LocalPalette.current
+    val context = LocalContext.current
+    val devicesSnap by SyncManager.devices.collectAsState()
+    val localName = remember(context) { SyncEngine.localDeviceName(context) }
+
+    val priorityOptions = remember(context) {
+        SyncDeviceRegistry.ALLOWED_PRIORITIES.map { rank ->
+            val label = when (rank) {
+                0 -> context.getString(R.string.sync_priority_auto)
+                1 -> context.getString(R.string.sync_priority_rank_1)
+                else -> context.getString(R.string.sync_priority_rank_n, rank)
+            }
+            rank to label
+        }
+    }
+
+    val otherDevices = remember(devicesSnap, config.deviceId) {
+        devicesSnap.devices.values
+            .filter { it.deviceId != config.deviceId }
+            .sortedWith(compareBy({ if (it.priority > 0) it.priority else Int.MAX_VALUE }, { -it.lastSeenAt }))
+    }
+
+    SyncCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(SyncIcons.devices, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
+            Text(
+                stringResource(R.string.sync_priority_title),
+                color = palette.text.toComposeColor(),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+            )
+        }
+        Text(
+            stringResource(R.string.sync_priority_hint),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 12.sp,
+        )
+
+        SyncDropdownField(
+            label = stringResource(R.string.sync_priority_this_device, localName),
+            options = priorityOptions,
+            selected = config.devicePriority,
+            onSelect = { rank ->
+                SyncCoordinator.updateDevicePriority(context, config.deviceId, rank)
+            },
+        )
+
+        if (otherDevices.isNotEmpty()) {
+            HorizontalDivider(color = palette.border.toComposeColor())
+            Text(
+                stringResource(R.string.sync_priority_other_devices),
+                color = palette.accent.toComposeColor(),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            otherDevices.forEach { dev ->
+                val seen = if (dev.lastSeenAt > 0L) {
+                    stringResource(R.string.sync_priority_seen, SyncTimeFormat.formatDateTime12h(dev.lastSeenAt))
+                } else ""
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SyncDropdownField(
+                        label = if (seen.isNotEmpty()) "${dev.name} · $seen" else dev.name,
+                        options = priorityOptions,
+                        selected = dev.priority,
+                        onSelect = { rank ->
+                            SyncCoordinator.updateDevicePriority(context, dev.deviceId, rank)
+                        },
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = palette.border.toComposeColor())
+
+        SyncCheckboxRow(
+            label = stringResource(R.string.sync_priority_keep_copy),
+            subtitle = stringResource(R.string.sync_priority_keep_copy_hint),
+            checked = config.keepConflictCopyOnPriorityOverride,
+            onCheckedChange = { checked ->
+                onUpdateConfig { it.copy(keepConflictCopyOnPriorityOverride = checked) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ManualSettingsSyncCard(
+    serviceId: String,
+    folderId: String,
+) {
+    val palette = LocalPalette.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var meta by remember(serviceId, folderId) { mutableStateOf<CloudSettingsSync.RemoteSettingsMeta?>(null) }
+    var loadingMeta by remember(serviceId, folderId) { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pendingApply by remember { mutableStateOf<Pair<CloudSettingsSync.RemoteSettingsMeta, Editor.SettingsBackup>?>(null) }
+    var keepFingerDraws by remember { mutableStateOf(true) }
+
+    LaunchedEffect(serviceId, folderId) {
+        loadingMeta = true
+        CloudSettingsSync.fetchMeta(context).fold(
+            { m ->
+                meta = m
+                loadingMeta = false
+            },
+            {
+                loadingMeta = false
+            },
+        )
+    }
+
+    SyncCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(SyncIcons.tune, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
+            Text(
+                stringResource(R.string.sync_settings_title),
+                color = palette.text.toComposeColor(),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+            )
+        }
+        Text(
+            stringResource(R.string.sync_settings_hint),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 12.sp,
+        )
+
+        val statusText = when {
+            loadingMeta -> stringResource(R.string.sync_settings_checking)
+            meta != null -> stringResource(
+                R.string.sync_settings_meta,
+                meta!!.deviceName,
+                SyncTimeFormat.formatDateTime12h(meta!!.uploadedAt),
+            )
+            else -> stringResource(R.string.sync_settings_none)
+        }
+        Text(statusText, color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+
+        if (busy) {
+            LinearProgressIndicator(
+                Modifier.fillMaxWidth(),
+                color = palette.accent.toComposeColor(),
+                trackColor = palette.border.toComposeColor(),
+            )
+        }
+        error?.let { Text(it, color = palette.danger.toComposeColor(), fontSize = 12.sp) }
+        feedback?.let { Text(it, color = palette.accent.toComposeColor(), fontSize = 12.sp) }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                enabled = !busy,
+                onClick = {
+                    val ed = WindowRegistry.anyLivePrimaryEditor()
+                    if (ed == null) {
+                        error = "Editor not ready"
+                        return@Button
+                    }
+                    busy = true
+                    error = null
+                    feedback = null
+                    scope.launch {
+                        val res = CloudSettingsSync.uploadSettings(context) { out -> ed.exportSettings(out) }
+                        busy = false
+                        res.fold(
+                            { uploaded ->
+                                meta = uploaded
+                                feedback = context.getString(R.string.sync_settings_uploaded)
+                            },
+                            { e ->
+                                error = e.message ?: "Upload failed"
+                            },
+                        )
+                    }
+                },
+            ) {
+                Icon(SyncIcons.cloudUpload, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.sync_settings_upload), fontSize = 12.sp)
+            }
+
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    val ed = WindowRegistry.anyLivePrimaryEditor()
+                    if (ed == null) {
+                        error = "Editor not ready"
+                        return@OutlinedButton
+                    }
+                    busy = true
+                    error = null
+                    feedback = null
+                    scope.launch {
+                        val res = CloudSettingsSync.downloadSettings(context) { input -> ed.readSettingsBackup(input) }
+                        busy = false
+                        res.fold(
+                            { pair ->
+                                meta = pair.first
+                                keepFingerDraws = true
+                                pendingApply = pair
+                            },
+                            { e ->
+                                error = e.message ?: "Download failed"
+                            },
+                        )
+                    }
+                },
+            ) {
+                Icon(SyncIcons.cloudDownload, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.sync_settings_download), fontSize = 12.sp)
+            }
+        }
+    }
+
+    pendingApply?.let { (remoteMeta, backup) ->
+        AlertDialog(
+            onDismissRequest = { pendingApply = null },
+            title = {
+                Text(
+                    stringResource(R.string.sync_settings_confirm_title),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.sync_settings_confirm_body,
+                            remoteMeta.deviceName,
+                            SyncTimeFormat.formatDateTime12h(remoteMeta.uploadedAt),
+                        ),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 13.sp,
+                    )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { keepFingerDraws = !keepFingerDraws },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = keepFingerDraws, onCheckedChange = { keepFingerDraws = it })
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            stringResource(R.string.sync_settings_keep_finger_draws),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingApply = null }) {
+                    Text(stringResource(R.string.sync_cancel))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val ed = WindowRegistry.anyLivePrimaryEditor()
+                        pendingApply = null
+                        if (ed != null) {
+                            ed.applySettingsBackup(backup, preserveFingerDraws = keepFingerDraws)
+                            feedback = context.getString(R.string.sync_settings_applied)
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.sync_settings_apply))
+                }
+            },
+        )
+    }
 }
 
 /** Modal dialog for browsing remote cloud folders and creating a new sync folder. */

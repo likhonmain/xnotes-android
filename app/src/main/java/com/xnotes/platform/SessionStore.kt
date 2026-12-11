@@ -32,6 +32,9 @@ class SessionStore(private val dir: File, private val codec: DocumentCodec, priv
         val scrollY: Double,
         val zoomLocked: Boolean,
         val viewOverrides: ViewOverrides,
+        // [FORK:sync] On-disk stamp captured when this session snapshot was saved so background cloud sync updates reload cleanly
+        val diskModified: Long = -1L,
+        val diskSize: Long = -1L,
     )
 
     /**
@@ -47,6 +50,8 @@ class SessionStore(private val dir: File, private val codec: DocumentCodec, priv
         zoomLocked: Boolean,
         viewOverrides: ViewOverrides,
         writeDocument: Boolean,
+        diskModified: Long = -1L,
+        diskSize: Long = -1L,
     ) {
         runCatching {
             dir.mkdirs()
@@ -66,6 +71,8 @@ class SessionStore(private val dir: File, private val codec: DocumentCodec, priv
                 .put("zoomLocked", zoomLocked)
             document.path?.let { m.put("path", it) }
             document.displayName?.let { m.put("displayName", it) }
+            if (diskModified > 0L) m.put("diskModified", diskModified)
+            if (diskSize >= 0L) m.put("diskSize", diskSize)
             meta.write(ViewOverridesJson.write(m, viewOverrides))
         }
     }
@@ -94,6 +101,8 @@ class SessionStore(private val dir: File, private val codec: DocumentCodec, priv
             m.optDouble("scrollY", 0.0),
             m.optBoolean("zoomLocked", false),
             ViewOverridesJson.read(m),
+            diskModified = m.optLong("diskModified", -1L),
+            diskSize = m.optLong("diskSize", -1L),
         )
     }
 }

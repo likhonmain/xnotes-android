@@ -140,7 +140,9 @@ fun SyncStatusRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (configured && config.direction != SyncDirection.OFF) {
+            val anySyncEnabled = config.direction != SyncDirection.OFF ||
+                config.fileRules.values.any { it.direction != SyncDirection.OFF }
+            if (configured && anySyncEnabled) {
                 IconButton(
                     onClick = { SyncCoordinator.triggerSyncNow(context, "sidebar") },
                     enabled = !status.running,

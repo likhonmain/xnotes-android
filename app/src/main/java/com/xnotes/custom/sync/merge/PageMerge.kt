@@ -19,7 +19,12 @@ object PageMerge {
     fun fits(base: List<String>, local: List<String>, remote: List<String>): Boolean =
         base.size.toLong() * local.size <= MAX_CELLS && base.size.toLong() * remote.size <= MAX_CELLS
 
-    fun merge(base: List<String>, local: List<String>, remote: List<String>): Result? {
+    fun merge(
+        base: List<String>,
+        local: List<String>,
+        remote: List<String>,
+        preferRemote: Boolean = false,
+    ): Result? {
         val toLocal = align(base, local) ?: return null
         val toRemote = align(base, remote) ?: return null
         val out = ArrayList<Ref>()
@@ -70,14 +75,46 @@ object PageMerge {
                     val fromRemote = newPages(r, rEnd, remoteToBase, false, bEnd)
                     val sameBaseChanged = (b until bEnd).any { toLocal[it] < 0 && toRemote[it] < 0 }
                     if (sameBaseChanged && fromLocal.isNotEmpty() && fromRemote.isNotEmpty()) {
-                        val sameShape = lEnd - l == bEnd - b
-                        for ((i, li) in (l until lEnd).withIndex()) {
-                            out.add(Ref(true, li))
-                            if (!sameShape || toRemote[b + i] < 0) clashed.add(out.size - 1)
+                        val sameShapeLocal = lEnd - l == bEnd - b
+                        val sameShapeRemote = rEnd - r == bEnd - b
+                        if (sameShapeLocal && sameShapeRemote) {
+                            for (i in 0 until (bEnd - b)) {
+                                val bi = b + i
+                                val li = l + i
+                                val ri = r + i
+                                val localEdited = local[li] != base[bi]
+                                val remoteEdited = remote[ri] != base[bi]
+                                when {
+                                    localEdited && !remoteEdited -> out.add(Ref(true, li))
+                                    !localEdited && remoteEdited -> out.add(Ref(false, ri))
+                                    !localEdited && !remoteEdited -> out.add(Ref(true, li))
+                                    local[li] == remote[ri] -> out.add(Ref(true, li))
+                                    else -> {
+                                        out.add(if (preferRemote) Ref(false, ri) else Ref(true, li))
+                                        clashed.add(out.size - 1)
+                                    }
+                                }
+                            }
+                        } else if (preferRemote) {
+                            for ((i, ri) in (r until rEnd).withIndex()) {
+                                out.add(Ref(false, ri))
+                                if (!sameShapeRemote || toLocal[b + i] < 0) clashed.add(out.size - 1)
+                            }
+                        } else {
+                            for ((i, li) in (l until lEnd).withIndex()) {
+                                out.add(Ref(true, li))
+                                if (!sameShapeLocal || toRemote[b + i] < 0) clashed.add(out.size - 1)
+                            }
                         }
                     } else {
                         (fromLocal + fromRemote)
-                            .sortedWith(compareBy({ it.after }, { it.before }, { !it.ref.local }))
+                            .sortedWith(
+                                compareBy(
+                                    { it.after },
+                                    { it.before },
+                                    { if (preferRemote) it.ref.local else !it.ref.local },
+                                ),
+                            )
                             .forEach { out.add(it.ref) }
                     }
                 }

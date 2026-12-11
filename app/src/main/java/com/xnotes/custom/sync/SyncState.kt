@@ -21,6 +21,8 @@ class SyncState(
     /**
      * Baseline entry for one synced file. [pages] and [doc] hold `.xnote` 3-way merge
      * fingerprints (including `anchors.json` inside [doc]); null for non-`.xnote` files.
+     * [localHash] stores the local file's SHA-256 at the last sync so Android SAF/FUSE/SD
+     * `lastModified` drift never triggers false conflicts.
      */
     data class Entry(
         val remoteUuid: String,
@@ -29,6 +31,8 @@ class SyncState(
         val size: Long,
         val pages: List<String>? = null,
         val doc: String? = null,
+        val localHash: String? = null,
+        val lastPeriodicSyncMs: Long = 0L,
     )
 
     fun get(path: String): Entry? = map[path]
@@ -52,6 +56,12 @@ class SyncState(
                 .put("size", e.size)
             if (e.pages != null && e.doc != null) {
                 o.put("pages", JSONArray(e.pages)).put("doc", e.doc)
+            }
+            if (!e.localHash.isNullOrEmpty()) {
+                o.put("localHash", e.localHash)
+            }
+            if (e.lastPeriodicSyncMs > 0L) {
+                o.put("lastPeriodicSyncMs", e.lastPeriodicSyncMs)
             }
             root.put(path, o)
         }
@@ -92,6 +102,8 @@ class SyncState(
                     size = o.optLong("size", 0L),
                     pages = pages,
                     doc = o.optString("doc", "").takeIf { it.isNotEmpty() },
+                    localHash = o.optString("localHash", "").takeIf { it.isNotEmpty() },
+                    lastPeriodicSyncMs = o.optLong("lastPeriodicSyncMs", 0L).coerceAtLeast(0L),
                 )
             }
             return SyncState(map, scope)

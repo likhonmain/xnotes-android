@@ -6,11 +6,13 @@ import android.os.Build
 import android.provider.Settings
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.custom.sync.SyncConflict.Reason
+import com.xnotes.custom.sync.SyncDeviceRegistry.ConflictWinner
 import com.xnotes.custom.sync.merge.XnoteBundle
 import com.xnotes.platform.PdfExports
 import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.Locale
 
 /** Abstraction over the local note tree so [SyncEngine] runs over SAF on Android and plain dirs in JVM tests. */
@@ -66,6 +68,10 @@ class SafLocalStore(
  * Clock-skew-immune two-way sync engine comparing each side against its own [SyncState] baseline.
  *
  * Features:
+ * - Content-hash (`localHash` SHA-256) verification on SAF `lastModified` drift to eliminate false conflicts
+ * - Normal one-sided edits from ANY device (Priority 1 → 2 OR Priority 2 → 1) sync cleanly both ways
+ * - Synced device-priority conflict resolution (`.xnote/sync-devices.json`) with Newest-Wins tie-breaker
+ * - Per-file sync rules ([FileSyncRule]) and fast single-file sync ([syncSingleFile])
  * - Priority syncing of just-closed notes ahead of the full tree walk
  * - `suppressDeletes` guard if either side looks unexpectedly empty while baseline is non-empty
  * - Open-document skip via pluggable [isDocumentOpen] hook
@@ -82,6 +88,15 @@ class SyncEngine(
     private val up: Boolean = true,
     private val down: Boolean = true,
     private val includeTrash: Boolean = false,
+    private val syncFolders: Boolean = true,
+    private val trigger: String = "manual",
+    private val ruleFor: ((String) -> FileSyncRule)? = null,
+    private val isMeteredNetwork: Boolean = false,
+    private val deviceId: String = "",
+    private val devicePriority: Int = 0,
+    private val devicePriorityUpdatedAt: Long = 0L,
+    private val keepConflictCopyOnPriorityOverride: Boolean = true,
+    private val onDeviceRegistrySynced: ((SyncDeviceRegistry.Snapshot) -> Unit)? = null,
     private val isDocumentOpen: (String) -> Boolean = OpenNotes::isOpen,
     private val isPdfBusy: (String) -> Boolean = { false },
     private val withPdfLock: (String, () -> Unit) -> Unit = { _, block -> block() },
@@ -89,6 +104,7 @@ class SyncEngine(
     private val log: (String) -> Unit = {},
     private val takePriority: () -> String? = { null },
     private val checkpoint: () -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     data class ConflictNote(val path: String, val message: String)
 
@@ -116,27 +132,41 @@ class SyncEngine(
     val localUris = HashMap<String, String>()
     private val records = LinkedHashMap<String, SyncConflict.Record>()
 
+    private var deviceRegistry = SyncDeviceRegistry.Snapshot()
+    private var deviceRegistryDirty = false
+    private var remoteRegistryFile: CloudStorage.RemoteFile? = null
+    private var localRegistryExists = false
+
     fun sync(state: SyncState): Summary {
         val summary = Summary()
         tmpDir.mkdirs()
         tmpDir.listFiles()?.forEach { it.delete() }
 
+        loadAndMergeDeviceRegistry(localEntry = localStore.entryAt(SyncDeviceRegistry.REGISTRY_PATH), remoteFile = null)
+        handled.add(SyncDeviceRegistry.REGISTRY_PATH)
+
         syncPriority(state, summary)
 
-        var phase = System.currentTimeMillis()
+        var phase = clock()
         val localTree = localStore.listTree(recover = true, includeTrash = includeTrash)
         val local = localTree.files.associateBy { it.relativePath }
         localTree.files.associateTo(localUris) { it.relativePath to it.documentUri }
         log("Listed ${local.size} local files in ${secondsSince(phase)}")
 
-        phase = System.currentTimeMillis()
+        phase = clock()
         val remoteTree = RemoteTree()
         walkRemote(remoteRootId, "", remoteTree, HashSet())
         knownFolders.putAll(remoteTree.folders)
         val remote = matchCase(remoteTree.files, local.keys)
         log("Listed ${remote.size} cloud files across ${remoteTree.folders.size + 1} folders in ${secondsSince(phase)}")
 
-        phase = System.currentTimeMillis()
+        // Refresh device registry if remoteTree found a registry file we hadn't loaded yet.
+        val discoveredRemoteReg = remote[SyncDeviceRegistry.REGISTRY_PATH]
+        if (discoveredRemoteReg != null && remoteRegistryFile?.id != discoveredRemoteReg.id) {
+            loadAndMergeDeviceRegistry(local[SyncDeviceRegistry.REGISTRY_PATH], discoveredRemoteReg)
+        }
+
+        phase = clock()
         val hadBaseline = state.filePaths().any { LocalNoteStore.syncsFile(it, includeTrash) }
         val suppressDeletes = hadBaseline && (local.isEmpty() || remote.isEmpty())
         if (suppressDeletes) {
@@ -154,7 +184,7 @@ class SyncEngine(
             syncPriority(state, summary)
             if (path !in handled) {
                 try {
-                    reconcile(path, local[path], remote[path], state, summary, suppressDeletes)
+                    reconcile(path, local[path], remote[path], state, summary, suppressDeletes, applyTriggerFilters = true)
                 } catch (e: Exception) {
                     summary.errors.add("$path: ${e.message}")
                     log("Error $path: ${e.message}")
@@ -165,22 +195,71 @@ class SyncEngine(
         log("Reconciled files in ${secondsSince(phase)}")
 
         saveRecords(summary)
+        flushDeviceRegistry(state, summary)
 
-        phase = System.currentTimeMillis()
-        reconcileFolders(localTree.folders, remoteTree, state, summary, suppressDeletes)
-        log("Reconciled folders in ${secondsSince(phase)}")
+        if (syncFolders) {
+            phase = clock()
+            reconcileFolders(localTree.folders, remoteTree, state, summary, suppressDeletes)
+            log("Reconciled folders in ${secondsSince(phase)}")
+        }
+        return summary
+    }
+
+    /**
+     * Fast single-file sync for one specific [relativePath] (used by per-file "Sync now" and
+     * delayed per-file note-close sync). Avoids walking the entire local/remote tree.
+     */
+    fun syncSingleFile(relativePath: String, state: SyncState): Summary {
+        val summary = Summary()
+        tmpDir.mkdirs()
+        tmpDir.listFiles()?.forEach { it.delete() }
+
+        val path = LocalNoteStore.nfc(relativePath)
+        if (!LocalNoteStore.syncsFile(path, includeTrash)) {
+            summary.skipped++
+            return summary
+        }
+
+        loadAndMergeDeviceRegistry(localEntry = localStore.entryAt(SyncDeviceRegistry.REGISTRY_PATH), remoteFile = null)
+        handled.add(SyncDeviceRegistry.REGISTRY_PATH)
+
+        onProgress(0, 1)
+        try {
+            val loc = localStore.entryAt(path)
+            if (loc != null) localUris[path] = loc.documentUri
+            val name = path.substringAfterLast('/')
+            val rem = findRemoteFileInParent(path, name)
+            reconcile(
+                path = path,
+                loc = loc,
+                rem = rem,
+                state = state,
+                summary = summary,
+                suppressDeletes = true,
+                applyTriggerFilters = (trigger != "file manual"),
+            )
+            handled.add(path)
+        } catch (e: Exception) {
+            summary.errors.add("$path: ${e.message}")
+            log("Error $path: ${e.message}")
+        }
+        onProgress(1, 1)
+
+        saveRecords(summary)
+        flushDeviceRegistry(state, summary)
+        checkpoint()
         return summary
     }
 
     private fun syncPriority(state: SyncState, summary: Summary) {
         while (true) {
             val path = takePriority()?.let(LocalNoteStore::nfc) ?: return
-            val started = System.currentTimeMillis()
+            val started = clock()
             try {
                 val loc = localStore.entryAt(path) ?: continue
                 val name = path.substringAfterLast('/')
-                val rem = storage.list(remoteParent(path)).files.firstOrNull { LocalNoteStore.nfc(it.name) == name }
-                reconcile(path, loc, rem, state, summary, suppressDeletes = true)
+                val rem = findRemoteFileInParent(path, name)
+                reconcile(path, loc, rem, state, summary, suppressDeletes = true, applyTriggerFilters = false)
                 handled.add(path)
                 localUris[path] = loc.documentUri
                 log("Priority-synced $path in ${secondsSince(started)}")
@@ -190,6 +269,182 @@ class SyncEngine(
                 log("Error $path: ${e.message}")
             }
         }
+    }
+
+    private fun findRemoteFileInParent(path: String, name: String): CloudStorage.RemoteFile? {
+        val parentId = findExistingRemoteParent(path) ?: return null
+        val targetNfc = LocalNoteStore.nfc(name)
+        val matches = storage.list(parentId).files.filter { LocalNoteStore.nfc(it.name).equals(targetNfc, ignoreCase = true) }
+        return pickNewestRemote(matches)
+    }
+
+    private fun findExistingRemoteParent(path: String): String? {
+        val folders = path.split("/").dropLast(1)
+        if (folders.isEmpty()) return remoteRootId
+        val key = folders.joinToString("/")
+        knownFolders[key]?.let { return it }
+        var cur = remoteRootId
+        val prefix = StringBuilder()
+        for (seg in folders) {
+            val match = storage.list(cur).folders.firstOrNull {
+                LocalNoteStore.nfc(it.name).equals(LocalNoteStore.nfc(seg), ignoreCase = true)
+            } ?: return null
+            if (prefix.isNotEmpty()) prefix.append('/')
+            prefix.append(seg)
+            cur = match.id
+            knownFolders[prefix.toString()] = cur
+        }
+        return cur
+    }
+
+    private fun loadAndMergeDeviceRegistry(
+        localEntry: LocalNoteStore.LocalEntry?,
+        remoteFile: CloudStorage.RemoteFile?,
+    ) {
+        val localSnap = localEntry?.let { loc ->
+            localRegistryExists = true
+            localUris[SyncDeviceRegistry.REGISTRY_PATH] = loc.documentUri
+            Temps(tmpDir).use { t ->
+                val f = t.file()
+                if (localStore.copyTo(loc.documentUri, f)) SyncDeviceRegistry.fromJson(f.readText(Charsets.UTF_8))
+                else SyncDeviceRegistry.Snapshot()
+            }
+        } ?: SyncDeviceRegistry.Snapshot()
+
+        val rem = remoteFile ?: runCatching {
+            findRemoteFileInParent(SyncDeviceRegistry.REGISTRY_PATH, SyncDeviceRegistry.REGISTRY_PATH.substringAfterLast('/'))
+        }.getOrNull()
+        remoteRegistryFile = rem
+
+        val remoteSnap = rem?.let { r ->
+            Temps(tmpDir).use { t ->
+                val f = t.file()
+                runCatching {
+                    storage.download(r, f)
+                    SyncDeviceRegistry.fromJson(f.readText(Charsets.UTF_8))
+                }.getOrDefault(SyncDeviceRegistry.Snapshot())
+            }
+        } ?: SyncDeviceRegistry.Snapshot()
+
+        val merged = SyncDeviceRegistry.merge(SyncDeviceRegistry.merge(deviceRegistry, localSnap), remoteSnap)
+        val withSelf = if (deviceId.isNotBlank()) {
+            SyncDeviceRegistry.withLocalDevice(
+                snapshot = merged,
+                deviceId = deviceId,
+                name = deviceName,
+                priority = devicePriority,
+                priorityUpdatedAt = devicePriorityUpdatedAt,
+                nowMs = clock(),
+            )
+        } else {
+            merged
+        }
+        deviceRegistry = withSelf
+
+        val selfRemote = remoteSnap.devices[deviceId]
+        val selfFinal = withSelf.devices[deviceId]
+        val selfChangedRemote = deviceId.isNotBlank() && (
+            selfRemote == null ||
+                selfRemote.priority != selfFinal?.priority ||
+                selfRemote.priorityUpdatedAt != selfFinal.priorityUpdatedAt ||
+                selfRemote.name != selfFinal.name
+            )
+        if (withSelf != localSnap || merged != remoteSnap || selfChangedRemote) {
+            deviceRegistryDirty = true
+        }
+        onDeviceRegistrySynced?.invoke(withSelf)
+    }
+
+    private fun flushDeviceRegistry(state: SyncState, summary: Summary) {
+        if (!deviceRegistryDirty) return
+        if (deviceRegistry.devices.isEmpty() && deviceRegistry.writers.isEmpty()) return
+        try {
+            Temps(tmpDir).use { t ->
+                val payload = SyncDeviceRegistry.toJson(deviceRegistry)
+                val out = t.file().apply { writeText(payload, Charsets.UTF_8) }
+                val hash = sha256(out)
+                var sentId = remoteRegistryFile?.id.orEmpty()
+                var sentMod = remoteRegistryFile?.lastModified ?: 0L
+                if (up) {
+                    val parentId = remoteParent(SyncDeviceRegistry.REGISTRY_PATH)
+                    val replacing = remoteRegistryFile
+                    val sent = runCatching {
+                        storage.upload(
+                            parentId = parentId,
+                            name = SyncDeviceRegistry.REGISTRY_PATH.substringAfterLast('/'),
+                            file = out,
+                            lastModified = clock(),
+                            replacing = replacing,
+                            onlyIfNew = replacing == null,
+                        )
+                    }.getOrElse {
+                        // Remote registry may have been updated concurrently; re-merge once cleanly.
+                        val freshRem = findRemoteFileInParent(
+                            SyncDeviceRegistry.REGISTRY_PATH,
+                            SyncDeviceRegistry.REGISTRY_PATH.substringAfterLast('/'),
+                        )
+                        val freshRemoteSnap = freshRem?.let { r ->
+                            val rf = t.file()
+                            runCatching {
+                                storage.download(r, rf)
+                                SyncDeviceRegistry.fromJson(rf.readText(Charsets.UTF_8))
+                            }.getOrNull()
+                        }
+                        if (freshRemoteSnap != null) {
+                            deviceRegistry = SyncDeviceRegistry.merge(deviceRegistry, freshRemoteSnap)
+                            out.writeText(SyncDeviceRegistry.toJson(deviceRegistry), Charsets.UTF_8)
+                            onDeviceRegistrySynced?.invoke(deviceRegistry)
+                        }
+                        storage.upload(
+                            parentId = parentId,
+                            name = SyncDeviceRegistry.REGISTRY_PATH.substringAfterLast('/'),
+                            file = out,
+                            lastModified = clock(),
+                            replacing = freshRem,
+                            onlyIfNew = freshRem == null,
+                        ).also {
+                            freshRem?.let { old -> runCatching { storage.trashFile(old.id) } }
+                        }
+                    }
+                    replacing?.let { old -> runCatching { storage.trashFile(old.id) } }
+                    sentId = sent.id
+                    sentMod = sent.lastModified
+                }
+                if (down || up || !localRegistryExists) {
+                    val uri = localStore.writeNote(SyncDeviceRegistry.REGISTRY_PATH, out)
+                    localUris[SyncDeviceRegistry.REGISTRY_PATH] = uri
+                    val localMod = localStore.modifiedOf(uri)
+                    if (sentId.isNotEmpty()) {
+                        state.put(
+                            SyncDeviceRegistry.REGISTRY_PATH,
+                            SyncState.Entry(
+                                remoteUuid = sentId,
+                                remoteLastModified = sentMod,
+                                localModified = localMod,
+                                size = out.length(),
+                                localHash = hash,
+                            ),
+                        )
+                    }
+                }
+            }
+            deviceRegistryDirty = false
+        } catch (e: Exception) {
+            log("Error ${SyncDeviceRegistry.REGISTRY_PATH}: ${e.message}")
+        }
+    }
+
+    private fun recordLocalWriteInRegistry(path: String) {
+        if (deviceId.isBlank() || LocalNoteStore.isHiddenPath(path)) return
+        val effPriority = SyncDeviceRegistry.effectivePriorityOf(deviceRegistry, deviceId, devicePriority)
+        deviceRegistry = SyncDeviceRegistry.withFileWriter(
+            snapshot = deviceRegistry,
+            relativePath = path,
+            deviceId = deviceId,
+            priority = effPriority,
+            writtenAt = clock(),
+        )
+        deviceRegistryDirty = true
     }
 
     private fun reconcileFolders(
@@ -270,10 +525,11 @@ class SyncEngine(
         state: SyncState,
         summary: Summary,
         suppressDeletes: Boolean,
+        applyTriggerFilters: Boolean,
     ) {
         if (!LocalNoteStore.syncsFile(path, includeTrash)) return
         if (loc == null || DocumentKind.ofName(path) != DocumentKind.PDF) {
-            reconcileFile(path, loc, rem, state, summary, suppressDeletes)
+            reconcileFile(path, loc, rem, state, summary, suppressDeletes, applyTriggerFilters)
             return
         }
         if (isPdfBusy(loc.documentUri)) {
@@ -282,7 +538,7 @@ class SyncEngine(
             return
         }
         withPdfLock(loc.documentUri) {
-            reconcileFile(path, loc, rem, state, summary, suppressDeletes)
+            reconcileFile(path, loc, rem, state, summary, suppressDeletes, applyTriggerFilters)
         }
     }
 
@@ -293,8 +549,58 @@ class SyncEngine(
         state: SyncState,
         summary: Summary,
         suppressDeletes: Boolean,
+        applyTriggerFilters: Boolean,
     ) {
-        val st = state.get(path)
+        val isUserDoc = !LocalNoteStore.isHiddenPath(path)
+        val rule = if (isUserDoc) ruleFor?.invoke(path) else null
+        val fileUp = rule?.direction?.allowsUpload ?: up
+        val fileDown = rule?.direction?.allowsDownload ?: down
+
+        if (isUserDoc && rule != null) {
+            if (rule.direction == SyncDirection.OFF) {
+                summary.skipped++
+                return
+            }
+            if (applyTriggerFilters) {
+                if (rule.wifiOnly && isMeteredNetwork) {
+                    log("Skipped $path: Wi-Fi only rule")
+                    summary.skipped++
+                    return
+                }
+                if (trigger == "app open" && !rule.syncOnAppOpen) {
+                    summary.skipped++
+                    return
+                }
+                if (trigger == "app close" && !rule.syncOnAppClose) {
+                    summary.skipped++
+                    return
+                }
+                if (trigger == "automatic") {
+                    if (rule.intervalMinutes <= 0) {
+                        summary.skipped++
+                        return
+                    }
+                    val lastPeriodic = state.get(path)?.lastPeriodicSyncMs ?: 0L
+                    val minGapMs = (rule.intervalMinutes * 60_000L - 30_000L).coerceAtLeast(0L)
+                    if (lastPeriodic > 0L && (clock() - lastPeriodic) < minGapMs) {
+                        summary.skipped++
+                        return
+                    }
+                }
+            }
+        }
+
+        var st = state.get(path)
+        // Guard against Android SAF/FUSE/SD lastModified timestamp drift: if local bytes or
+        // .xnote fingerprints still match the baseline, normalize mtime instead of falsely
+        // treating the outdated local file as edited!
+        if (loc != null && st != null && loc.modified != st.localModified) {
+            if (verifyUnchangedFromBaseline(path, loc, st, state)) {
+                st = state.get(path)
+                log("Verified unchanged content despite timestamp drift for $path")
+            }
+        }
+
         val writesLocally = loc != null && if (rem == null) {
             st != null && loc.modified == st.localModified
         } else {
@@ -305,10 +611,11 @@ class SyncEngine(
             summary.skipped++
             return
         }
-        when (decide(loc, rem, st, isNote(path), suppressDeletes, up, down)) {
+
+        when (decide(loc, rem, st, isNote(path), suppressDeletes, fileUp, fileDown)) {
             Action.COMPARE -> {
                 val identical = matchesRemote(path, loc!!, rem!!, state) ?: return
-                if (identical) summary.skipped++ else resolveConflict(path, loc, rem, state, summary)
+                if (identical) summary.skipped++ else resolveConflict(path, loc, rem, state, summary, fileUp, fileDown)
             }
             Action.UPLOAD -> doUpload(path, loc!!, rem, state, summary)
             Action.UPLOAD_KEPT_EDIT -> {
@@ -324,11 +631,12 @@ class SyncEngine(
                     note(summary, path, "deleted locally, but edited on another device — restored remote copy")
                 }
             }
-            Action.BACKFILL -> backfillFingerprints(path, loc!!, st!!, state)
+            Action.BACKFILL -> backfillFingerprintsAndHash(path, loc!!, st!!, state)
             Action.DELETE_LOCAL -> {
                 if (localStore.deleteLocal(path)) {
                     state.remove(path)
                     localUris.remove(path)
+                    deviceRegistry = SyncDeviceRegistry.withoutFileWriter(deviceRegistry, path)
                     summary.deleted++
                     summary.localMutated = true
                     log("Deleted locally $path")
@@ -340,6 +648,8 @@ class SyncEngine(
                 storage.trashFile(rem!!.id)
                 trashedRemote.add(path)
                 state.remove(path)
+                deviceRegistry = SyncDeviceRegistry.withoutFileWriter(deviceRegistry, path)
+                deviceRegistryDirty = true
                 summary.deleted++
                 log("Trashed in cloud $path")
             }
@@ -347,6 +657,50 @@ class SyncEngine(
             Action.SKIP -> summary.skipped++
             Action.NONE -> Unit
         }
+
+        if (trigger == "automatic" && isUserDoc) {
+            state.get(path)?.let { cur ->
+                state.put(path, cur.copy(lastPeriodicSyncMs = clock()))
+            }
+        }
+    }
+
+    /**
+     * Checks whether [loc] is byte-identical (via [SyncState.Entry.localHash]) or structurally
+     * identical (for legacy `.xnote` baselines lacking `localHash`) to [st]. When unchanged,
+     * updates [st] in [state] with the new `localModified` and backfilled `localHash`.
+     */
+    private fun verifyUnchangedFromBaseline(
+        path: String,
+        loc: LocalNoteStore.LocalEntry,
+        st: SyncState.Entry,
+        state: SyncState,
+    ): Boolean {
+        val expectedHash = st.localHash
+        if (!expectedHash.isNullOrEmpty()) {
+            val actualHash = localContentHash(loc) ?: return false
+            if (actualHash.equals(expectedHash, ignoreCase = true)) {
+                state.put(path, st.copy(localModified = loc.modified, size = loc.size))
+                return true
+            }
+            return false
+        }
+        // Legacy baseline upgrade path: before localHash existed, check .xnote page+doc fingerprints.
+        if (isNote(path) && st.pages != null && st.doc != null) {
+            val fp = localStore.fingerprintsOf(loc.documentUri) ?: return false
+            if (fp.pages == st.pages && fp.doc == st.doc) {
+                val actualHash = localContentHash(loc)
+                state.put(path, st.copy(localModified = loc.modified, size = loc.size, localHash = actualHash))
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun localContentHash(loc: LocalNoteStore.LocalEntry): String? = Temps(tmpDir).use { t ->
+        val f = t.file()
+        if (!localStore.copyTo(loc.documentUri, f)) return null
+        sha256(f)
     }
 
     private fun matchesRemote(
@@ -365,7 +719,14 @@ class SyncEngine(
             sameContent(file, remoteTmp)
         }
         if (same) {
-            state.put(path, withFingerprints(path, file, SyncState.Entry(rem.id, rem.lastModified, loc.modified, loc.size)))
+            state.put(
+                path,
+                withFingerprintsAndHash(
+                    path,
+                    file,
+                    SyncState.Entry(rem.id, rem.lastModified, loc.modified, loc.size),
+                ),
+            )
         }
         same
     }
@@ -376,12 +737,14 @@ class SyncEngine(
         rem: CloudStorage.RemoteFile,
         state: SyncState,
         summary: Summary,
+        fileUp: Boolean,
+        fileDown: Boolean,
     ) {
         when {
-            up && down && LocalNoteStore.isSidecarJson(path) -> doSidecarMerge(path, loc, rem, state, summary)
-            up && down -> doConflict(path, loc, rem, state, summary)
-            up -> doUpload(path, loc, rem, state, summary)
-            down -> doDownload(path, loc, rem, state, summary)
+            fileUp && fileDown && LocalNoteStore.isSidecarJson(path) -> doSidecarMerge(path, loc, rem, state, summary)
+            fileUp && fileDown -> doConflict(path, loc, rem, state, summary)
+            fileUp -> doUpload(path, loc, rem, state, summary)
+            fileDown -> doDownload(path, loc, rem, state, summary)
             else -> summary.skipped++
         }
     }
@@ -409,7 +772,15 @@ class SyncEngine(
             onlyIfNew = old == null,
         )
         old?.let { runCatching { storage.trashFile(it.id) } }
-        state.put(path, withFingerprints(path, file, SyncState.Entry(sent.id, sent.lastModified, loc.modified, loc.size)))
+        state.put(
+            path,
+            withFingerprintsAndHash(
+                path,
+                file,
+                SyncState.Entry(sent.id, sent.lastModified, loc.modified, loc.size),
+            ),
+        )
+        recordLocalWriteInRegistry(path)
         summary.uploaded++
         log("Uploaded $path")
     }
@@ -427,7 +798,14 @@ class SyncEngine(
         val uri = localStore.writeNote(path, file)
         localUris[path] = uri
         val localMod = localStore.modifiedOf(uri)
-        state.put(path, withFingerprints(path, file, SyncState.Entry(rem.id, rem.lastModified, localMod, file.length())))
+        state.put(
+            path,
+            withFingerprintsAndHash(
+                path,
+                file,
+                SyncState.Entry(rem.id, rem.lastModified, localMod, file.length()),
+            ),
+        )
         summary.downloaded++
         summary.localMutated = true
         log("Downloaded $path")
@@ -448,13 +826,82 @@ class SyncEngine(
         val localFile = localCopy(loc, t)
         val mergedFile = t.file()
         val base = state.get(path)
+
+        // Defense-in-depth baseline fast-forward for .xnote bundles (e.g. ZIP re-compressed without edits):
+        if (base != null && isNote(path) && base.pages != null && base.doc != null) {
+            val lf = runCatching { XnoteBundle.fingerprintsOf(localFile) }.getOrNull()
+            val rf = runCatching { XnoteBundle.fingerprintsOf(remoteFile) }.getOrNull()
+            if (lf != null && rf != null) {
+                val localMatchesBase = lf.pages == base.pages && lf.doc == base.doc
+                val remoteMatchesBase = rf.pages == base.pages && rf.doc == base.doc
+                if (localMatchesBase && !remoteMatchesBase) {
+                    if (!stillAsListed(path, loc, summary)) return@use
+                    val uri = localStore.writeNote(path, remoteFile)
+                    localUris[path] = uri
+                    val localMod = localStore.modifiedOf(uri)
+                    state.put(
+                        path,
+                        SyncState.Entry(
+                            remoteUuid = rem.id,
+                            remoteLastModified = rem.lastModified,
+                            localModified = localMod,
+                            size = remoteFile.length(),
+                            pages = rf.pages,
+                            doc = rf.doc,
+                            localHash = sha256(remoteFile),
+                        ),
+                    )
+                    summary.downloaded++
+                    summary.localMutated = true
+                    log("Fast-forwarded remote update for $path (local unchanged from baseline)")
+                    return@use
+                }
+                if (remoteMatchesBase && !localMatchesBase) {
+                    val sent = storage.upload(remoteParent(path), name, localFile, loc.modified, replacing = rem)
+                    runCatching { storage.trashFile(rem.id) }
+                    state.put(
+                        path,
+                        SyncState.Entry(
+                            remoteUuid = sent.id,
+                            remoteLastModified = sent.lastModified,
+                            localModified = loc.modified,
+                            size = loc.size,
+                            pages = lf.pages,
+                            doc = lf.doc,
+                            localHash = sha256(localFile),
+                        ),
+                    )
+                    recordLocalWriteInRegistry(path)
+                    summary.uploaded++
+                    log("Fast-forwarded local update for $path (remote unchanged from baseline)")
+                    return@use
+                }
+            }
+        }
+
+        val effectiveLocalPriority = SyncDeviceRegistry.effectivePriorityOf(deviceRegistry, deviceId, devicePriority)
+        val remoteWriter = deviceRegistry.writers[path]
+        val effectiveRemotePriority = SyncDeviceRegistry.effectivePriorityOf(
+            deviceRegistry,
+            remoteWriter?.deviceId,
+            remoteWriter?.priority ?: 0,
+        )
+        val winner = SyncDeviceRegistry.decideConflictWinner(
+            localPriority = effectiveLocalPriority,
+            remotePriority = effectiveRemotePriority,
+            localModifiedMs = loc.modified,
+            remoteModifiedMs = rem.lastModified,
+        )
+        val preferRemote = (winner == ConflictWinner.REMOTE)
+
         val outcome = when {
             base == null -> XnoteBundle.Refused(Reason.BOTH_NEW)
             !isNote(path) -> XnoteBundle.Refused(Reason.NOT_A_NOTE)
             base.pages == null || base.doc == null -> XnoteBundle.Refused(Reason.NO_BASELINE)
             isDocumentOpen(loc.documentUri) -> XnoteBundle.Refused(Reason.OPEN)
-            else -> runCatching { XnoteBundle.merge(base.pages, base.doc, localFile, remoteFile, mergedFile) }
-                .getOrElse { XnoteBundle.Refused(Reason.UNREADABLE) }
+            else -> runCatching {
+                XnoteBundle.merge(base.pages, base.doc, localFile, remoteFile, mergedFile, preferRemote = preferRemote)
+            }.getOrElse { XnoteBundle.Refused(Reason.UNREADABLE) }
         }
         val refused = when {
             outcome is XnoteBundle.Refused -> outcome.reason
@@ -462,36 +909,99 @@ class SyncEngine(
             localStore.modifiedOf(loc.documentUri) != loc.modified -> Reason.SAVED_DURING
             else -> null
         }
+
+        if (refused == Reason.OPEN || refused == Reason.SAVED_DURING) {
+            log("Skipped $path: opened or modified locally during conflict resolution")
+            summary.skipped++
+            return@use
+        }
+
         if (refused != null) {
-            localStore.writeNote(copyPath, remoteFile)
-            summary.localMutated = true
-            val sent = storage.upload(remoteParent(path), name, localFile, loc.modified, replacing = rem)
-            runCatching { storage.trashFile(rem.id) }
-            state.put(path, withFingerprints(path, localFile, SyncState.Entry(sent.id, sent.lastModified, loc.modified, loc.size)))
-            records[copyPath] = SyncConflict.Record(path, System.currentTimeMillis(), deviceName, refused)
             val what = when (refused) {
                 Reason.BOTH_NEW -> "created on two devices with different content"
                 Reason.NOT_A_NOTE -> "edited on two devices"
                 else -> "edited on two devices and could not merge (${refused.why.format("this device")})"
             }
-            note(summary, path, "$what; saved remote version as \"$copyName\"")
-            return@use
+            if (preferRemote) {
+                if (!stillAsListed(path, loc, summary)) return@use
+                if (keepConflictCopyOnPriorityOverride) {
+                    localStore.writeNote(copyPath, localFile)
+                    records[copyPath] = SyncConflict.Record(path, clock(), deviceName, refused, localKept = false)
+                }
+                val uri = localStore.writeNote(path, remoteFile)
+                localUris[path] = uri
+                val localMod = localStore.modifiedOf(uri)
+                state.put(
+                    path,
+                    withFingerprintsAndHash(
+                        path,
+                        remoteFile,
+                        SyncState.Entry(rem.id, rem.lastModified, localMod, remoteFile.length()),
+                    ),
+                )
+                summary.downloaded++
+                summary.localMutated = true
+                val detail = if (keepConflictCopyOnPriorityOverride) {
+                    "$what; kept cloud version and saved local copy as \"$copyName\""
+                } else {
+                    "$what; replaced local copy with higher-priority/newer cloud version"
+                }
+                note(summary, path, detail)
+                return@use
+            } else {
+                if (keepConflictCopyOnPriorityOverride) {
+                    localStore.writeNote(copyPath, remoteFile)
+                    summary.localMutated = true
+                    records[copyPath] = SyncConflict.Record(path, clock(), deviceName, refused, localKept = true)
+                }
+                val sent = storage.upload(remoteParent(path), name, localFile, loc.modified, replacing = rem)
+                runCatching { storage.trashFile(rem.id) }
+                state.put(
+                    path,
+                    withFingerprintsAndHash(
+                        path,
+                        localFile,
+                        SyncState.Entry(sent.id, sent.lastModified, loc.modified, loc.size),
+                    ),
+                )
+                recordLocalWriteInRegistry(path)
+                summary.uploaded++
+                val detail = if (keepConflictCopyOnPriorityOverride) {
+                    "$what; kept local version and saved remote copy as \"$copyName\""
+                } else {
+                    "$what; replaced cloud copy with higher-priority/newer local version"
+                }
+                note(summary, path, detail)
+                return@use
+            }
         }
 
         val merged = outcome as XnoteBundle.Merged
         val clashed = merged.clashedPages
-        if (clashed.isNotEmpty()) {
-            localStore.writeNote(copyPath, remoteFile)
+        if (clashed.isNotEmpty() && keepConflictCopyOnPriorityOverride) {
+            localStore.writeNote(copyPath, if (preferRemote) localFile else remoteFile)
             summary.localMutated = true
         }
-        val sent = storage.upload(remoteParent(path), name, mergedFile, System.currentTimeMillis(), replacing = rem)
+        val sent = storage.upload(remoteParent(path), name, mergedFile, clock(), replacing = rem)
         runCatching { storage.trashFile(rem.id) }
         if (!stillAsListed(path, loc, summary)) return@use
         val uri = localStore.writeNote(path, mergedFile)
         localUris[path] = uri
         val localMod = localStore.modifiedOf(uri)
         val f = merged.fingerprints
-        state.put(path, SyncState.Entry(sent.id, sent.lastModified, localMod, mergedFile.length(), f.pages, f.doc))
+        state.put(
+            path,
+            SyncState.Entry(
+                remoteUuid = sent.id,
+                remoteLastModified = sent.lastModified,
+                localModified = localMod,
+                size = mergedFile.length(),
+                pages = f.pages,
+                doc = f.doc,
+                localHash = sha256(mergedFile),
+            ),
+        )
+        recordLocalWriteInRegistry(path)
         summary.localMutated = true
         if (clashed.isEmpty()) {
             summary.uploaded++
@@ -499,9 +1009,17 @@ class SyncEngine(
             log("Merged $path across non-overlapping pages")
             return@use
         }
-        records[copyPath] = SyncConflict.Record(path, System.currentTimeMillis(), deviceName, Reason.SAME_PAGES, clashed)
+        if (keepConflictCopyOnPriorityOverride) {
+            records[copyPath] = SyncConflict.Record(path, clock(), deviceName, Reason.SAME_PAGES, clashed, localKept = !preferRemote)
+        }
         val pagesLabel = if (clashed.size == 1) "page ${clashed[0]}" else "pages ${clashed.joinToString(", ")}"
-        note(summary, path, "merged non-overlapping pages; $pagesLabel clashed so remote copy saved as \"$copyName\"")
+        val detail = if (keepConflictCopyOnPriorityOverride) {
+            val backupSide = if (preferRemote) "local" else "remote"
+            "merged non-overlapping pages; $pagesLabel clashed so $backupSide copy saved as \"$copyName\""
+        } else {
+            "merged non-overlapping pages; $pagesLabel clashed and kept higher-priority version"
+        }
+        note(summary, path, detail)
     }
 
     private fun saveRecords(summary: Summary) {
@@ -531,20 +1049,35 @@ class SyncEngine(
     ) = Temps(tmpDir).use { t ->
         val remoteFile = t.file().also { storage.download(rem, it) }
         val localFile = localCopy(loc, t)
-        val mergedText = SidecarMerge.merge(localFile.readText(Charsets.UTF_8), remoteFile.readText(Charsets.UTF_8))
+        val localText = localFile.readText(Charsets.UTF_8)
+        val remoteText = remoteFile.readText(Charsets.UTF_8)
+        val mergedText = if (path == SyncDeviceRegistry.REGISTRY_PATH) {
+            SyncDeviceRegistry.mergeJson(localText, remoteText)
+        } else {
+            SidecarMerge.merge(localText, remoteText)
+        }
         val merged = t.file().apply { writeText(mergedText, Charsets.UTF_8) }
         val sent = storage.upload(
             remoteParent(path),
             path.substringAfterLast('/'),
             merged,
-            System.currentTimeMillis(),
+            clock(),
             replacing = rem,
         )
         runCatching { storage.trashFile(rem.id) }
         if (!stillAsListed(path, loc, summary)) return@use
         val uri = localStore.writeNote(path, merged)
         localUris[path] = uri
-        state.put(path, SyncState.Entry(sent.id, sent.lastModified, localStore.modifiedOf(uri), merged.length()))
+        state.put(
+            path,
+            SyncState.Entry(
+                remoteUuid = sent.id,
+                remoteLastModified = sent.lastModified,
+                localModified = localStore.modifiedOf(uri),
+                size = merged.length(),
+                localHash = sha256(merged),
+            ),
+        )
         summary.uploaded++
         summary.downloaded++
         summary.localMutated = true
@@ -575,15 +1108,30 @@ class SyncEngine(
 
     private fun isNote(path: String): Boolean = path.endsWith(".xnote", ignoreCase = true)
 
-    private fun withFingerprints(path: String, file: File, entry: SyncState.Entry): SyncState.Entry {
-        if (!isNote(path)) return entry
-        val f = runCatching { XnoteBundle.fingerprintsOf(file) }.getOrNull() ?: return entry
-        return entry.copy(pages = f.pages, doc = f.doc)
+    private fun withFingerprintsAndHash(path: String, file: File, entry: SyncState.Entry): SyncState.Entry {
+        val hash = runCatching { sha256(file) }.getOrNull()
+        val withHash = entry.copy(localHash = hash)
+        if (!isNote(path)) return withHash
+        val f = runCatching { XnoteBundle.fingerprintsOf(file) }.getOrNull() ?: return withHash
+        return withHash.copy(pages = f.pages, doc = f.doc)
     }
 
-    private fun backfillFingerprints(path: String, loc: LocalNoteStore.LocalEntry, st: SyncState.Entry, state: SyncState) {
-        val f = localStore.fingerprintsOf(loc.documentUri) ?: return
-        state.put(path, st.copy(pages = f.pages, doc = f.doc))
+    private fun backfillFingerprintsAndHash(
+        path: String,
+        loc: LocalNoteStore.LocalEntry,
+        st: SyncState.Entry,
+        state: SyncState,
+    ) {
+        val f = if (isNote(path) && st.pages == null) localStore.fingerprintsOf(loc.documentUri) else null
+        val hash = if (st.localHash == null) localContentHash(loc) else st.localHash
+        state.put(
+            path,
+            st.copy(
+                pages = f?.pages ?: st.pages,
+                doc = f?.doc ?: st.doc,
+                localHash = hash,
+            ),
+        )
     }
 
     private fun remoteParent(path: String): String {
@@ -609,7 +1157,10 @@ class SyncEngine(
                 out.foreign.add(prefix)
                 continue
             }
-            if (path !in out.files || file.name == LocalNoteStore.nfc(file.name)) out.files[path] = file
+            val existing = out.files[path]
+            if (existing == null || isBetterRemoteDuplicate(file, existing)) {
+                out.files[path] = file
+            }
         }
         for (folder in content.folders) {
             val path = join(prefix, LocalNoteStore.nfc(folder.name))
@@ -622,9 +1173,24 @@ class SyncEngine(
         }
     }
 
+    private fun pickNewestRemote(files: List<CloudStorage.RemoteFile>): CloudStorage.RemoteFile? {
+        var best: CloudStorage.RemoteFile? = null
+        for (f in files) {
+            if (best == null || isBetterRemoteDuplicate(f, best)) best = f
+        }
+        return best
+    }
+
+    private fun isBetterRemoteDuplicate(candidate: CloudStorage.RemoteFile, current: CloudStorage.RemoteFile): Boolean {
+        if (candidate.lastModified != current.lastModified) return candidate.lastModified > current.lastModified
+        val candNfc = candidate.name == LocalNoteStore.nfc(candidate.name)
+        val curNfc = current.name == LocalNoteStore.nfc(current.name)
+        return candNfc && !curNfc
+    }
+
     private fun join(prefix: String, name: String) = if (prefix.isEmpty()) name else "$prefix/$name"
 
-    private fun secondsSince(ms: Long) = "%.1f s".format(Locale.US, (System.currentTimeMillis() - ms) / 1000.0)
+    private fun secondsSince(ms: Long) = "%.1f s".format(Locale.US, (clock() - ms) / 1000.0)
 
     internal enum class Action {
         COMPARE, UPLOAD, UPLOAD_KEPT_EDIT, DOWNLOAD, DOWNLOAD_KEPT_EDIT,
@@ -632,6 +1198,24 @@ class SyncEngine(
     }
 
     companion object {
+        fun sha256(file: File): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /** Resolves a human-friendly device name on Android (device name setting or Build.MODEL). */
+        fun localDeviceName(context: Context): String = runCatching {
+            Settings.Global.getString(context.applicationContext.contentResolver, Settings.Global.DEVICE_NAME)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
         /** Creates an Android production [SyncEngine] wired to SAF, [OpenNotes], and [PdfExports]. */
         fun forAndroid(
             context: Context,
@@ -641,6 +1225,15 @@ class SyncEngine(
             up: Boolean = true,
             down: Boolean = true,
             includeTrash: Boolean = false,
+            syncFolders: Boolean = true,
+            trigger: String = "manual",
+            ruleFor: ((String) -> FileSyncRule)? = null,
+            isMeteredNetwork: Boolean = false,
+            deviceId: String = "",
+            devicePriority: Int = 0,
+            devicePriorityUpdatedAt: Long = 0L,
+            keepConflictCopyOnPriorityOverride: Boolean = true,
+            onDeviceRegistrySynced: ((SyncDeviceRegistry.Snapshot) -> Unit)? = null,
             isDocumentOpen: (String) -> Boolean = OpenNotes::isOpen,
             onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
             log: (String) -> Unit = {},
@@ -649,18 +1242,24 @@ class SyncEngine(
         ): SyncEngine {
             val appCtx = context.applicationContext
             PdfExports.init(appCtx)
-            val deviceName = runCatching {
-                Settings.Global.getString(appCtx.contentResolver, Settings.Global.DEVICE_NAME)
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL
             return SyncEngine(
                 localStore = SafLocalStore(appCtx, treeUri),
                 storage = storage,
                 remoteRootId = remoteRootId,
                 tmpDir = File(appCtx.cacheDir, "sync").apply { mkdirs() },
-                deviceName = deviceName,
+                deviceName = localDeviceName(appCtx),
                 up = up,
                 down = down,
                 includeTrash = includeTrash,
+                syncFolders = syncFolders,
+                trigger = trigger,
+                ruleFor = ruleFor,
+                isMeteredNetwork = isMeteredNetwork,
+                deviceId = deviceId,
+                devicePriority = devicePriority,
+                devicePriorityUpdatedAt = devicePriorityUpdatedAt,
+                keepConflictCopyOnPriorityOverride = keepConflictCopyOnPriorityOverride,
+                onDeviceRegistrySynced = onDeviceRegistrySynced,
                 isDocumentOpen = isDocumentOpen,
                 isPdfBusy = { uri -> PdfExports.isWaiting(uri) },
                 withPdfLock = { uri, block -> PdfExports.locked(uri, block) },
@@ -692,7 +1291,7 @@ class SyncEngine(
                         localChanged && !remoteChanged -> if (up) Action.UPLOAD else Action.SKIP
                         remoteChanged && !localChanged -> if (down) Action.DOWNLOAD else Action.SKIP
                         localChanged && remoteChanged -> Action.COMPARE
-                        isNote && st.pages == null -> Action.BACKFILL
+                        (isNote && st.pages == null) || st.localHash == null -> Action.BACKFILL
                         else -> Action.NONE
                     }
                 }

@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -114,8 +115,10 @@ internal class EntryActions(
     val openInNewWindow: (BrowseEntry) -> Unit = {},
     // [FORK:floating] Open file directly in the in-app floating window
     val openInFloating: (BrowseEntry) -> Unit = {},
-    // [FORK:sync] Inspect sync conflict copy metadata
+    // [FORK:sync] Inspect sync conflict copy metadata & per-file cloud sync controls
     val conflictInfo: (BrowseEntry) -> Unit = {},
+    val syncFileNow: (BrowseEntry) -> Unit = {},
+    val syncFileSettings: (BrowseEntry) -> Unit = {},
     val convert: (BrowseEntry) -> Unit,
     val preview: (BrowseEntry) -> Unit,
 )
@@ -321,6 +324,9 @@ internal fun convertLabel(e: BrowseEntry): Int? = if (e.isDir) null else when (D
 @Composable
 internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, onDismiss: () -> Unit) {
     val m = b.host.menu
+    val context = LocalContext.current
+    val syncReady = !e.isDir && expanded && com.xnotes.custom.sync.SyncCoordinator.isConfigured(context)
+    val hasCustomSyncRule = syncReady && com.xnotes.custom.sync.SyncCoordinator.hasCustomRule(context, e.documentUri)
     EntryMenu(
         expanded, onDismiss,
         onRename = { m.rename(e) }, onCopy = { m.copy(e) }, onCut = { m.cut(e) }, onDelete = { m.delete(e) },
@@ -339,8 +345,11 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onMoveTo = { m.moveTo(e) },
         onPreview = if (e.isDir) null else ({ m.preview(e) }),
         onOpenInNewWindow = if (e.isDir) null else ({ m.openInNewWindow(e) }),
-        // [FORK:floating][FORK:sync] Open in floating window & conflict-copy details
+        // [FORK:floating][FORK:sync] Open in floating window, per-file sync & conflict-copy details
         onOpenInFloating = if (e.isDir) null else ({ m.openInFloating(e) }),
+        onSyncNow = if (syncReady) ({ m.syncFileNow(e) }) else null,
+        onSyncSettings = if (syncReady) ({ m.syncFileSettings(e) }) else null,
+        hasCustomSyncRule = hasCustomSyncRule,
         onConflictInfo = if (!e.isDir && com.xnotes.custom.sync.SyncCoordinator.isConflictCopy(e.name)) ({ m.conflictInfo(e) }) else null,
         deleteLabel = b.deleteLabel,
     )

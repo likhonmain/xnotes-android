@@ -1059,14 +1059,38 @@ private fun ExplorerSection(
     var pendingDelete by remember(root) { mutableStateOf<List<BrowseEntry>?>(null) }
     var moving by remember(root) { mutableStateOf<List<BrowseEntry>?>(null) }
     var previewing by remember(root) { mutableStateOf<BrowseEntry?>(null) }
-    // [FORK:sync] Conflict-copy inspection dialog state (file name + optional .xnote/conflicts.json record)
+    // [FORK:sync] Conflict-copy inspection & per-file sync settings modal state
     var conflictCopyInspect by remember(root) { mutableStateOf<Pair<String, com.xnotes.custom.sync.SyncConflict.Record?>?>(null) }
+    var fileSyncSettingsTarget by remember(root) { mutableStateOf<Pair<BrowseEntry, String>?>(null) }
     fun inspectConflictCopy(e: BrowseEntry) {
         scope.launch {
             val rec = withContext(Dispatchers.IO) {
                 com.xnotes.custom.sync.SyncCoordinator.loadConflictRecord(context, root, e.documentUri)
             }
             conflictCopyInspect = e.name to rec
+        }
+    }
+    fun syncSingleFileNow(e: BrowseEntry) {
+        com.xnotes.custom.sync.SyncCoordinator.triggerSingleFileSync(context, e.documentUri) { res ->
+            res.fold(
+                { s ->
+                    val detail = context.getString(R.string.sync_status_summary, s.uploaded, s.downloaded) +
+                        (if (s.conflicts > 0) context.getString(R.string.sync_status_conflicts, s.conflicts) else "")
+                    editor.say(context.getString(R.string.sync_file_done, entryLabel(e), detail))
+                    if (s.localMutated) refreshKey++
+                },
+                { err ->
+                    editor.say(context.getString(R.string.sync_file_failed, err.message ?: "unknown error"))
+                },
+            )
+        }
+    }
+    fun openFileSyncSettings(e: BrowseEntry) {
+        val rel = com.xnotes.custom.sync.SyncCoordinator.relativePathOf(context, e.documentUri)
+        if (rel != null) {
+            fileSyncSettingsTarget = e to rel
+        } else {
+            editor.say(context.getString(R.string.sync_file_failed, "outside notes folder"))
         }
     }
     var opError by remember(root) { mutableStateOf<String?>(null) }
@@ -1404,6 +1428,8 @@ private fun ExplorerSection(
                 openInNewWindow = { callsNow.value.openInNewWindow(it.documentUri) },
                 openInFloating = { callsNow.value.openInFloating(it.documentUri, it.name) },
                 conflictInfo = { inspectConflictCopy(it) },
+                syncFileNow = { syncSingleFileNow(it) },
+                syncFileSettings = { openFileSyncSettings(it) },
                 convert = { e -> editor.convertDocument(e.documentUri) { refreshKey++ } },
                 preview = { previewing = it },
             ),
@@ -1453,6 +1479,7 @@ private fun ExplorerSection(
         selectiveExport = { calls.selectiveExportFile(e.documentUri, e.name) },
         openInNewWindow = { previewing = null; calls.openInNewWindow(e.documentUri) },
         openInFloating = { previewing = null; calls.openInFloating(e.documentUri, e.name) },
+        syncFileSettings = if (!e.isDir && com.xnotes.custom.sync.SyncCoordinator.isConfigured(context)) ({ openFileSyncSettings(e) }) else null,
         color = { c -> recolor(listOf(e), c) },
     )
 
@@ -1907,7 +1934,16 @@ private fun ExplorerSection(
                                     MenuItem(stringResource(R.string.open_in_new_window), XnotesIcons.split, onClick = { moreOpen = false; selection.clear(); calls.openInNewWindow(one.documentUri) })
                                     // [FORK:floating] Open file directly in the in-app floating window
                                     MenuItem(stringResource(R.string.tabs_open_in_floating), com.xnotes.custom.floating.FloatingIcons.floatingWindow, onClick = { moreOpen = false; selection.clear(); calls.openInFloating(one.documentUri, one.name) })
-                                    // [FORK:sync] Explain why a sync conflict copy was kept on disk
+                                    // [FORK:sync] Per-file sync & conflict copy details
+                                    if (com.xnotes.custom.sync.SyncCoordinator.isConfigured(context)) {
+                                        MenuItem(stringResource(R.string.sync_file_now), com.xnotes.custom.sync.ui.SyncIcons.sync, onClick = { moreOpen = false; selection.clear(); syncSingleFileNow(one) })
+                                        val syncSettingsLabel = if (com.xnotes.custom.sync.SyncCoordinator.hasCustomRule(context, one.documentUri)) {
+                                            R.string.sync_file_settings_custom
+                                        } else {
+                                            R.string.sync_file_settings
+                                        }
+                                        MenuItem(stringResource(syncSettingsLabel), com.xnotes.custom.sync.ui.SyncIcons.cloudSync, onClick = { moreOpen = false; selection.clear(); openFileSyncSettings(one) })
+                                    }
                                     if (com.xnotes.custom.sync.SyncCoordinator.isConflictCopy(one.name)) {
                                         MenuItem(stringResource(R.string.sync_conflict_copy_title), com.xnotes.custom.sync.ui.SyncIcons.warning, onClick = { moreOpen = false; selection.clear(); inspectConflictCopy(one) })
                                     }
@@ -2171,6 +2207,16 @@ private fun ExplorerSection(
         )
     }
 
+    // [FORK:sync] Per-file Cloud Sync & custom schedule dialog
+    fileSyncSettingsTarget?.let { (entry, relPath) ->
+        com.xnotes.custom.sync.ui.FileSyncSettingsDialog(
+            displayName = entryLabel(entry),
+            relativePath = relPath,
+            onDismiss = { fileSyncSettingsTarget = null },
+            onFeedback = { msg -> editor.say(msg); refreshKey++ },
+        )
+    }
+
     pendingDelete?.let { targets ->
         SheetDialog(
             title = stringResource(R.string.delete_confirm_title),
@@ -2340,7 +2386,10 @@ internal fun EntryMenu(
     onOpenInNewWindow: (() -> Unit)? = null,
     // [FORK:floating] Open file directly in the in-app floating window
     onOpenInFloating: (() -> Unit)? = null,
-    // [FORK:sync] Explain why a sync conflict copy exists
+    // [FORK:sync] Per-file cloud sync & conflict copy details
+    onSyncNow: (() -> Unit)? = null,
+    onSyncSettings: (() -> Unit)? = null,
+    hasCustomSyncRule: Boolean = false,
     onConflictInfo: (() -> Unit)? = null,
     deleteLabel: String = stringResource(R.string.delete),
 ) {
@@ -2356,6 +2405,14 @@ internal fun EntryMenu(
             if (onPreview != null) MenuItem(stringResource(R.string.preview), XnotesIcons.eye, onClick = { onDismiss(); onPreview() })
             if (onOpenInNewWindow != null) MenuItem(stringResource(R.string.open_in_new_window), XnotesIcons.split, onClick = { onDismiss(); onOpenInNewWindow() })
             if (onOpenInFloating != null) MenuItem(stringResource(R.string.tabs_open_in_floating), com.xnotes.custom.floating.FloatingIcons.floatingWindow, onClick = { onDismiss(); onOpenInFloating() })
+            if (onSyncNow != null) MenuItem(stringResource(R.string.sync_file_now), com.xnotes.custom.sync.ui.SyncIcons.sync, onClick = { onDismiss(); onSyncNow() })
+            if (onSyncSettings != null) {
+                MenuItem(
+                    stringResource(if (hasCustomSyncRule) R.string.sync_file_settings_custom else R.string.sync_file_settings),
+                    com.xnotes.custom.sync.ui.SyncIcons.cloudSync,
+                    onClick = { onDismiss(); onSyncSettings() },
+                )
+            }
             if (onConflictInfo != null) MenuItem(stringResource(R.string.sync_conflict_copy_title), com.xnotes.custom.sync.ui.SyncIcons.warning, onClick = { onDismiss(); onConflictInfo() })
             MenuItem(stringResource(R.string.rename), XnotesIcons.edit, onClick = { onDismiss(); onRename?.invoke() })
             if (onMoveTo != null) MenuItem(stringResource(R.string.move_to_folder_ellipsis), XnotesIcons.moveToFolder, onClick = { onDismiss(); onMoveTo() })

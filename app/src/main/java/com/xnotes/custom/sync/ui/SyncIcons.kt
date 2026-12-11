@@ -9,11 +9,14 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
@@ -35,6 +39,10 @@ object SyncIcons {
     val cloudDone: ImageVector = Icons.Rounded.CloudDone
     val cloudOff: ImageVector = Icons.Rounded.CloudOff
     val cloudSync: ImageVector = Icons.Rounded.CloudSync
+    val cloudUpload: ImageVector = Icons.Rounded.CloudUpload
+    val cloudDownload: ImageVector = Icons.Rounded.CloudDownload
+    val devices: ImageVector = Icons.Rounded.Devices
+    val tune: ImageVector = Icons.Rounded.Tune
     val sync: ImageVector = Icons.Rounded.Sync
     val refresh: ImageVector = Icons.Rounded.Refresh
     val folder: ImageVector = Icons.Rounded.Folder

@@ -162,4 +162,119 @@ class SyncConfigAndProvidersTest {
         assertEquals("Dec 1, 11:45 PM", SyncTimeFormat.formatDateTime12h(evening, Locale.US, utc))
         assertEquals("2026-12-01 11:45:19 PM", SyncTimeFormat.formatLogTimestamp12h(evening, Locale.US, utc))
     }
+
+    @Test
+    fun syncConfigPerFileRulesPriorityAndMoveCleanupRoundTrip() {
+        val cfg = SyncConfig(
+            serviceId = "gdrive",
+            direction = SyncDirection.OFF,
+            intervalMinutes = 0,
+            wifiOnly = false,
+            syncOnAppOpen = false,
+            syncOnNoteExit = false,
+            noteExitDelaySeconds = 30,
+            syncOnAppClose = false,
+            deviceId = "tab-uuid-1",
+            devicePriority = 1,
+            devicePriorityUpdatedAt = 5000L,
+            keepConflictCopyOnPriorityOverride = false,
+            fileRules = mapOf(
+                "math/ch1.xnote" to FileSyncRule(
+                    direction = SyncDirection.BOTH,
+                    intervalMinutes = 15,
+                    wifiOnly = true,
+                    syncOnAppOpen = true,
+                    syncOnNoteExit = true,
+                    noteExitDelaySeconds = 60,
+                    syncOnAppClose = false,
+                ),
+                "math/ch2.xnote" to FileSyncRule(
+                    direction = SyncDirection.UPLOAD,
+                    intervalMinutes = 0,
+                    wifiOnly = false,
+                    syncOnAppOpen = false,
+                    syncOnNoteExit = true,
+                    noteExitDelaySeconds = 10,
+                    syncOnAppClose = true,
+                ),
+            ),
+        )
+
+        val restored = SyncConfig.fromJson(JSONObject(cfg.toJson().toString()))
+        assertEquals(cfg, restored)
+        assertEquals(15, restored.effectivePeriodicIntervalMinutes())
+        assertTrue("Only active periodic rule requires Wi-Fi", restored.allPeriodicRequireWifi())
+        assertTrue(restored.anySyncsOnAppOpen())
+        assertTrue(restored.anySyncsOnAppClose())
+
+        // Folder rename rekeys all descendant file rules
+        val moved = restored.withMovedFileRule("math", "physics")
+        assertTrue(moved.hasCustomRule("physics/ch1.xnote"))
+        assertTrue(moved.hasCustomRule("physics/ch2.xnote"))
+        assertFalse(moved.hasCustomRule("math/ch1.xnote"))
+
+        // Deleting a folder drops all descendant file rules
+        val deleted = moved.withoutFileRule("physics")
+        assertTrue(deleted.fileRules.isEmpty())
+        assertEquals(0, deleted.effectivePeriodicIntervalMinutes())
+    }
+
+    @Test
+    fun deviceRegistryMergeAndConflictWinnerRulesWork() {
+        val tabSnap = SyncDeviceRegistry.Snapshot(
+            devices = mapOf(
+                "tab" to SyncDeviceRegistry.DeviceInfo("tab", "Galaxy Tab S9", priority = 1, priorityUpdatedAt = 200L, lastSeenAt = 300L),
+                "phone" to SyncDeviceRegistry.DeviceInfo("phone", "Phone", priority = 2, priorityUpdatedAt = 250L, lastSeenAt = 100L),
+            ),
+            writers = mapOf(
+                "a.xnote" to SyncDeviceRegistry.FileWriter("tab", 1, writtenAt = 500L),
+            ),
+        )
+        val phoneSnap = SyncDeviceRegistry.Snapshot(
+            devices = mapOf(
+                "phone" to SyncDeviceRegistry.DeviceInfo("phone", "My Phone", priority = 0, priorityUpdatedAt = 100L, lastSeenAt = 400L),
+            ),
+            writers = mapOf(
+                "a.xnote" to SyncDeviceRegistry.FileWriter("phone", 2, writtenAt = 200L),
+                "b.xnote" to SyncDeviceRegistry.FileWriter("phone", 2, writtenAt = 350L),
+            ),
+        )
+
+        val merged = SyncDeviceRegistry.merge(phoneSnap, tabSnap)
+        // Newer priorityUpdatedAt (250 > 100) wins for phone priority, while newer lastSeenAt (400 > 100) keeps phone's fresh name
+        assertEquals(2, merged.devices["phone"]!!.priority)
+        assertEquals("My Phone", merged.devices["phone"]!!.name)
+        assertEquals("tab", merged.writers["a.xnote"]!!.deviceId)
+        assertEquals("phone", merged.writers["b.xnote"]!!.deviceId)
+
+        // JSON round-trip
+        assertEquals(merged, SyncDeviceRegistry.fromJson(SyncDeviceRegistry.toJson(merged)))
+
+        // Priority conflict winner matrix
+        assertEquals(
+            SyncDeviceRegistry.ConflictWinner.LOCAL,
+            SyncDeviceRegistry.decideConflictWinner(localPriority = 1, remotePriority = 2, localModifiedMs = 100L, remoteModifiedMs = 999L),
+        )
+        assertEquals(
+            SyncDeviceRegistry.ConflictWinner.REMOTE,
+            SyncDeviceRegistry.decideConflictWinner(localPriority = 2, remotePriority = 1, localModifiedMs = 999L, remoteModifiedMs = 100L),
+        )
+        assertEquals(
+            SyncDeviceRegistry.ConflictWinner.LOCAL,
+            SyncDeviceRegistry.decideConflictWinner(localPriority = 1, remotePriority = 0, localModifiedMs = 100L, remoteModifiedMs = 999L),
+        )
+        assertEquals(
+            SyncDeviceRegistry.ConflictWinner.REMOTE,
+            SyncDeviceRegistry.decideConflictWinner(localPriority = 0, remotePriority = 2, localModifiedMs = 999L, remoteModifiedMs = 100L),
+        )
+        // Equal priorities -> Newest Modified Wins
+        assertEquals(
+            SyncDeviceRegistry.ConflictWinner.REMOTE,
+            SyncDeviceRegistry.decideConflictWinner(localPriority = 0, remotePriority = 0, localModifiedMs = 100L, remoteModifiedMs = 200L),
+        )
+        assertEquals(
+            SyncDeviceRegistry.ConflictWinner.LOCAL,
+            SyncDeviceRegistry.decideConflictWinner(localPriority = 1, remotePriority = 1, localModifiedMs = 300L, remoteModifiedMs = 200L),
+        )
+    }
 }

@@ -1229,13 +1229,26 @@ class Editor(
             saveViewState()
             val outgoingUri = canvasAutosaveUri ?: infiniteOrNull?.document?.path
             flushCanvasAutosave()
+            val pendingCanvasWrite = canvasWriteJob
             canvasAutosaveUri = null
             canvasOpen = false
             if (outgoingUri != null && (incomingUri == null || !sameDocument(outgoingUri, incomingUri))) {
-                // [FORK:multiwindow][FORK:sync] Clear WindowRegistry lock BEFORE notifying Cloud Sync
+                // [FORK:multiwindow][FORK:sync] Clear WindowRegistry lock & wait for in-flight write before notifying Cloud Sync
                 com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, null)
                 com.xnotes.custom.sync.SyncCoordinator.setOpenDocument(this, null)
-                com.xnotes.custom.sync.SyncCoordinator.onNoteClosed(appContext, outgoingUri)
+                if (pendingCanvasWrite?.isActive == true) {
+                    com.xnotes.custom.sync.SyncCoordinator.markWriting(outgoingUri, true)
+                    autosaveScope.launch {
+                        try {
+                            pendingCanvasWrite.join()
+                        } finally {
+                            com.xnotes.custom.sync.SyncCoordinator.markWriting(outgoingUri, false)
+                        }
+                        com.xnotes.custom.sync.SyncCoordinator.onNoteClosed(appContext, outgoingUri)
+                    }
+                } else {
+                    com.xnotes.custom.sync.SyncCoordinator.onNoteClosed(appContext, outgoingUri)
+                }
             }
         } else {
             val outgoingUri = autosaveUri ?: currentUri
@@ -1249,15 +1262,28 @@ class Editor(
             clearPageSelection()
             saveViewState()
             flushAutosave()
+            val pendingNoteWrite = noteWriteJob
             autosaveUri = null
             endReadOnly()
             if (outgoingUri != null && (incomingUri == null || !sameDocument(outgoingUri, incomingUri))) {
                 releaseOpenPdf()
                 com.xnotes.platform.PdfExports.kick()
-                // [FORK:multiwindow][FORK:sync] Clear WindowRegistry lock BEFORE notifying Cloud Sync
+                // [FORK:multiwindow][FORK:sync] Clear WindowRegistry lock & wait for in-flight write before notifying Cloud Sync
                 com.xnotes.custom.multiwindow.WindowRegistry.slots.setOpenDocument(windowToken, pane.name, null)
                 com.xnotes.custom.sync.SyncCoordinator.setOpenDocument(this, null)
-                com.xnotes.custom.sync.SyncCoordinator.onNoteClosed(appContext, outgoingUri)
+                if (pendingNoteWrite?.isActive == true) {
+                    com.xnotes.custom.sync.SyncCoordinator.markWriting(outgoingUri, true)
+                    autosaveScope.launch {
+                        try {
+                            pendingNoteWrite.join()
+                        } finally {
+                            com.xnotes.custom.sync.SyncCoordinator.markWriting(outgoingUri, false)
+                        }
+                        com.xnotes.custom.sync.SyncCoordinator.onNoteClosed(appContext, outgoingUri)
+                    }
+                } else {
+                    com.xnotes.custom.sync.SyncCoordinator.onNoteClosed(appContext, outgoingUri)
+                }
             }
         }
     }
@@ -4095,9 +4121,15 @@ class Editor(
         val sy = state.scrollY
         val locked = zoomLocked
         val vo = viewOverrides
+        val stamp = state.document.path?.let { knownStamps[it] }
         autosaveScope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                session.save(snapshot, zoom, sx, sy, locked, vo, writeDocument = contentChanged)
+                session.save(
+                    snapshot, zoom, sx, sy, locked, vo,
+                    writeDocument = contentChanged,
+                    diskModified = stamp?.modified ?: -1L,
+                    diskSize = stamp?.size ?: -1L,
+                )
             }
         }
     }
@@ -4128,9 +4160,27 @@ class Editor(
         }
         val snap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { session.load() }
         if (snap != null) {
-            state.document = snap.document
+            // [FORK:sync] If the backing SAF file changed on disk while this process was dead (e.g. background cloud sync
+            // pulled a newer copy from another device) and the session had no unsaved local edits, reload from disk
+            // instead of displaying or overwriting with the stale session snapshot.
+            val restoredDoc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val p = snap.document.path
+                if (!snap.document.dirty && p != null && snap.diskModified > 0L) {
+                    val nowStamp = stampOf(p)
+                    val diskMoved = nowStamp != null &&
+                        (nowStamp.modified != snap.diskModified || (snap.diskSize >= 0L && nowStamp.size != snap.diskSize))
+                    if (diskMoved) {
+                        runCatching { readStoredNote(p, snap.document.displayName, ask = false) }.getOrNull()?.also { fresh ->
+                            fresh.path = p
+                            fresh.displayName = snap.document.displayName
+                            fresh.dirty = false
+                        }
+                    } else null
+                } else null
+            } ?: snap.document
+            state.document = restoredDoc
             rebuildPdfSource()
-            adoptOpenPdf(snap.document) // track the restored note's temp PDF for later cleanup
+            adoptOpenPdf(restoredDoc) // track the restored note's temp PDF for later cleanup
             history.clear()
             controller.resetGestureState()
             state.invalidateAllCaches()
@@ -5047,7 +5097,11 @@ class Editor(
                 read(timing)?.also {
                     it.created = settleCreated(uri, it.created)
                     // Pages already behind their note, from another session or device, are drawn when this one closes.
-                    if (pdf && pagesBehind(uri)) com.xnotes.platform.PdfExports.stale(uri, name.orEmpty())
+                    // [FORK:sync] When cloud sync is active, skip marking an unmodified PDF stale solely from reading it
+                    // so viewing on a second device doesn't silently rewrite the PDF and trigger a sync conflict.
+                    if (pdf && pagesBehind(uri) && !com.xnotes.custom.sync.SyncCoordinator.isConfigured(appContext)) {
+                        com.xnotes.platform.PdfExports.stale(uri, name.orEmpty())
+                    }
                 }
             }
             readMs = (System.nanoTime() - readStart) / 1_000_000
@@ -6764,6 +6818,8 @@ class Editor(
             pdfTails.remove(oldUri)?.let { pdfTails[newUri] = it }
             com.xnotes.platform.PdfExports.moved(oldUri, newUri, newName ?: queryDisplayName(android.net.Uri.parse(newUri)).orEmpty())
             invalidateThumb(oldUri)
+            // [FORK:sync] Carry per-file sync rules across document renames and folder moves
+            com.xnotes.custom.sync.SyncCoordinator.onFileMoved(appContext, oldUri, newUri)
         }
         val tree = browseRoot?.let { android.net.Uri.parse(it) }
         fun follow(uri: String): String? {
@@ -6852,6 +6908,8 @@ class Editor(
      */
     private fun purgeDeleted(docUri: String) {
         com.xnotes.platform.PdfExports.gone(docUri)
+        // [FORK:sync] Clean up any per-file sync rule for the deleted document or folder
+        com.xnotes.custom.sync.SyncCoordinator.onFileDeleted(appContext, docUri)
         val target = android.net.Uri.parse(docUri)
         val delId = runCatching { android.provider.DocumentsContract.getDocumentId(target) }.getOrNull() ?: return
         val auth = target.authority
@@ -11775,12 +11833,15 @@ class Editor(
      * Take on [backup]: everything it carries replaces what is set here, and what it leaves out
      * stays. Its fonts join the font list, and its code theme replaces the one in use.
      */
-    fun applySettingsBackup(backup: SettingsBackup) {
+    fun applySettingsBackup(backup: SettingsBackup, preserveFingerDraws: Boolean = false) {
+        val prevFingerDraws = settings.prefs.fingerDraws
         val merged = com.xnotes.settings.SettingsBackup.merged(settings.toJson(), backup.settings)
-        val next = runCatching { Settings.fromJson(merged) }.getOrNull() ?: run {
+        val parsed = runCatching { Settings.fromJson(merged) }.getOrNull() ?: run {
             message = appContext.getString(R.string.err_import_settings)
             return
         }
+        // [FORK:sync] Optionally preserve this device's "Finger draws" preference (e.g. tablet S Pen vs phone finger)
+        val next = if (preserveFingerDraws) parsed.copy(prefs = parsed.prefs.copy(fingerDraws = prevFingerDraws)) else parsed
         settings = next
         settingsRepo.save(next)
         for (editor in listOfNotNull(this, sibling)) {

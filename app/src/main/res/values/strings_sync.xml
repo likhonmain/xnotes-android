@@ -127,4 +127,54 @@
     <string name="sync_notification_title">Syncing XNotes MD</string>
     <string name="sync_error_channel">Cloud sync errors</string>
     <string name="sync_error_notification_title">Cloud sync failed</string>
+
+    <!-- Note close sync delay options -->
+    <string name="sync_close_delay">Delay after closing note</string>
+    <string name="sync_close_delay_immediate">Immediately</string>
+    <string name="sync_close_delay_10s">After 10 seconds</string>
+    <string name="sync_close_delay_30s">After 30 seconds</string>
+    <string name="sync_close_delay_1m">After 1 minute</string>
+    <string name="sync_close_delay_5m">After 5 minutes</string>
+
+    <!-- Device priority for sync conflicts -->
+    <string name="sync_priority_title">Device priority (conflicts)</string>
+    <string name="sync_priority_hint">Normal edits from any device sync both ways. Priority only decides which device wins when two devices edit the same file before syncing.</string>
+    <string name="sync_priority_this_device">This device (%1$s)</string>
+    <string name="sync_priority_other_devices">Other synced devices</string>
+    <string name="sync_priority_seen">Last synced %1$s</string>
+    <string name="sync_priority_auto">Auto (Newest wins)</string>
+    <string name="sync_priority_rank_1">Priority 1 (Highest)</string>
+    <string name="sync_priority_rank_n">Priority %1$d</string>
+    <string name="sync_priority_keep_copy">Keep backup copy of lower-priority edit</string>
+    <string name="sync_priority_keep_copy_hint">On a conflict, saves the lower-priority device\'s version as a (Sync Conflict) copy instead of discarding it.</string>
+
+    <!-- Per-file sync & sync settings -->
+    <string name="sync_file_now">Sync now</string>
+    <string name="sync_file_settings">Sync settings…</string>
+    <string name="sync_file_settings_custom">Sync settings (Custom)…</string>
+    <string name="sync_file_dialog_title">File sync settings</string>
+    <string name="sync_file_sync_this_now">Sync this file now</string>
+    <string name="sync_file_use_custom">Use custom sync settings for this file</string>
+    <string name="sync_file_using_global">Currently following global Cloud Sync settings.</string>
+    <string name="sync_file_reset_global">Reset to global</string>
+    <string name="sync_file_direction_off">Sync is turned Off for this file</string>
+    <string name="sync_file_done">Synced %1$s (%2$s)</string>
+    <string name="sync_file_failed">Sync failed: %1$s</string>
+    <string name="sync_file_custom_rules_count">%1$d file(s) with custom sync rules</string>
+    <string name="sync_file_clear_all_rules">Reset all</string>
+
+    <!-- Manual on-demand App Settings & Preferences sync -->
+    <string name="sync_settings_title">App settings &amp; preferences</string>
+    <string name="sync_settings_hint">Manual one-time sync for pens, swatches, toolbars, text presets, hold-to-shape defaults, theme &amp; fonts. Never auto-synced with notes.</string>
+    <string name="sync_settings_checking">Checking cloud backup…</string>
+    <string name="sync_settings_none">No settings backup in cloud yet.</string>
+    <string name="sync_settings_meta">In cloud: %1$s · %2$s</string>
+    <string name="sync_settings_upload">Upload settings</string>
+    <string name="sync_settings_download">Download &amp; apply</string>
+    <string name="sync_settings_uploaded">Settings uploaded to cloud</string>
+    <string name="sync_settings_applied">Settings downloaded and applied</string>
+    <string name="sync_settings_confirm_title">Apply cloud settings?</string>
+    <string name="sync_settings_confirm_body">Replace this device\'s preferences, pens, toolbars, presets, and theme with the backup uploaded from %1$s on %2$s? Your notes folder, open tabs, and cloud login will stay untouched.</string>
+    <string name="sync_settings_keep_finger_draws">Keep this device\'s \"Finger draws\" setting</string>
+    <string name="sync_settings_apply">Apply settings</string>
 </resources>

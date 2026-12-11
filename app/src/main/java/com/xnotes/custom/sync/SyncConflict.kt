@@ -50,6 +50,8 @@ object SyncConflict {
         val device: String,
         val reason: Reason,
         val pages: List<Int> = emptyList(),
+        /** True when [device]'s local copy remained in [original] and the conflict copy holds remote's copy. */
+        val localKept: Boolean = true,
     )
 
     /** Root sidecar storing conflict copy records, synced and merged across devices. */
@@ -65,7 +67,8 @@ object SyncConflict {
                     .put("at", r.at)
                     .put("device", r.device)
                     .put("reason", r.reason.name)
-                    .put("pages", JSONArray(r.pages)),
+                    .put("pages", JSONArray(r.pages))
+                    .put("localKept", r.localKept),
             )
         }
         return out.toString()
@@ -80,6 +83,7 @@ object SyncConflict {
             device = o.getString("device"),
             reason = Reason.valueOf(o.getString("reason")),
             pages = if (pages == null) emptyList() else (0 until pages.length()).map { pages.getInt(it) },
+            localKept = o.optBoolean("localKept", true),
         )
     }.getOrNull()
 
@@ -92,19 +96,36 @@ object SyncConflict {
         return when (record.reason) {
             Reason.SAME_PAGES -> {
                 val pages = pageList(record.pages)
+                val keptWho = if (record.localKept) "$dev's version" else "the higher-priority/newer cloud version"
+                val copyWho = if (record.localKept) "the other device's full note" else "$dev's full note"
                 "$pages of $note ${if (record.pages.size == 1) "was" else "were"} edited on $dev and on another device. " +
-                    "Other pages were merged automatically into $note, keeping $dev's version of ${pages.replaceFirstChar { it.lowercase() }}. " +
-                    "This copy holds the other device's full note so you can review and delete it when done."
+                    "Other pages were merged automatically into $note, keeping $keptWho of ${pages.replaceFirstChar { it.lowercase() }}. " +
+                    "This copy holds $copyWho so you can review and delete it when done."
             }
             Reason.BOTH_NEW ->
-                "$note was created independently on $dev and another device with different content. " +
-                    "$note keeps $dev's copy; this file is the other device's copy."
+                if (record.localKept) {
+                    "$note was created independently on $dev and another device with different content. " +
+                        "$note keeps $dev's copy; this file is the other device's copy."
+                } else {
+                    "$note was created independently on $dev and another device with different content. " +
+                        "$note kept the higher-priority/newer cloud copy; this file preserves $dev's copy."
+                }
             Reason.NOT_A_NOTE ->
-                "$note was edited on $dev and another device. Only .xnote bundles merge page by page, " +
-                    "so $note keeps $dev's copy and this file keeps the other device's copy."
+                if (record.localKept) {
+                    "$note was edited on $dev and another device. Only .xnote bundles merge page by page, " +
+                        "so $note keeps $dev's copy and this file keeps the other device's copy."
+                } else {
+                    "$note was edited on $dev and another device. Only .xnote bundles merge page by page, " +
+                        "so $note kept the higher-priority/newer cloud copy and this file preserves $dev's copy."
+                }
             else ->
-                "$note changed on $dev and another device and could not be merged because " +
-                    "${record.reason.why.format(dev)}. $note keeps $dev's copy; this file is the other device's copy."
+                if (record.localKept) {
+                    "$note changed on $dev and another device and could not be merged because " +
+                        "${record.reason.why.format(dev)}. $note keeps $dev's copy; this file is the other device's copy."
+                } else {
+                    "$note changed on $dev and another device and could not be merged because " +
+                        "${record.reason.why.format(dev)}. $note kept the higher-priority/newer cloud copy; this file preserves $dev's copy."
+                }
         }
     }
 

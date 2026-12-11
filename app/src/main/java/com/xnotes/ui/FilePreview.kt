@@ -66,6 +66,8 @@ internal class PreviewActions(
     val openInNewWindow: () -> Unit = {},
     // [FORK:floating] Open file directly in the in-app floating window
     val openInFloating: () -> Unit = {},
+    // [FORK:sync] Per-file sync & custom schedule dialog
+    val syncFileSettings: (() -> Unit)? = null,
     val color: (Rgba?) -> Unit,
 )
 
@@ -116,6 +118,10 @@ internal fun FilePreview(b: ExplorerBody, e: BrowseEntry, where: String?, action
                         ExplorerIcon(XnotesIcons.pdfFile, stringResource(R.string.export_pdf), palette.accent.toComposeColor(), onClick = actions.exportPdf)
                         // [FORK:export] Selective export action icon beside Export to PDF
                         ExplorerIcon(XnotesIcons.exportDoc, stringResource(R.string.export_selectively_short), palette.accent.toComposeColor(), onClick = actions.selectiveExport)
+                        // [FORK:sync] Per-file sync settings shortcut
+                        actions.syncFileSettings?.let { onSyncSettings ->
+                            ExplorerIcon(com.xnotes.custom.sync.ui.SyncIcons.cloudSync, stringResource(R.string.sync_file_dialog_title), palette.accent.toComposeColor(), onClick = onSyncSettings)
+                        }
                         var colors by remember { mutableStateOf(false) }
                         Box {
                             ExplorerIcon(XnotesIcons.palette, stringResource(R.string.colour_code), palette.accent.toComposeColor()) { colors = true }

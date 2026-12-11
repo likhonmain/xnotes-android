@@ -250,7 +250,7 @@ class SyncEngineTest {
     }
 
     @Test
-    fun bothSidedPdfConflictKeepsLocalAndWritesConflictCopyWithRecord() {
+    fun bothSidedPdfConflictKeepsNewerVersionAndWritesConflictCopyWithRecord() {
         val local = DirLocalStore(tempDir.newFolder("loc-conflict"))
         val cloud = FakeCloudStorage()
         val state = SyncState(scope = SyncState.Scope("tree", "root"))
@@ -259,7 +259,7 @@ class SyncEngineTest {
         local.putFile("exam.pdf", "base".toByteArray(), modified = 100L)
         engine.sync(state)
 
-        // Diverge on both sides
+        // Diverge on both sides (equal/auto priority -> newer remote 300L wins main file, older local becomes backup copy)
         local.putFile("exam.pdf", "local-edit".toByteArray(), modified = 200L)
         val oldRemote = cloud.files.values.first()
         cloud.trashFile(oldRemote.id)
@@ -267,17 +267,233 @@ class SyncEngineTest {
 
         val summary = engine.sync(state)
         assertEquals(1, summary.conflicts)
-        assertEquals("local-edit", local.fileFor("exam.pdf").readText())
+        assertEquals("remote-edit", local.fileFor("exam.pdf").readText())
+        assertEquals("remote-edit", String(cloud.files.values.first { it.name == "exam.pdf" }.bytes))
 
         val conflictFile = local.root.listFiles()!!.firstOrNull { SyncConflict.isCopy(it.name) }
         assertNotNull("Expected conflict copy file", conflictFile)
-        assertEquals("remote-edit", conflictFile!!.readText())
+        assertEquals("local-edit", conflictFile!!.readText())
 
         val recordsFile = local.fileFor(SyncConflict.RECORDS_PATH)
         assertTrue("Expected .xnote/conflicts.json record", recordsFile.exists())
         val rec = SyncConflict.recordOf(recordsFile.readText(), conflictFile.name)
         assertNotNull(rec)
         assertEquals("exam.pdf", rec!!.original)
+        assertFalse("Expected localKept=false when remote won", rec.localKept)
+    }
+
+    @Test
+    fun driftedLocalTimestampWithUnchangedContentFastForwardsRemoteWithoutConflict() {
+        val local = DirLocalStore(tempDir.newFolder("loc-drift"))
+        val cloud = FakeCloudStorage()
+        val state = SyncState(scope = SyncState.Scope("tree", "root"))
+
+        val v1 = buildXnoteBytes(listOf(page("p0-v1")))
+        val v2 = buildXnoteBytes(listOf(page("p0-v2-tablet")))
+
+        local.putFile("lecture.xnote", v1, modified = 1000L)
+        newEngine(local, cloud).sync(state)
+
+        // Simulate Android SAF/FUSE mtime drift on Phone WITHOUT any content edit (same v1 bytes, drifted mtime)
+        local.putFile("lecture.xnote", v1, modified = 3000L)
+        // Meanwhile Tablet updated the file on cloud to v2
+        val oldRemote = cloud.files.values.first { it.name == "lecture.xnote" }
+        cloud.trashFile(oldRemote.id)
+        cloud.putRemote("root", "lecture.xnote", v2, modified = 4000L)
+
+        val summary = newEngine(local, cloud).sync(state)
+        assertEquals("Unchanged local content with drifted mtime must NEVER conflict", 0, summary.conflicts)
+        assertEquals(1, summary.downloaded)
+        assertTrue("No conflict copy should exist", local.root.listFiles()!!.none { SyncConflict.isCopy(it.name) })
+        assertTrue(local.fileFor("lecture.xnote").readBytes().contentEquals(v2))
+    }
+
+    @Test
+    fun priorityTwoNormalEditSyncsCleanlyToPriorityOneDevice() {
+        val tabletDir = DirLocalStore(tempDir.newFolder("tab-normal"))
+        val phoneDir = DirLocalStore(tempDir.newFolder("phone-normal"))
+        val cloud = FakeCloudStorage()
+        val tabState = SyncState(scope = SyncState.Scope("tab", "root"))
+        val phoneState = SyncState(scope = SyncState.Scope("phone", "root"))
+
+        fun tabEngine() = SyncEngine(
+            localStore = tabletDir,
+            storage = cloud,
+            remoteRootId = "root",
+            tmpDir = tempDir.newFolder("tmp-tn-${System.nanoTime()}"),
+            deviceName = "Galaxy Tab S9",
+            deviceId = "dev-tab",
+            devicePriority = 1,
+            devicePriorityUpdatedAt = 100L,
+        )
+
+        fun phoneEngine() = SyncEngine(
+            localStore = phoneDir,
+            storage = cloud,
+            remoteRootId = "root",
+            tmpDir = tempDir.newFolder("tmp-pn-${System.nanoTime()}"),
+            deviceName = "Phone",
+            deviceId = "dev-phone",
+            devicePriority = 2,
+            devicePriorityUpdatedAt = 100L,
+        )
+
+        // Tablet (Priority 1) creates v1 and syncs; Phone (Priority 2) downloads v1
+        tabletDir.putFile("notes.pdf", "v1-tablet".toByteArray(), modified = 100L)
+        tabEngine().sync(tabState)
+        phoneEngine().sync(phoneState)
+        assertEquals("v1-tablet", phoneDir.fileFor("notes.pdf").readText())
+
+        // Phone (Priority 2) makes a legitimate one-sided edit -> must upload & sync to Tablet (Priority 1)!
+        phoneDir.putFile("notes.pdf", "v2-legit-phone-edit".toByteArray(), modified = 500L)
+        val phoneSummary = phoneEngine().sync(phoneState)
+        assertEquals(1, phoneSummary.uploaded)
+        assertEquals(0, phoneSummary.conflicts)
+
+        val tabSummary = tabEngine().sync(tabState)
+        assertEquals(1, tabSummary.downloaded)
+        assertEquals(0, tabSummary.conflicts)
+        assertEquals("v2-legit-phone-edit", tabletDir.fileFor("notes.pdf").readText())
+    }
+
+    @Test
+    fun priorityOneBeatsPriorityTwoOnGenuineConflictInBothDirections() {
+        val tabletDir = DirLocalStore(tempDir.newFolder("tab-prio"))
+        val phoneDir = DirLocalStore(tempDir.newFolder("phone-prio"))
+        val cloud = FakeCloudStorage()
+        val tabState = SyncState(scope = SyncState.Scope("tab", "root"))
+        val phoneState = SyncState(scope = SyncState.Scope("phone", "root"))
+
+        fun tabEngine(keepCopy: Boolean = true) = SyncEngine(
+            localStore = tabletDir,
+            storage = cloud,
+            remoteRootId = "root",
+            tmpDir = tempDir.newFolder("tmp-tp-${System.nanoTime()}"),
+            deviceName = "Galaxy Tab S9",
+            deviceId = "dev-tab",
+            devicePriority = 1,
+            devicePriorityUpdatedAt = 100L,
+            keepConflictCopyOnPriorityOverride = keepCopy,
+        )
+
+        fun phoneEngine(keepCopy: Boolean = true) = SyncEngine(
+            localStore = phoneDir,
+            storage = cloud,
+            remoteRootId = "root",
+            tmpDir = tempDir.newFolder("tmp-pp-${System.nanoTime()}"),
+            deviceName = "Phone",
+            deviceId = "dev-phone",
+            devicePriority = 2,
+            devicePriorityUpdatedAt = 100L,
+            keepConflictCopyOnPriorityOverride = keepCopy,
+        )
+
+        // Establish baseline on both devices
+        tabletDir.putFile("book.pdf", "v1".toByteArray(), modified = 100L)
+        tabletDir.putFile("direct-nocopy.pdf", "d1".toByteArray(), modified = 100L)
+        tabletDir.putFile("study.xnote", buildXnoteBytes(listOf(page("p0"), page("p1"), page("p2"))), modified = 100L)
+        tabEngine().sync(tabState)
+        phoneEngine().sync(phoneState)
+
+        // Case A: Both edit book.pdf (even with Phone having a NEWER clock 900L > 500L), Tablet P1 syncs first, Phone P2 syncs second
+        tabletDir.putFile("book.pdf", "tablet-p1-version".toByteArray(), modified = 500L)
+        phoneDir.putFile("book.pdf", "phone-p2-version".toByteArray(), modified = 900L)
+        // Case B: Both edit study.xnote on clashed p0 AND non-overlapping p1 (tab) / p2 (phone)
+        tabletDir.putFile("study.xnote", buildXnoteBytes(listOf(page("p0-tab-p1"), page("p1-tab"), page("p2"))), modified = 500L)
+        phoneDir.putFile("study.xnote", buildXnoteBytes(listOf(page("p0-phone-p2"), page("p1"), page("p2-phone"))), modified = 900L)
+
+        tabEngine().sync(tabState)
+        val phoneSummary = phoneEngine(keepCopy = true).sync(phoneState)
+        assertEquals(2, phoneSummary.conflicts)
+
+        // Priority 1 (Tablet) MUST win main book.pdf despite Phone having newer mtime 900L!
+        assertEquals("tablet-p1-version", phoneDir.fileFor("book.pdf").readText())
+        assertEquals("tablet-p1-version", String(cloud.files.values.first { it.name == "book.pdf" }.bytes))
+        val bookCopy = phoneDir.root.listFiles()!!.firstOrNull { it.name.startsWith("book (Sync Conflict") }
+        assertNotNull("Expected Phone P2 backup copy for book.pdf", bookCopy)
+        assertEquals("phone-p2-version", bookCopy!!.readText())
+
+        // For study.xnote: non-overlapping p1-tab AND p2-phone merged, AND clashed p0 kept Tablet P1!
+        ZipFile(phoneDir.fileFor("study.xnote")).use { zf ->
+            val manifest = zf.getInputStream(zf.getEntry("manifest.json")).readBytes().toString(Charsets.UTF_8)
+            assertTrue("Clashed page p0 should keep Priority 1 Tablet edit", "p0-tab-p1" in manifest)
+            assertTrue("Non-overlapping Tablet edit p1 must merge", "p1-tab" in manifest)
+            assertTrue("Non-overlapping Phone edit p2 must merge", "p2-phone" in manifest)
+        }
+
+        // Case C: Phone P2 syncs first, then Tablet P1 syncs with keepCopy=false -> Tablet P1 wins with 0 conflict copy!
+        phoneDir.putFile("direct-nocopy.pdf", "phone-first".toByteArray(), modified = 1200L)
+        phoneEngine(keepCopy = false).sync(phoneState)
+        tabletDir.putFile("direct-nocopy.pdf", "tablet-second-p1".toByteArray(), modified = 1100L)
+        tabEngine(keepCopy = false).sync(tabState)
+        assertEquals("tablet-second-p1", tabletDir.fileFor("direct-nocopy.pdf").readText())
+        assertEquals("tablet-second-p1", String(cloud.files.values.first { it.name == "direct-nocopy.pdf" }.bytes))
+        assertTrue(
+            "keepCopy=false must not create a conflict copy on Tablet",
+            tabletDir.root.listFiles()!!.none { it.name.startsWith("direct-nocopy (Sync Conflict") },
+        )
+    }
+
+    @Test
+    fun singleFileSyncAndPerFileRulesAreEnforced() {
+        val local = DirLocalStore(tempDir.newFolder("loc-rules"))
+        val cloud = FakeCloudStorage()
+        val state = SyncState(scope = SyncState.Scope("tree", "root"))
+
+        local.putFile("a.pdf", "file-a".toByteArray(), modified = 100L)
+        local.putFile("b.pdf", "file-b".toByteArray(), modified = 100L)
+        local.putFile("c.pdf", "file-c".toByteArray(), modified = 100L)
+
+        val rules = mapOf(
+            "a.pdf" to FileSyncRule(direction = SyncDirection.BOTH, intervalMinutes = 15, wifiOnly = false, syncOnAppOpen = true),
+            "b.pdf" to FileSyncRule(direction = SyncDirection.OFF),
+            "c.pdf" to FileSyncRule(direction = SyncDirection.BOTH, intervalMinutes = 0, wifiOnly = true, syncOnAppOpen = false),
+        )
+
+        // Single-file sync touches ONLY a.pdf (not b.pdf or c.pdf)
+        val singleEngine = SyncEngine(
+            localStore = local,
+            storage = cloud,
+            remoteRootId = "root",
+            tmpDir = tempDir.newFolder("tmp-sf-${System.nanoTime()}"),
+            deviceName = "TestTab",
+            trigger = "file manual",
+            ruleFor = { p -> rules[p] ?: FileSyncRule() },
+        )
+        val singleSummary = singleEngine.syncSingleFile("a.pdf", state)
+        assertEquals(1, singleSummary.uploaded)
+        assertTrue(cloud.files.values.any { it.name == "a.pdf" })
+        assertFalse(cloud.files.values.any { it.name == "b.pdf" })
+        assertFalse(cloud.files.values.any { it.name == "c.pdf" })
+
+        // Full sync on metered network with trigger="app open" skips b.pdf (OFF) and c.pdf (wifiOnly + !syncOnAppOpen)
+        val meteredEngine = SyncEngine(
+            localStore = local,
+            storage = cloud,
+            remoteRootId = "root",
+            tmpDir = tempDir.newFolder("tmp-m-${System.nanoTime()}"),
+            deviceName = "TestTab",
+            trigger = "app open",
+            ruleFor = { p -> rules[p] ?: FileSyncRule() },
+            isMeteredNetwork = true,
+        )
+        meteredEngine.sync(state)
+        assertFalse(cloud.files.values.any { it.name == "b.pdf" })
+        assertFalse(cloud.files.values.any { it.name == "c.pdf" })
+    }
+
+    @Test
+    fun duplicateRemoteNamesPickNewestModifiedFile() {
+        val local = DirLocalStore(tempDir.newFolder("loc-dup"))
+        val cloud = FakeCloudStorage()
+        val state = SyncState(scope = SyncState.Scope("tree", "root"))
+
+        cloud.putRemote("root", "dup.pdf", "older-copy".toByteArray(), modified = 100L)
+        cloud.putRemote("root", "dup.pdf", "newest-copy".toByteArray(), modified = 500L)
+        cloud.putRemote("root", "dup.pdf", "middle-copy".toByteArray(), modified = 300L)
+
+        newEngine(local, cloud).sync(state)
+        assertEquals("newest-copy", local.fileFor("dup.pdf").readText())
     }
 
     @Test
@@ -360,8 +576,13 @@ class SyncEngineTest {
         assertTrue(LocalNoteStore.syncsFile(".xnote/color-names.json"))
         assertTrue(LocalNoteStore.syncsFile(".xnote/pins.json"))
         assertTrue(LocalNoteStore.syncsFile(".xnote/conflicts.json"))
+        assertTrue(LocalNoteStore.syncsFile(".xnote/sync-devices.json"))
         assertTrue(LocalNoteStore.syncsFile("sub/.xnote/colors.json"))
         assertTrue(LocalNoteStore.syncsFile(".xnote/templates/cornell.xtemplate"))
+
+        // Manual settings backup files must NEVER be auto-synced with notes
+        assertFalse(LocalNoteStore.syncsFile(".xnote/settings-backup.zip"))
+        assertFalse(LocalNoteStore.syncsFile(".xnote/settings-backup.meta.json"))
 
         // Templates are binary ZIPs, NEVER JSON sidecars
         assertFalse(LocalNoteStore.isSidecarJson(".xnote/templates/cornell.xtemplate"))
