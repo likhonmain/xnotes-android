@@ -131,6 +131,9 @@ import com.xnotes.core.template.TemplateKind
 import com.xnotes.platform.TemplateLibrary
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.ColorMath
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LiquidGlassPopoverCard
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.flow.first
@@ -800,7 +803,7 @@ internal fun NewNoteScreen(
                     if (fieldBounds.values.none { it.contains(down.position) }) focusManager.clearFocus()
                 }
             }.windowInsetsPadding(WindowInsets.systemBars),
-            color = panel.sheet,
+            color = LocalAppleTokens.current.canvasBg,
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val screenH = maxHeight
@@ -948,40 +951,39 @@ internal fun NewNoteScreen(
                 if (wide && customOpen) {
                     BackHandler { customOpen = false }
                     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { customOpen = false } })
-                    val shape = MaterialTheme.shapes.large
                     ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
-                        Column(
-                            Modifier
+                        LiquidGlassPopoverCard(
+                            modifier = Modifier
                                 .padding(start = GUTTER + NOTE_W + GUTTER, top = TOP_BAR)
                                 .width(PANEL_WIDTH + 24.dp)
                                 .heightIn(max = screenH - TOP_BAR - 16.dp)
-                                .shadow(6.dp, shape)
-                                .background(panel.sheet, shape)
-                                .border(1.dp, border, shape)
-                                .clip(shape)
-                                .pointerInput(Unit) { detectTapGestures { } }
-                                .verticalScroll(rememberScrollState())
-                                .padding(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) { CustomizeContent() }
+                                .pointerInput(Unit) { detectTapGestures { } },
+                        ) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) { CustomizeContent() }
+                        }
                     }
                 }
-                // On a narrow screen it rises from the bottom only as far as the sheets, which stay in view above it.
+                // On a narrow screen it rises as an interactive swipe-down frosted Liquid Glass sheet.
                 if (!wide && customOpen) {
-                    ModalBottomSheet(
-                        onDismissRequest = { customOpen = false },
-                        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                        shape = MaterialTheme.shapes.large.copy(bottomStart = CornerSize(0), bottomEnd = CornerSize(0)),
-                        containerColor = panel.sheet,
-                        dragHandle = { BottomSheetDefaults.DragHandle(color = dim.copy(alpha = 0.4f)) },
+                    FrostedModalSheet(
+                        title = faceTitle,
+                        onDismiss = { customOpen = false },
+                        maxWidth = 520.dp,
+                        scrollable = false,
                     ) {
                         ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = screenH * 0.6f)
+                                    .heightIn(max = screenH * 0.62f)
                                     .verticalScroll(rememberScrollState())
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
+                                    .padding(bottom = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) { CustomizeContent() }
                         }

@@ -1772,7 +1772,7 @@ class Editor(
         withPdfSelectionText { text ->
             val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                 as? android.content.ClipboardManager ?: return@withPdfSelectionText
-            runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText("xnotes text", text)) }
+            runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText("BrokenNote text", text)) }
         }
         pdfText.clear()
     }
@@ -1950,7 +1950,7 @@ class Editor(
     fun copyMarkdownSource(markdown: String) {
         val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             ?: return
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("xnotes markdown", markdown))
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("BrokenNote markdown", markdown))
         say(appContext.getString(R.string.markdown_copied))
     }
 
@@ -12315,7 +12315,7 @@ class Editor(
         if (md.isEmpty()) return
         val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
             as? android.content.ClipboardManager ?: return
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("xnotes markdown", md))
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("BrokenNote markdown", md))
         say(appContext.getString(R.string.markdown_copied))
     }
 
@@ -12331,7 +12331,7 @@ class Editor(
         val text = CellIndex(flow.paragraphs).textOf(flow.paragraphs, sel)
         val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
             as? android.content.ClipboardManager ?: return
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("xnotes text", text))
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("BrokenNote text", text))
         if (cut) flowText.replaceExternal(sel, "")
     }
 

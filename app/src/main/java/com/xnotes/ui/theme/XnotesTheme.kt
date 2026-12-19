@@ -2,6 +2,7 @@ package com.xnotes.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -9,6 +10,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.xnotes.R
 import com.xnotes.core.model.Rgba
 import com.xnotes.settings.CornerStyle
 
@@ -17,20 +24,53 @@ fun Rgba.toComposeColor(): Color = Color(r, g, b, a)
 
 val LocalPalette = staticCompositionLocalOf { Palette.DEFAULT }
 
+/** Bundled Clean Sans (Inter static weights) — zero proprietary Apple font trademarks. */
+val CleanSansFontFamily = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+)
+
+/** Apple Dynamic Type scale mapped onto Clean Sans (Inter) with crisp negative display tracking. */
+val BrokenNoteTypography = Typography(
+    displayLarge = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 41.sp, letterSpacing = (-0.7).sp),
+    displayMedium = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.5).sp),
+    headlineLarge = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.45).sp),
+    headlineMedium = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.35).sp),
+    headlineSmall = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 25.sp, letterSpacing = (-0.25).sp),
+    titleLarge = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 24.sp, letterSpacing = (-0.2).sp),
+    titleMedium = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = (-0.1).sp),
+    titleSmall = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp),
+    bodyLarge = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 22.sp),
+    bodyMedium = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Normal, fontSize = 14.5.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp),
+    labelMedium = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, lineHeight = 16.sp),
+    labelSmall = TextStyle(fontFamily = CleanSansFontFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.2.sp),
+)
+
 @Composable
 fun XnotesTheme(palette: Palette, corners: CornerStyle = CornerStyle.ROUNDED, content: @Composable () -> Unit) {
     val shapes = remember(corners) { uiShapes(corners) }
-    CompositionLocalProvider(LocalPalette provides palette) {
-        MaterialTheme(colorScheme = palette.composeColorScheme(), shapes = shapes, content = content)
+    val reduceMotion = rememberReduceMotion()
+    val appleTokens = remember(palette, reduceMotion) { AppleGlassTokens.from(palette, reduceMotion) }
+    CompositionLocalProvider(
+        LocalPalette provides palette,
+        LocalAppleTokens provides appleTokens,
+    ) {
+        MaterialTheme(
+            colorScheme = palette.composeColorScheme(),
+            shapes = shapes,
+            typography = BrokenNoteTypography,
+            content = content,
+        )
     }
 }
 
 internal fun Palette.composeColorScheme(): ColorScheme {
     val palette = this
     val accent = palette.accent.toComposeColor()
-    // The surfaceContainer* roles must come from the palette too: components read them
-    // directly (menus draw surfaceContainer), and the darkColorScheme()/lightColorScheme()
-    // baselines are purple-seeded constants that ignore the palette entirely.
     val scheme = if (palette.isDark) {
         darkColorScheme(
             primary = accent,
@@ -89,8 +129,6 @@ internal fun Palette.composeColorScheme(): ColorScheme {
         onError = m.onError.toComposeColor(),
         errorContainer = m.errorContainer.toComposeColor(),
         onErrorContainer = m.onErrorContainer.toComposeColor(),
-        // The scheme's own outline, not palette.border: Material draws switch thumbs and
-        // unfocused text-field borders with it, and the muted hairline makes them invisible.
         outline = m.outline.toComposeColor(),
         outlineVariant = m.outlineVariant.toComposeColor(),
         scrim = m.scrim.toComposeColor(),

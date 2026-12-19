@@ -70,7 +70,10 @@ import com.xnotes.core.template.Template
 import com.xnotes.settings.Preferences
 import com.xnotes.settings.SwatchRole
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.abs
 import kotlin.math.max
@@ -1078,24 +1081,25 @@ private fun LimitsPage(editor: Editor, onBack: () -> Unit) {
 @Composable
 private fun LimitRow(label: String, enabled: Boolean, value: Int, onToggle: (Boolean) -> Unit, onValue: (Int) -> Unit) {
     val palette = LocalPalette.current
-    val color = (if (enabled) palette.text else palette.textDim).toComposeColor()
-    val tint = (if (enabled) palette.text else palette.disabled).toComposeColor()
-    val shape = MaterialTheme.shapes.small
+    val tokens = LocalAppleTokens.current
+    val color = if (enabled) tokens.textPrimary else tokens.textSecondary
+    val tint = if (enabled) tokens.textPrimary else palette.disabled.toComposeColor()
+    val shape = RoundedCornerShape(10.dp)
     Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = color, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(label, color = color, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
         Row(
-            Modifier.height(36.dp).clip(shape).background(palette.bg.toComposeColor()).border(1.dp, palette.border.toComposeColor(), shape),
+            Modifier.height(36.dp).clip(shape).background(tokens.glassInnerTile).border(1.dp, tokens.glassInnerRim, shape),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.width(36.dp).fillMaxHeight().clickable(enabled = enabled, role = Role.Button) { onValue(value - 10) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.width(36.dp).fillMaxHeight().applePressClickable(enabled = enabled, role = Role.Button) { onValue(value - 10) }, contentAlignment = Alignment.Center) {
                 Icon(XnotesIcons.minus, null, tint = tint, modifier = Modifier.size(16.dp))
             }
-            Text("$value%", color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.width(60.dp))
-            Box(Modifier.width(36.dp).fillMaxHeight().clickable(enabled = enabled, role = Role.Button) { onValue(value + 10) }, contentAlignment = Alignment.Center) {
+            Text("$value%", color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.width(60.dp))
+            Box(Modifier.width(36.dp).fillMaxHeight().applePressClickable(enabled = enabled, role = Role.Button) { onValue(value + 10) }, contentAlignment = Alignment.Center) {
                 Icon(XnotesIcons.plus, null, tint = tint, modifier = Modifier.size(16.dp))
             }
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = enabled, onCheckedChange = onToggle)
+        AppleSwitch(checked = enabled, onCheckedChange = onToggle)
     }
 }

@@ -468,9 +468,9 @@ class SettingsTest {
     @Test fun materialDefaultsUseSystemWithFirstPresetsReady() {
         val defaults = Preferences.fromJson(JSONObject())
         assertEquals(MaterialColourMode.SYSTEM, defaults.materialMode)
-        assertEquals(Rgba(244, 67, 54), defaults.materialSingleSeed)
-        assertEquals(Rgba(255, 107, 154), defaults.materialDualSeed)
-        assertEquals(Rgba(122, 92, 255), defaults.materialSurfaceSeed)
+        assertEquals(Rgba(0, 110, 230), defaults.materialSingleSeed)
+        assertEquals(Rgba(0, 110, 230), defaults.materialDualSeed)
+        assertEquals(Rgba(142, 148, 160), defaults.materialSurfaceSeed)
         for (key in listOf("material_mode", "material_seed", "material_single_seed", "material_dual_seed", "material_surface_seed")) {
             assertFalse(defaults.toJson().has(key))
         }

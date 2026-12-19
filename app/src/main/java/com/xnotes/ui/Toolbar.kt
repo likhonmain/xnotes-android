@@ -75,6 +75,9 @@ import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.custom.tabs.TabIcons
 import com.xnotes.platform.ImageDecoder
 import com.xnotes.ui.icons.XnotesIcons
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.PI
@@ -424,7 +427,7 @@ internal fun Modifier.toolGlide(glide: ToolGlide, armed: Any?): Modifier {
     // Where the circle sits across the bar, kept from the last tool so a fade out stays put.
     val across = remember { floatArrayOf(0f) }
     if (target != null) across[0] = if (bar.vertical) target.x else target.y
-    val fill = LocalPalette.current.selectionBackground.toComposeColor()
+    val fill = LocalAppleTokens.current.accentSoft
     return onPlaced { glide.row = it }.drawBehind {
         if (motion.visible == 0f) return@drawBehind
         val s = motion.stretch
@@ -465,27 +468,34 @@ internal fun ToolbarIcon(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val haptics = LocalHapticFeedback.current
     val bar = LocalBar.current
     val glide = if (glideKey != null) LocalToolGlide.current else null
     val tint by animateColorAsState(
         when {
             !enabled -> palette.disabled.toComposeColor()
-            active -> palette.selectionForeground.toComposeColor()
-            else -> palette.textDim.toComposeColor()
+            active -> tokens.accentText
+            else -> tokens.textPrimary.copy(alpha = 0.78f)
         },
-        // A gliding circle takes a moment to arrive, so the icon turns with it rather than ahead of it.
         tween(if (glide != null) GLIDE_TINT_MS else SELECT_FADE_MS), label = "toolTint",
     )
     val fill by animateFloatAsState(if (active && glide == null) 1f else 0f, tween(SELECT_FADE_MS), label = "toolFill")
     if (glide != null) DisposableEffect(glide, glideKey) { onDispose { glide.centers.remove(glideKey) } }
-    val circle = palette.selectionBackground.toComposeColor()
-    // No ripple: the circle is the feedback, and a white flash over it reads as a glitch.
+    val circle = tokens.accentSoft
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) 0.85f else 1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium), label = "toolPress")
+    val press by animateFloatAsState(
+        targetValue = if (pressed && !tokens.reduceMotion) 0.88f else if (active && !tokens.reduceMotion) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 540f),
+        label = "toolPress",
+    )
     Tooltip(contentDescription, hint = hint, shortcut = shortcut) {
         Box(
-            Modifier.size(bar.button).clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+            Modifier.size(bar.button).clickable(interaction, indication = null, enabled = enabled, role = Role.Button) {
+                runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                onClick()
+            },
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -538,10 +548,18 @@ internal fun Swatch(
     val discBorder = SwatchContrast.discBorderColor(swatchRgba, surface).toComposeColor()
     val glowAlpha = SwatchContrast.outerGlowAlpha(surface)
     val centerDot = SwatchContrast.centerIndicatorColor(swatchRgba).toComposeColor()
+    val swatchInteraction = remember { MutableInteractionSource() }
+    val swatchPressed by swatchInteraction.collectIsPressedAsState()
+    val swatchScale by animateFloatAsState(
+        targetValue = if (swatchPressed) 0.86f else if (active) 1.07f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 540f),
+        label = "swatchScale",
+    )
     Box(
         modifier = Modifier
             .then(if (bar.vertical) Modifier.padding(vertical = 3.dp) else Modifier.padding(horizontal = 3.dp))
             .size(bar.swatch)
+            .graphicsLayer { scaleX = swatchScale; scaleY = swatchScale }
             .then(if (drag != null && ink != null) Modifier.colorDragSource(drag, ink, bar.vertical) else Modifier)
             .then(
                 if (active) {
@@ -556,7 +574,7 @@ internal fun Swatch(
             .clip(CircleShape)
             .background(color)
             .border(1.dp, discBorder, CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = swatchInteraction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         if (active) {

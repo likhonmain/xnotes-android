@@ -98,8 +98,10 @@ import com.xnotes.ui.MenuItem
 import com.xnotes.ui.Tooltip
 import com.xnotes.ui.panelColors
 import com.xnotes.ui.theme.ColorMath
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.Palette
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
@@ -378,9 +380,10 @@ fun TabBar(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val density = LocalDensity.current
-    val stripBg = palette.panel.toComposeColor()
-    val hairline = palette.border.toComposeColor().copy(alpha = 0.72f)
+    val stripBrush = Brush.verticalGradient(listOf(tokens.glassStrongTop, tokens.glassStrongBot))
+    val hairline = tokens.separator
     val slots = remember(tabs, sameDocument) { TabManager.displayEntriesMatching(tabs, sameDocument) }
     val activeSlotIndex = remember(slots, activeUri, sameDocument) {
         if (activeUri == null) -1
@@ -451,7 +454,7 @@ fun TabBar(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(stripBg),
+            .background(stripBrush),
     ) {
         Row(
             modifier = Modifier
@@ -732,7 +735,7 @@ fun TabBar(
                                                             Modifier
                                                                 .shadow(8.dp, MaterialTheme.shapes.small)
                                                                 .clip(MaterialTheme.shapes.small)
-                                                                .background(stripBg)
+                                                                .background(LocalAppleTokens.current.glassStrongTop)
                                                         } else {
                                                             Modifier
                                                         },
@@ -941,15 +944,13 @@ private fun DragOutsideGhostPopup(
         popupPositionProvider = positionProvider,
         properties = DRAG_GHOST_POPUP_PROPS,
     ) {
-        val shape = RoundedCornerShape(12.dp)
+        val shape = RoundedCornerShape(16.dp)
         Row(
             modifier = Modifier
-                .widthIn(min = 132.dp, max = 230.dp)
-                .shadow(10.dp, shape)
-                .clip(shape)
-                .background(palette.menuBg.toComposeColor().copy(alpha = 0.92f))
+                .widthIn(min = 136.dp, max = 236.dp)
+                .liquidGlassSurface(shape = shape, elevation = 14.dp, strong = true)
                 .border(1.5.dp, accent, shape)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 13.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

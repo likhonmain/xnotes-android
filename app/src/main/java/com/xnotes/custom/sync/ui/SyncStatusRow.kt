@@ -47,7 +47,12 @@ import com.xnotes.custom.sync.SyncCoordinator
 import com.xnotes.custom.sync.SyncDirection
 import com.xnotes.custom.sync.SyncManager
 import com.xnotes.custom.sync.SyncTimeFormat
+import com.xnotes.ui.theme.AppleProminentButton
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 
 /**
@@ -61,8 +66,9 @@ fun SyncStatusRow(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val context = LocalContext.current
-    val warningColor = if (palette.isDark) Color(0xFFFFB74D) else Color(0xFFB45309)
+    val warningColor = tokens.amber
 
     val config by remember(context) { SyncConfigStore.observe(context) }.collectAsState()
     val status by SyncManager.status.collectAsState()
@@ -81,16 +87,16 @@ fun SyncStatusRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .then(if (selected) Modifier.background(palette.selectionBackground.toComposeColor()) else Modifier)
-                .clickable { onOpenSyncSettings() }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .clip(RoundedCornerShape(14.dp))
+                .then(if (selected) Modifier.background(tokens.accentSoft) else Modifier)
+                .applePressClickable(pressedScale = 0.97f, haptic = true) { onOpenSyncSettings() }
+                .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (status.running) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
-                    color = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(),
+                    color = tokens.accentText,
                     strokeWidth = 2.dp,
                 )
             } else {
@@ -102,10 +108,10 @@ fun SyncStatusRow(
                     },
                     contentDescription = null,
                     tint = when {
-                        selected -> palette.selectionForeground.toComposeColor()
-                        !configured -> palette.textDim.toComposeColor()
-                        status.lastError != null -> palette.danger.toComposeColor()
-                        else -> palette.accent.toComposeColor()
+                        selected -> tokens.accentText
+                        !configured -> tokens.textSecondary
+                        status.lastError != null -> tokens.red
+                        else -> tokens.accent
                     },
                     modifier = Modifier.size(18.dp),
                 )
@@ -114,9 +120,9 @@ fun SyncStatusRow(
             Column(Modifier.weight(1f)) {
                 Text(
                     text = if (configured && service != null) service.displayName else stringResource(R.string.sync_section_title),
-                    color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    color = if (selected) tokens.accentText else tokens.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -134,7 +140,7 @@ fun SyncStatusRow(
                 }
                 Text(
                     text = subtitle,
-                    color = if (!lastError.isNullOrEmpty() && !status.running) palette.danger.toComposeColor() else palette.textDim.toComposeColor(),
+                    color = if (!lastError.isNullOrEmpty() && !status.running) tokens.red else tokens.textSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -212,8 +218,9 @@ fun SyncRailButton(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val context = LocalContext.current
-    val warningColor = if (palette.isDark) Color(0xFFFFB74D) else Color(0xFFB45309)
+    val warningColor = tokens.amber
 
     val config by remember(context) { SyncConfigStore.observe(context) }.collectAsState()
     val status by SyncManager.status.collectAsState()
@@ -225,10 +232,10 @@ fun SyncRailButton(
     Box(modifier = modifier.size(width = 56.dp, height = 40.dp), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
-                .size(width = 56.dp, height = 32.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
-                .clickable {
+                .size(width = 52.dp, height = 34.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (selected) tokens.accentSoft else Color.Transparent)
+                .applePressClickable(haptic = true) {
                     if (status.conflicts.isNotEmpty() && selected) showConflicts = true
                     else onOpenSyncSettings()
                 },
@@ -237,7 +244,7 @@ fun SyncRailButton(
             if (status.running) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
-                    color = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(),
+                    color = tokens.accentText,
                     strokeWidth = 2.dp,
                 )
             } else {
@@ -245,10 +252,10 @@ fun SyncRailButton(
                     imageVector = if (configured) SyncIcons.cloudSync else SyncIcons.cloudOff,
                     contentDescription = stringResource(R.string.sync_section_title),
                     tint = when {
-                        selected -> palette.selectionForeground.toComposeColor()
-                        status.lastError != null -> palette.danger.toComposeColor()
-                        configured -> palette.accent.toComposeColor()
-                        else -> palette.textDim.toComposeColor()
+                        selected -> tokens.accentText
+                        status.lastError != null -> tokens.red
+                        configured -> tokens.accent
+                        else -> tokens.textSecondary
                     },
                     modifier = Modifier.size(20.dp),
                 )
@@ -286,59 +293,56 @@ fun SyncRailButton(
     }
 }
 
-/** Modal dialog listing sync conflicts from recent runs with a shortcut to the full Sync Log. */
+/** Frosted Liquid Glass sheet listing sync conflicts from recent runs with a shortcut to the full Sync Log. */
 @Composable
 fun SyncConflictDialog(
     conflicts: List<String>,
     onDismiss: () -> Unit,
     onViewLog: (() -> Unit)? = null,
 ) {
-    val palette = LocalPalette.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    SyncIcons.warning,
-                    contentDescription = null,
-                    tint = if (palette.isDark) Color(0xFFFFB74D) else Color(0xFFB45309),
-                    modifier = Modifier.size(20.dp),
+    val tokens = LocalAppleTokens.current
+    FrostedModalSheet(
+        title = stringResource(R.string.sync_conflict_title),
+        onDismiss = onDismiss,
+        maxWidth = 460.dp,
+    ) { dismissAnimated ->
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            conflicts.take(6).forEach { line ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tokens.glassInnerTile)
+                        .border(0.8.dp, tokens.glassInnerRim, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(SyncIcons.warning, null, tint = tokens.amber, modifier = Modifier.size(16.dp))
+                    Text(line, color = tokens.textPrimary, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+            }
+            if (conflicts.size > 6) {
+                Text(
+                    stringResource(R.string.sync_conflicts_more, conflicts.size - 6),
+                    color = tokens.textSecondary,
+                    fontSize = 12.5.sp,
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.sync_conflict_title), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                conflicts.take(6).forEach { line ->
-                    Text("• $line", color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-                }
-                if (conflicts.size > 6) {
-                    Text(
-                        stringResource(R.string.sync_conflicts_more, conflicts.size - 6),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 12.sp,
-                    )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                AppleTintedButton(stringResource(R.string.sync_close), onClick = dismissAnimated)
+                if (onViewLog != null) {
+                    AppleProminentButton(stringResource(R.string.sync_see_log), onClick = onViewLog)
+                } else {
+                    AppleProminentButton(stringResource(R.string.sync_done), onClick = dismissAnimated)
                 }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.sync_close))
-            }
-        },
-        confirmButton = {
-            if (onViewLog != null) {
-                Button(onClick = onViewLog) {
-                    Text(stringResource(R.string.sync_see_log))
-                }
-            } else {
-                Button(onClick = onDismiss) {
-                    Text(stringResource(R.string.sync_done))
-                }
-            }
-        },
-    )
+        }
+    }
 }
 
 /** Explains why a specific conflict-copy file was preserved on disk. */
@@ -348,33 +352,32 @@ fun SyncConflictCopyDialog(
     record: SyncConflict.Record?,
     onDismiss: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(R.string.sync_conflict_copy_title), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val tokens = LocalAppleTokens.current
+    FrostedModalSheet(
+        title = stringResource(R.string.sync_conflict_copy_title),
+        subtitle = copyName,
+        onDismiss = onDismiss,
+        maxWidth = 460.dp,
+    ) { dismissAnimated ->
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                SyncConflict.explain(copyName, record),
+                color = tokens.textPrimary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+            record?.let { r ->
+                val at = SyncTimeFormat.formatDateTime12h(r.at)
                 Text(
-                    SyncConflict.explain(copyName, record),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 13.sp,
+                    stringResource(R.string.sync_found_by, r.device, at),
+                    color = tokens.textSecondary,
+                    fontSize = 12.5.sp,
                 )
-                record?.let { r ->
-                    val at = SyncTimeFormat.formatDateTime12h(r.at)
-                    Text(
-                        stringResource(R.string.sync_found_by, r.device, at),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 12.sp,
-                    )
-                }
             }
-        },
-        confirmButton = {
-            Button(onClick = onDismiss) {
-                Text(stringResource(R.string.sync_close))
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                AppleProminentButton(stringResource(R.string.sync_close), onClick = dismissAnimated)
             }
-        },
-    )
+        }
+    }
 }

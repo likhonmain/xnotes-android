@@ -7,13 +7,17 @@ import android.view.View
 import android.view.ViewConfiguration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,7 +80,10 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.xnotes.R
 import com.xnotes.custom.ui.GoToPageDialog
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -233,12 +241,13 @@ private fun FloatingCardPopup(
     onDockToSplit: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val density = LocalDensity.current
     val rect = controller.rect
     val widthDp = with(density) { rect.widthPx.coerceAtLeast(1f).toDp() }
     val heightDp = with(density) { rect.heightPx.coerceAtLeast(1f).toDp() }
-    val cardShape = RoundedCornerShape(14.dp)
-    val accent = palette.accent.toComposeColor()
+    val cardShape = RoundedCornerShape(20.dp)
+    val accent = tokens.accent
 
     var activeInteractionCount by remember { mutableIntStateOf(0) }
     val activeInteraction = activeInteractionCount > 0
@@ -256,12 +265,12 @@ private fun FloatingCardPopup(
         Box(
             modifier = Modifier
                 .size(width = widthDp, height = heightDp)
-                .shadow(10.dp, cardShape)
+                .shadow(18.dp, cardShape, ambientColor = Color(0x28000000), spotColor = Color(0x36000000))
                 .clip(cardShape)
-                .background(palette.menuBg.toComposeColor())
+                .background(tokens.cardBg)
                 .border(
-                    width = if (activeInteraction) 1.5.dp else 1.dp,
-                    color = if (activeInteraction) accent else palette.border.toComposeColor(),
+                    width = if (activeInteraction) 1.75.dp else 1.dp,
+                    color = if (activeInteraction) accent else tokens.separator,
                     shape = cardShape,
                 ),
         ) {
@@ -468,6 +477,7 @@ private fun FloatingCardHeader(
     onDockToSplit: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val dragDesc = stringResource(R.string.floating_drag_handle)
     val shownTitle = controller.title.ifBlank { stringResource(R.string.floating_untitled) }
     val paged = controller.session as? FloatingDocumentSession.Paged
@@ -480,8 +490,8 @@ private fun FloatingCardHeader(
         modifier = Modifier
             .fillMaxWidth()
             .height(HEADER_HEIGHT_DP.dp)
-            .background(palette.panel.toComposeColor())
-            .padding(start = 6.dp, end = 4.dp),
+            .background(Brush.verticalGradient(listOf(tokens.glassStrongTop, tokens.glassStrongBot)))
+            .padding(start = 8.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Drag-to-move region: grip dots + truncated title backed by native raw-screen drag handle.
@@ -622,9 +632,10 @@ private fun MinimizedFloatingPillPopup(
     viewportH: Float,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val density = LocalDensity.current
-    val pillShape = RoundedCornerShape(21.dp)
-    val accent = palette.accent.toComposeColor()
+    val pillShape = CircleShape
+    val accent = tokens.accent
     val shownTitle = controller.title.ifBlank { stringResource(R.string.floating_untitled) }
 
     var pillW by remember { mutableFloatStateOf(with(density) { 210.dp.toPx() }) }
@@ -655,21 +666,15 @@ private fun MinimizedFloatingPillPopup(
     ) {
         Row(
             modifier = Modifier
-                .widthIn(min = 168.dp, max = 264.dp)
-                .height(42.dp)
+                .widthIn(min = 168.dp, max = 268.dp)
+                .height(44.dp)
                 .onSizeChanged { s ->
                     if (s.width > 0) pillW = s.width.toFloat()
                     if (s.height > 0) pillH = s.height.toFloat()
                 }
-                .shadow(8.dp, pillShape)
-                .clip(pillShape)
-                .background(palette.menuBg.toComposeColor())
-                .border(
-                    width = if (dragging) 1.5.dp else 1.dp,
-                    color = if (dragging) accent else palette.border.toComposeColor(),
-                    shape = pillShape,
-                )
-                .padding(start = 10.dp, end = 6.dp),
+                .liquidGlassSurface(shape = pillShape, elevation = 14.dp, strong = true)
+                .then(if (dragging) Modifier.border(1.5.dp, accent, pillShape) else Modifier)
+                .padding(start = 12.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Drag or tap the title portion of the pill to move or restore the floating card.
@@ -801,23 +806,19 @@ private fun FullscreenFloatingPopup(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Subtle tap-to-reveal top-right HUD pill with ONLY Restore Floating + Close.
+            // Subtle tap-to-reveal top-right Liquid Glass HUD pill with ONLY Restore Floating + Close.
             AnimatedVisibility(
                 visible = hudVisible,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(220)),
+                enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.82f, stiffness = 460f), initialScale = 0.92f),
+                exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.94f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 12.dp, end = 12.dp),
             ) {
-                val pillShape = RoundedCornerShape(20.dp)
                 Row(
                     modifier = Modifier
-                        .shadow(6.dp, pillShape)
-                        .clip(pillShape)
-                        .background(palette.menuBg.toComposeColor().copy(alpha = 0.86f))
-                        .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.85f), pillShape)
+                        .liquidGlassSurface(shape = CircleShape, elevation = 12.dp, strong = true)
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -847,13 +848,13 @@ private fun FullscreenFloatingPopup(
                 }
             }
 
-            // Subtle bottom-left page indicator (only when multi-page), auto-hiding with the HUD.
+            // Subtle bottom-left Liquid Glass page indicator (only when multi-page), auto-hiding with the HUD.
             val paged = controller.session as? FloatingDocumentSession.Paged
             val showPagePill = paged != null && controller.pageCount > 1
             AnimatedVisibility(
                 visible = hudVisible && showPagePill,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(220)),
+                enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.82f, stiffness = 460f), initialScale = 0.92f),
+                exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.94f),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
@@ -861,14 +862,10 @@ private fun FullscreenFloatingPopup(
             ) {
                 if (paged != null) {
                     val currentPage = (controller.pageIndex + 1).coerceIn(1, controller.pageCount)
-                    val pillShape = RoundedCornerShape(18.dp)
                     Row(
                         modifier = Modifier
-                            .shadow(5.dp, pillShape)
-                            .clip(pillShape)
-                            .background(palette.menuBg.toComposeColor().copy(alpha = 0.84f))
-                            .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.85f), pillShape)
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .liquidGlassSurface(shape = CircleShape, elevation = 10.dp, strong = true)
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val canPrev = controller.pageIndex > 0
@@ -932,13 +929,14 @@ private fun HeaderSmallIconButton(
     sizeDp: Int = 28,
     iconSizeDp: Int = 16,
 ) {
-    val shape = RoundedCornerShape(7.dp)
+    val shape = CircleShape
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(shape)
-            .clickable(
+            .applePressClickable(
                 enabled = enabled,
+                pressedScale = 0.88f,
                 role = Role.Button,
                 onClick = onClick,
             )

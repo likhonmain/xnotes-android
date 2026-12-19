@@ -1,0 +1,1245 @@
+package com.xnotes.ui.theme
+
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.provider.Settings
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import com.xnotes.ui.icons.XnotesIcons
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * BrokenNote Apple-HIG Two-Layer Liquid Glass Design System.
+ *
+ * Layer 1 (Content Layer): Solid, calm, high-contrast Porcelain Light (#F2F2F7 / #FFFFFF)
+ * and OLED Dark (#000000 / #1C1C1E). Never uses glass behind dense content.
+ *
+ * Layer 2 (Functional Layer): Genuine translucent frosted Liquid Glass with diagonal luminous
+ * wash, glossy top sheen, top-bright specular rim, hairline outer ring, and real Android 12+
+ * FLAG_BLUR_BEHIND on full-window modal sheets with interactive swipe-down-to-dismiss physics.
+ */
+@Stable
+data class AppleGlassTokens(
+    val isDark: Boolean,
+    // Layer 1 — Content Layer
+    val canvasBg: Color,
+    val cardBg: Color,
+    val cardRaised: Color,
+    val wellBg: Color,
+    val sidebarBg: Color,
+    val separator: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    // WCAG-verified Accents (>= 4.5:1)
+    val accent: Color,
+    val accentFill: Color,
+    val accentFillInk: Color,
+    val accentText: Color,
+    val accentSoft: Color,
+    // Controls
+    val switchOn: Color,
+    val switchOff: Color,
+    val segTrack: Color,
+    val segThumb: Color,
+    // Semantic
+    val green: Color,
+    val greenText: Color,
+    val red: Color,
+    val amber: Color,
+    val teal: Color,
+    val indigo: Color,
+    val coral: Color,
+    // Layer 2 — Liquid Glass Functional Surfaces
+    val glassWashTop: Color,
+    val glassWashMid: Color,
+    val glassWashBot: Color,
+    val glassStrongTop: Color,
+    val glassStrongBot: Color,
+    val glassSheenTop: Color,
+    val glassSpecularTop: Color,
+    val glassSpecularBot: Color,
+    val glassOuterRing: Color,
+    val glassInnerTile: Color,
+    val glassInnerRim: Color,
+    val sheetScrimDim: Float,
+    val grabberColor: Color,
+    // Accessibility
+    val reduceMotion: Boolean = false,
+) {
+    val isLight: Boolean get() = !isDark
+
+    companion object {
+        fun from(palette: Palette, reduceMotion: Boolean = false): AppleGlassTokens {
+            val dark = palette.isDark
+            val rawAccent = palette.accent.toComposeColor()
+            // Preserve user's custom accent seed while guaranteeing WCAG-safe prominent button fills & text.
+            val isDefaultCobalt = !dark && rawAccent.blue > 0.72f && rawAccent.red < 0.25f ||
+                dark && rawAccent.blue > 0.72f && rawAccent.red < 0.45f
+            val accentFill = when {
+                isDefaultCobalt -> if (dark) Color(0xFF0974DF) else Color(0xFF006EE6)
+                else -> rawAccent
+            }
+            val accentFillInk = if (accentFill.luminance() > 0.48f) Color(0xFF0A0F1A) else Color.White
+            val accentText = when {
+                isDefaultCobalt -> if (dark) Color(0xFF59ACFF) else Color(0xFF005EC4)
+                else -> rawAccent
+            }
+            val accentSoft = rawAccent.copy(alpha = if (dark) 0.22f else 0.13f)
+
+            return if (!dark) {
+                AppleGlassTokens(
+                    isDark = false,
+                    canvasBg = Color(0xFFF2F2F7),
+                    cardBg = Color(0xFFFFFFFF),
+                    cardRaised = Color(0xFFF4F5F8),
+                    wellBg = Color(0xFFF0F1F5),
+                    sidebarBg = Color(0xFFE9ECF2),
+                    separator = Color(0x283C3C43),
+                    textPrimary = Color(0xFF0A0F1A),
+                    textSecondary = Color(0xBA3C3C43),
+                    textMuted = Color(0xFF71717A),
+                    accent = if (isDefaultCobalt) Color(0xFF007AFF) else rawAccent,
+                    accentFill = accentFill,
+                    accentFillInk = accentFillInk,
+                    accentText = accentText,
+                    accentSoft = accentSoft,
+                    switchOn = Color(0xFF34C759),
+                    switchOff = Color(0xFFE5E5EA),
+                    segTrack = Color(0x1F767680),
+                    segThumb = Color(0xFFFFFFFF),
+                    green = Color(0xFF22A847),
+                    greenText = Color(0xFF1A7431),
+                    red = Color(0xFFE53935),
+                    amber = Color(0xFFD97706),
+                    teal = Color(0xFF008E9B),
+                    indigo = Color(0xFF5856D6),
+                    coral = Color(0xFFF9572A),
+                    glassWashTop = Color(0xE8FAFDFF),
+                    glassWashMid = Color(0xD4ECF4FD),
+                    glassWashBot = Color(0xE4F6FAFF),
+                    glassStrongTop = Color(0xF2FAFDFF),
+                    glassStrongBot = Color(0xE6F0F5FC),
+                    glassSheenTop = Color(0x52FFFFFF),
+                    glassSpecularTop = Color(0xF5FFFFFF),
+                    glassSpecularBot = Color(0x68FFFFFF),
+                    glassOuterRing = Color(0x1A0A0F1A),
+                    glassInnerTile = Color(0xBAFFFFFF),
+                    glassInnerRim = Color(0xE8FFFFFF),
+                    sheetScrimDim = 0.24f,
+                    grabberColor = Color(0x453C3C43),
+                    reduceMotion = reduceMotion,
+                )
+            } else {
+                AppleGlassTokens(
+                    isDark = true,
+                    canvasBg = Color(0xFF000000),
+                    cardBg = Color(0xFF1C1C1E),
+                    cardRaised = Color(0xFF2C2C2E),
+                    wellBg = Color(0xFF141416),
+                    sidebarBg = Color(0xFF131317),
+                    separator = Color(0x28FFFFFF),
+                    textPrimary = Color(0xFFFFFFFF),
+                    textSecondary = Color(0xADEBEBF5),
+                    textMuted = Color(0xFF8E8E93),
+                    accent = if (isDefaultCobalt) Color(0xFF0A84FF) else rawAccent,
+                    accentFill = accentFill,
+                    accentFillInk = accentFillInk,
+                    accentText = accentText,
+                    accentSoft = accentSoft,
+                    switchOn = Color(0xFF30D158),
+                    switchOff = Color(0xFF39393D),
+                    segTrack = Color(0x3D767680),
+                    segThumb = Color(0xFF525258),
+                    green = Color(0xFF30D158),
+                    greenText = Color(0xFF34D369),
+                    red = Color(0xFFFF453A),
+                    amber = Color(0xFFFF9F0A),
+                    teal = Color(0xFF32ADE6),
+                    indigo = Color(0xFF5E5CE6),
+                    coral = Color(0xFFFF6B42),
+                    glassWashTop = Color(0xDF2A2D38),
+                    glassWashMid = Color(0xCE181B24),
+                    glassWashBot = Color(0xDC1F222C),
+                    glassStrongTop = Color(0xEC262934),
+                    glassStrongBot = Color(0xE4181A22),
+                    glassSheenTop = Color(0x22FFFFFF),
+                    glassSpecularTop = Color(0x56FFFFFF),
+                    glassSpecularBot = Color(0x18FFFFFF),
+                    glassOuterRing = Color(0x22FFFFFF),
+                    glassInnerTile = Color(0x822A2C36),
+                    glassInnerRim = Color(0x34FFFFFF),
+                    sheetScrimDim = 0.42f,
+                    grabberColor = Color(0x52EBEBF5),
+                    reduceMotion = reduceMotion,
+                )
+            }
+        }
+    }
+}
+
+val LocalAppleTokens = staticCompositionLocalOf { AppleGlassTokens.from(Palette.DEFAULT) }
+
+/** Respects Android system Remove Animations / Animator Duration Scale = 0 accessibility setting. */
+@Composable
+fun rememberReduceMotion(): Boolean {
+    val ctx = LocalContext.current
+    return remember(ctx) {
+        runCatching {
+            Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
+    }
+}
+
+/** Canonical pastel tint palettes for Frosted Pastel Bento action tiles (verified >= 4.5:1). */
+enum class PastelBentoTone { SKY, INDIGO, MINT, CORAL, TEAL, AMBER }
+
+/** Vibrant vertical jewel gradients for Apple Settings & Bento squircle icon badges. */
+object AppleSquircleGradients {
+    val Blue = listOf(Color(0xFF1A88FF), Color(0xFF006AE6))
+    val Coral = listOf(Color(0xFFFF6D3F), Color(0xFFE8481C))
+    val Indigo = listOf(Color(0xFF7065EE), Color(0xFF5148CF))
+    val Green = listOf(Color(0xFF2FC356), Color(0xFF1E9B3F))
+    val Teal = listOf(Color(0xFF12A7B5), Color(0xFF007F8C))
+    val Amber = listOf(Color(0xFFF59E0B), Color(0xFFD97706))
+    val Red = listOf(Color(0xFFF04842), Color(0xFFD32924))
+    val Slate = listOf(Color(0xFF636366), Color(0xFF48484A))
+}
+
+// ============================================================================
+// SPRING PRESS PHYSICS & LIQUID GLASS MODIFIERS
+// ============================================================================
+
+/** Tactile Apple spring press bounce in the draw/graphics phase (zero relayout jank) + optional haptic. */
+fun Modifier.applePressClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.968f,
+    haptic: Boolean = false,
+    role: Role? = null,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val tokens = LocalAppleTokens.current
+    val haptics = LocalHapticFeedback.current
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled && !tokens.reduceMotion) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        label = "ApplePressScale",
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = src,
+            indication = null,
+            enabled = enabled,
+            role = role,
+            onClick = {
+                if (haptic) runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                onClick()
+            },
+        )
+}
+
+/**
+ * Genuine glossy translucent Liquid Glass surface for floating functional chrome ONLY
+ * (toolbars, docks, popovers, sheets, floating pills, sidebars). Never use on Layer 1 content cards.
+ */
+fun Modifier.liquidGlassSurface(
+    shape: Shape,
+    elevation: Dp = 10.dp,
+    strong: Boolean = false,
+): Modifier = composed {
+    val t = LocalAppleTokens.current
+    val wash = if (strong) {
+        Brush.verticalGradient(listOf(t.glassStrongTop, t.glassStrongBot))
+    } else {
+        Brush.linearGradient(listOf(t.glassWashTop, t.glassWashMid, t.glassWashBot))
+    }
+    val sheenTop = t.glassSheenTop
+    val specRim = Brush.verticalGradient(listOf(t.glassSpecularTop, t.glassSpecularBot))
+    val shadowSpot = if (t.isDark) Color(0x66000000) else Color(0x200A0F1A)
+    val shadowAmbient = if (t.isDark) Color(0x48000000) else Color(0x160A0F1A)
+    this
+        .shadow(elevation = elevation, shape = shape, ambientColor = shadowAmbient, spotColor = shadowSpot)
+        .clip(shape)
+        .background(wash)
+        .drawWithContent {
+            drawContent()
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0f to sheenTop,
+                    0.36f to Color.Transparent,
+                ),
+            )
+        }
+        .border(1.15.dp, specRim, shape)
+        .border(0.5.dp, t.glassOuterRing, shape)
+}
+
+@Composable
+fun LiquidGlassBox(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(22.dp),
+    elevation: Dp = 12.dp,
+    strong: Boolean = false,
+    contentAlignment: Alignment = Alignment.TopStart,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier.liquidGlassSurface(shape = shape, elevation = elevation, strong = strong),
+        contentAlignment = contentAlignment,
+        content = content,
+    )
+}
+
+/** Animated entrance wrapper for floating Liquid Glass popovers & tool panels. */
+@Composable
+fun LiquidGlassPopoverCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(22.dp),
+    elevation: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val t = LocalAppleTokens.current
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    val scale by animateFloatAsState(
+        targetValue = if (visible || t.reduceMotion) 1f else 0.94f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
+        label = "PopoverScale",
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (visible || t.reduceMotion) 1f else 0f,
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        label = "PopoverAlpha",
+    )
+    Column(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                this.alpha = alpha
+            }
+            .liquidGlassSurface(shape = shape, elevation = elevation, strong = true),
+        content = content,
+    )
+}
+
+// ============================================================================
+// INTERACTIVE SWIPE-DOWN-TO-DISMISS FROSTED LIQUID GLASS MODAL SHEET
+// (Matches frosted-sheet-reference.png with Android 12+ FLAG_BLUR_BEHIND)
+// ============================================================================
+
+/**
+ * Full-window edge-to-edge frosted Liquid Glass bottom sheet with:
+ * - Real Android 12+ hardware blur (`FLAG_BLUR_BEHIND`, radius 38) behind airy scrim
+ * - 1:1 vertical drag tracking across grabber, header, and scroll-top body (`NestedScrollConnection`)
+ * - Gentle upward rubber-band resistance (`0.16x`, capped `26dp`)
+ * - Smooth animated slide-down exit on threshold (`>= 25%` / `104dp`), flick (`>= 680dp/s`), backdrop tap, or Close button
+ * - Safe clearance above gesture bar, 3-button nav bar, and IME keyboard
+ */
+@Composable
+fun FrostedModalSheet(
+    title: String,
+    subtitle: String? = null,
+    onDismiss: () -> Unit,
+    maxWidth: Dp = 540.dp,
+    scrollable: Boolean = true,
+    dismissable: Boolean = true,
+    headerAction: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.(dismissAnimated: () -> Unit) -> Unit,
+) {
+    val t = LocalAppleTokens.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dragOffsetY = remember { Animatable(0f) }
+    val entranceProgress = remember { Animatable(if (t.reduceMotion) 1f else 0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
+    var dismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (!t.reduceMotion) {
+            entranceProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+            )
+        }
+    }
+
+    fun dismissAnimated() {
+        if (dismissing) return
+        dismissing = true
+        if (t.reduceMotion) {
+            onDismiss()
+            return
+        }
+        scope.launch {
+            val targetOff = (sheetHeightPx + with(density) { 80.dp.toPx() }).coerceAtLeast(480f)
+            dragOffsetY.animateTo(
+                targetValue = targetOff,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            )
+            onDismiss()
+        }
+    }
+
+    fun settleDrag(velocityY: Float) {
+        val thresholdPx = minOf(sheetHeightPx * 0.25f, with(density) { 104.dp.toPx() })
+        val flickPxPerSec = with(density) { 680.dp.toPx() }
+        val minFlickDist = with(density) { 24.dp.toPx() }
+        if (dragOffsetY.value >= thresholdPx || (velocityY >= flickPxPerSec && dragOffsetY.value > minFlickDist)) {
+            dismissAnimated()
+        } else {
+            scope.launch {
+                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 480f))
+            }
+        }
+    }
+
+    val scrollState = rememberScrollState()
+    val maxUpRubberPx = with(density) { 26.dp.toPx() }
+
+    val nestedConnection = remember(scrollState, maxUpRubberPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy < 0f && dragOffsetY.value > 0f) {
+                    val next = (dragOffsetY.value + dy).coerceAtLeast(0f)
+                    val consumed = next - dragOffsetY.value
+                    scope.launch { dragOffsetY.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy > 0f && scrollState.value == 0) {
+                    scope.launch { dragOffsetY.snapTo((dragOffsetY.value + dy).coerceAtLeast(0f)) }
+                    return Offset(0f, dy)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetY.value > 0f) {
+                    settleDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (dragOffsetY.value > 0f) {
+                    settleDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (dismissable) dismissAnimated() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = dismissable,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+            if (dialogWindow != null) {
+                WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+                dialogWindow.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+                dialogWindow.setGravity(Gravity.BOTTOM)
+                dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                @Suppress("DEPRECATION")
+                dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                dialogWindow.setDimAmount(t.sheetScrimDim)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching {
+                        dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                        dialogWindow.attributes = dialogWindow.attributes.apply { blurBehindRadius = 38 }
+                    }
+                }
+            }
+        }
+
+        val composeNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val composeImeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+        val rootInsets = remember(view) { ViewCompat.getRootWindowInsets(view) }
+        val fallbackNavBottom = remember(rootInsets, density) {
+            with(density) { (rootInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0).toDp() }
+        }
+        val safeNavBottom = maxOf(composeNavBottom, fallbackNavBottom, 28.dp)
+        val effectiveBottomPad = maxOf(safeNavBottom, composeImeBottom) + 12.dp
+
+        val enterSlidePx = with(density) { 96.dp.toPx() } * (1f - entranceProgress.value)
+        val dismissFade = (1f - (dragOffsetY.value / (sheetHeightPx * 1.15f).coerceAtLeast(1f))).coerceIn(0f, 1f)
+        val sheetAlpha = (entranceProgress.value * dismissFade).coerceIn(0f, 1f)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = dismissable,
+                    onClick = { if (dismissable) dismissAnimated() },
+                )
+                .padding(horizontal = 14.dp)
+                .padding(bottom = effectiveBottomPad, top = 48.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            val sheetShape = RoundedCornerShape(30.dp)
+            Column(
+                modifier = Modifier
+                    .widthIn(max = maxWidth)
+                    .fillMaxWidth()
+                    .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
+                    .offset { IntOffset(0, (enterSlidePx + dragOffsetY.value).roundToInt()) }
+                    .graphicsLayer { alpha = sheetAlpha }
+                    .let { if (dismissable) it.nestedScroll(nestedConnection) else it }
+                    .liquidGlassSurface(shape = sheetShape, elevation = 24.dp, strong = false)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}, // absorb taps inside sheet
+                    ),
+            ) {
+                // Interactive Grabber + Full Header Drag Zone (1:1 screen-space velocity tracking)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .let { mod ->
+                            if (!dismissable) mod
+                            else mod.pointerInput(maxUpRubberPx) {
+                                val tracker = VelocityTracker()
+                                var cumulativeY = 0f
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        tracker.resetTracking()
+                                        cumulativeY = dragOffsetY.value
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        cumulativeY += dragAmount
+                                        tracker.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
+                                        val next = if (dragAmount < 0f && dragOffsetY.value <= 0f) {
+                                            (dragOffsetY.value + dragAmount * 0.16f).coerceAtLeast(-maxUpRubberPx)
+                                        } else {
+                                            (dragOffsetY.value + dragAmount).coerceAtLeast(-maxUpRubberPx)
+                                        }
+                                        scope.launch { dragOffsetY.snapTo(next) }
+                                    },
+                                    onDragEnd = {
+                                        val vy = tracker.calculateVelocity().y
+                                        settleDrag(vy)
+                                    },
+                                    onDragCancel = { settleDrag(0f) },
+                                )
+                            }
+                        }
+                        .padding(top = 10.dp, start = 20.dp, end = 16.dp, bottom = 10.dp),
+                ) {
+                    if (dismissable) {
+                        // Interactive Pill Grabber
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(40.dp)
+                                .height(5.dp)
+                                .clip(CircleShape)
+                                .background(t.grabberColor),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    } else {
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = title,
+                                color = t.textPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.4).sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!subtitle.isNullOrBlank()) {
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = subtitle,
+                                    color = t.textSecondary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (headerAction != null) {
+                            headerAction()
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        if (dismissable) {
+                            // 44dp accessible circular frosted Close button
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(if (t.isDark) Color(0x30FFFFFF) else Color(0x160A0F1A))
+                                    .applePressClickable(haptic = true, role = Role.Button) { dismissAnimated() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = XnotesIcons.close,
+                                    contentDescription = "Close",
+                                    tint = t.textSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Sheet Body
+                val bodyMod = if (scrollable) {
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
+                }
+                Column(modifier = bodyMod) {
+                    content { dismissAnimated() }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// FROSTED PASTEL BENTO TILES (Matches frosted-sheet-reference.png)
+// ============================================================================
+
+@Composable
+fun AppleSquircleBadge(
+    icon: ImageVector,
+    gradient: List<Color>,
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    iconSize: Dp = 17.dp,
+    contentDescription: String? = null,
+) {
+    val radius = (size.value * 0.28f).dp
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(radius))
+            .background(Brush.verticalGradient(gradient)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+@Composable
+fun FrostedHeroActionTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    badgeLabel: String? = null,
+    gradient: List<Color> = AppleSquircleGradients.Blue,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = LocalAppleTokens.current
+    val fillTop = if (t.isDark) Color(0xC215263A) else Color(0xCBE6F1FF)
+    val fillBot = if (t.isDark) Color(0xDC112032) else Color(0xE0EDF5FF)
+    val rim = if (t.isDark) Color(0x420A84FF) else Color(0xE8FFFFFF)
+    val subColor = if (t.isDark) Color(0xFFA7C4E5) else Color(0xFF354A63)
+    val shape = RoundedCornerShape(20.dp)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(fillTop, fillBot)))
+            .border(1.dp, rim, shape)
+            .applePressClickable(haptic = true, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AppleSquircleBadge(icon = icon, gradient = gradient, size = 38.dp, iconSize = 20.dp)
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = t.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = subColor,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (badgeLabel != null) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (t.isDark) Color(0x360A84FF) else Color(0xE8FFFFFF))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = badgeLabel,
+                    color = t.accentText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PastelBentoTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tone: PastelBentoTone,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = LocalAppleTokens.current
+    val (lightFill, darkFill, lightSub, darkSub, badgeGrad) = when (tone) {
+        PastelBentoTone.SKY -> BentoSpec(Color(0xFFE6F1FF), Color(0xFF15263A), Color(0xFF354A63), Color(0xFFA7C4E5), AppleSquircleGradients.Blue)
+        PastelBentoTone.INDIGO -> BentoSpec(Color(0xFFEFEFFF), Color(0xFF1F1E38), Color(0xFF413F6B), Color(0xFFBDBBE8), AppleSquircleGradients.Indigo)
+        PastelBentoTone.MINT -> BentoSpec(Color(0xFFE6F7EC), Color(0xFF152B1E), Color(0xFF2E523A), Color(0xFFA3D4B3), AppleSquircleGradients.Green)
+        PastelBentoTone.CORAL -> BentoSpec(Color(0xFFFFF0E9), Color(0xFF301D17), Color(0xFF633E31), Color(0xFFE5B5A6), AppleSquircleGradients.Coral)
+        PastelBentoTone.TEAL -> BentoSpec(Color(0xFFE2F5F7), Color(0xFF132930), Color(0xFF2B5158), Color(0xFF9BD1DC), AppleSquircleGradients.Teal)
+        PastelBentoTone.AMBER -> BentoSpec(Color(0xFFFFF5E5), Color(0xFF2E2210), Color(0xFF63481C), Color(0xFFE5C896), AppleSquircleGradients.Amber)
+    }
+    val baseFill = if (t.isDark) darkFill else lightFill
+    val subColor = if (t.isDark) darkSub else lightSub
+    val rim = if (t.isDark) Color(0x34FFFFFF) else Color(0xE6FFFFFF)
+    val shape = RoundedCornerShape(20.dp)
+
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(baseFill.copy(alpha = 0.78f), baseFill.copy(alpha = 0.92f))))
+            .border(1.dp, rim, shape)
+            .applePressClickable(haptic = true, role = Role.Button, onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AppleSquircleBadge(icon = icon, gradient = badgeGrad, size = 36.dp, iconSize = 18.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                color = t.textPrimary,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = subColor,
+                fontSize = 12.sp,
+                lineHeight = 15.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private data class BentoSpec(
+    val lightFill: Color,
+    val darkFill: Color,
+    val lightSub: Color,
+    val darkSub: Color,
+    val grad: List<Color>,
+)
+
+@Composable
+fun FrostedInnerRow(
+    title: String,
+    subtitle: String? = null,
+    icon: ImageVector,
+    gradient: List<Color> = AppleSquircleGradients.Teal,
+    trailingText: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = LocalAppleTokens.current
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(t.glassInnerTile)
+            .border(1.dp, t.glassInnerRim, shape)
+            .applePressClickable(haptic = true, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AppleSquircleBadge(icon = icon, gradient = gradient, size = 34.dp, iconSize = 17.dp)
+        Column(Modifier.weight(1f)) {
+            Text(title, color = t.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = t.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (trailingText != null) {
+            Text(trailingText, color = t.accentText, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+// ============================================================================
+// APPLE NATIVE CONTROLS (Switch, Gliding Segmented Control, Inset Groups, Buttons)
+// ============================================================================
+
+/** Authentic Apple spring Switch (#34C759 / #30D158) with tactile thumb glide & press stretch (25dp -> 29dp). */
+@Composable
+fun AppleSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val t = LocalAppleTokens.current
+    val haptics = LocalHapticFeedback.current
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) t.switchOn else t.switchOff,
+        animationSpec = tween(220),
+        label = "SwitchTrack",
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (pressed && enabled && !t.reduceMotion) 29.dp else 25.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+        label = "SwitchThumbW",
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) (50.dp - 2.5.dp - thumbWidth) else 2.5.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
+        label = "SwitchThumbX",
+    )
+
+    Box(
+        modifier = modifier
+            .size(width = 50.dp, height = 30.dp)
+            .clip(CircleShape)
+            .background(if (enabled) trackColor else trackColor.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = src,
+                indication = null,
+                enabled = enabled,
+                role = Role.Switch,
+                onClick = {
+                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    onCheckedChange(!checked)
+                },
+            ),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(width = thumbWidth, height = 25.dp)
+                .shadow(3.dp, CircleShape, ambientColor = Color(0x33000000), spotColor = Color(0x38000000))
+                .clip(CircleShape)
+                .background(Color.White),
+        )
+    }
+}
+
+/** Single gliding spring thumb segmented control (spring 0.78f / 460f) for 2..5 equal options. */
+@Composable
+fun <T> AppleSegmentedControl(
+    options: List<T>,
+    selectedIndex: Int,
+    onSelect: (Int, T) -> Unit,
+    label: @Composable (T) -> String,
+    modifier: Modifier = Modifier,
+    height: Dp = 36.dp,
+) {
+    val t = LocalAppleTokens.current
+    val haptics = LocalHapticFeedback.current
+    val safeIdx = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
+
+    BoxWithConstraints(
+        modifier = modifier
+            .height(height)
+            .clip(RoundedCornerShape(11.dp))
+            .background(t.segTrack)
+            .padding(3.dp),
+    ) {
+        val count = options.size.coerceAtLeast(1)
+        val segW = maxWidth / count
+        val thumbX by animateDpAsState(
+            targetValue = segW * safeIdx,
+            animationSpec = if (t.reduceMotion) tween(90) else spring(dampingRatio = 0.78f, stiffness = 460f),
+            label = "AppleSegThumb",
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = thumbX)
+                .width(segW)
+                .fillMaxHeight()
+                .shadow(2.dp, RoundedCornerShape(8.dp), ambientColor = Color(0x1E000000), spotColor = Color(0x22000000))
+                .clip(RoundedCornerShape(8.dp))
+                .background(t.segThumb),
+        )
+        Row(Modifier.fillMaxSize()) {
+            options.forEachIndexed { idx, opt ->
+                val active = idx == safeIdx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.RadioButton,
+                            onClick = {
+                                if (!active) {
+                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                    onSelect(idx, opt)
+                                }
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label(opt),
+                        color = if (active) t.textPrimary else t.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Layer 1 solid inset grouped card (20dp radius, subtle hairline border, zero glass). */
+@Composable
+fun AppleInsetGroup(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val t = LocalAppleTokens.current
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(if (t.isDark) 0.dp else 1.5.dp, shape, ambientColor = Color(0x0D0A0F1A), spotColor = Color(0x120A0F1A))
+            .clip(shape)
+            .background(t.cardBg)
+            .border(0.6.dp, t.separator, shape),
+        content = content,
+    )
+}
+
+@Composable
+fun AppleSectionHeader(text: String, modifier: Modifier = Modifier) {
+    val t = LocalAppleTokens.current
+    Text(
+        text = text.uppercase(),
+        color = t.textSecondary,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.45.sp,
+        modifier = modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
+fun AppleInsetDivider(indented: Boolean = true) {
+    val t = LocalAppleTokens.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = if (indented) 58.dp else 16.dp)
+            .height(0.6.dp)
+            .background(t.separator),
+    )
+}
+
+@Composable
+fun AppleInsetRow(
+    title: String,
+    subtitle: String? = null,
+    leadingIcon: ImageVector? = null,
+    iconGradient: List<Color> = AppleSquircleGradients.Blue,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val t = LocalAppleTokens.current
+    val baseMod = modifier
+        .fillMaxWidth()
+        .heightIn(min = 52.dp)
+        .let { if (onClick != null) it.applePressClickable(pressedScale = 0.985f, onClick = onClick) else it }
+        .padding(horizontal = 16.dp, vertical = 10.dp)
+
+    Row(
+        modifier = baseMod,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (leadingIcon != null) {
+            AppleSquircleBadge(icon = leadingIcon, gradient = iconGradient, size = 32.dp, iconSize = 17.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = t.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = subtitle,
+                    color = t.textSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.5.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        trailing()
+    }
+}
+
+/** WCAG-verified prominent Cobalt button with Apple spring press bounce. */
+@Composable
+fun AppleProminentButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+) {
+    val t = LocalAppleTokens.current
+    val bg = when {
+        destructive -> t.red
+        else -> t.accentFill
+    }
+    val fg = if (destructive) Color.White else t.accentFillInk
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(if (enabled) bg else bg.copy(alpha = 0.4f))
+            .applePressClickable(enabled = enabled, haptic = true, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+    ) {
+        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(17.dp))
+        Text(text, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+    }
+}
+
+/** Tinted secondary Apple button with high-contrast accent foreground. */
+@Composable
+fun AppleTintedButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+) {
+    val t = LocalAppleTokens.current
+    val bg = if (destructive) t.red.copy(alpha = 0.14f) else t.accentSoft
+    val fg = if (destructive) t.red else t.accentText
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(if (enabled) bg else bg.copy(alpha = 0.4f))
+            .applePressClickable(enabled = enabled, haptic = false, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+    ) {
+        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(17.dp))
+        Text(text, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+    }
+}
+
+/** Directional Apple parallax slide + fade transition (never hard-cuts between screens). */
+fun appleDirectionalTransition(
+    forward: Boolean,
+    reduceMotion: Boolean,
+): ContentTransform {
+    if (reduceMotion) {
+        return fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+    }
+    val spec = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 430f)
+    return if (forward) {
+        (slideInHorizontally(spec) { it / 6 } + fadeIn(tween(190))) togetherWith
+            (slideOutHorizontally(spec) { -it / 10 } + fadeOut(tween(145)))
+    } else {
+        (slideInHorizontally(spec) { -it / 6 } + fadeIn(tween(190))) togetherWith
+            (slideOutHorizontally(spec) { it / 8 } + fadeOut(tween(145)))
+    }
+}

@@ -63,9 +63,13 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.xnotes.R
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 
 /*
@@ -111,64 +115,32 @@ internal fun SheetDialog(
 ) {
     // The eyedropper samples what is under a dialog, so the dialog steps aside while it is armed.
     if (Eyedropper.target != null) return
-    val palette = LocalPalette.current
-    Dialog(onDismissRequest = onDismiss, properties = properties) {
-        DialogSheet(width, gap) {
-            // Held in from the sheet's round corners, as a tool menu's title is.
-            Column(
-                Modifier.padding(
-                    start = 10.dp,
-                    top = if (action == null) 8.dp else 2.dp,
-                    end = if (action == null) 10.dp else 2.dp,
-                    bottom = if (text == null) 0.dp else 4.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        title,
-                        color = palette.text.toComposeColor(),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 22.sp,
-                        modifier = Modifier.weight(1f),
+    val canDismiss = properties.dismissOnBackPress && properties.dismissOnClickOutside
+    FrostedModalSheet(
+        title = title,
+        subtitle = text,
+        onDismiss = onDismiss,
+        maxWidth = maxOf(width + 72.dp, 400.dp),
+        scrollable = false,
+        dismissable = canDismiss,
+        headerAction = action?.let { act -> { Row(verticalAlignment = Alignment.CenterVertically, content = act) } },
+    ) { _ ->
+        ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                if (content != null) {
+                    Column(
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                        content = content,
                     )
-                    action?.invoke(this)
                 }
-                if (text != null) Text(text, color = palette.textDim.toComposeColor(), fontSize = 14.sp, lineHeight = 20.sp)
+                if (foot != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = foot)
             }
-            if (content != null) {
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(gap),
-                    content = content,
-                )
-            }
-            if (foot != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = foot)
         }
     }
 }
 
-/** A dialog's frame: the panel's sheet, [width] across unless the window is narrower. */
-@Composable
-private fun DialogSheet(width: Dp, gap: Dp, content: @Composable ColumnScope.() -> Unit) {
-    val shape = MaterialTheme.shapes.large
-    // Sized text keeps material's 24sp line otherwise, which the fixed rows clip.
-    ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
-        Column(
-            Modifier
-                .width(width)
-                .clip(shape)
-                .background(panelColors().sheet)
-                .border(1.dp, LocalPalette.current.border.toComposeColor(), shape)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(gap),
-            content = content,
-        )
-    }
-}
-
-/** A button of a dialog's foot. */
+/** A button of a dialog's foot with Apple spring press physics & WCAG-verified contrast. */
 @Composable
 internal fun SheetButton(
     label: String,
@@ -178,25 +150,32 @@ internal fun SheetButton(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val card = panelColors().card
+    val tokens = LocalAppleTokens.current
+    val card = tokens.glassInnerTile
     val (fill, ink) = when {
-        !enabled -> card to palette.disabled.toComposeColor()
-        kind == ButtonKind.CONFIRM -> palette.accent.toComposeColor() to palette.onAccent.toComposeColor()
-        kind == ButtonKind.CHOICE -> palette.selectionBackground.toComposeColor() to palette.selectionForeground.toComposeColor()
-        kind == ButtonKind.DESTROY -> palette.danger.toComposeColor() to palette.materialColors.onError.toComposeColor()
-        kind == ButtonKind.DISCARD -> card to palette.danger.toComposeColor()
-        else -> card to palette.text.toComposeColor()
+        !enabled -> card.copy(alpha = 0.55f) to palette.disabled.toComposeColor()
+        kind == ButtonKind.CONFIRM -> tokens.accentFill to tokens.accentFillInk
+        kind == ButtonKind.CHOICE -> tokens.accentSoft to tokens.accentText
+        kind == ButtonKind.DESTROY -> tokens.red to androidx.compose.ui.graphics.Color.White
+        kind == ButtonKind.DISCARD -> tokens.red.copy(alpha = 0.14f) to tokens.red
+        else -> card to tokens.textPrimary
     }
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier
             .height(44.dp)
-            .clip(MaterialTheme.shapes.medium)
+            .clip(shape)
             .background(fill)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .border(
+                width = if (kind == ButtonKind.PLAIN || kind == ButtonKind.DISCARD) 0.8.dp else 0.dp,
+                color = if (kind == ButtonKind.PLAIN || kind == ButtonKind.DISCARD) tokens.glassInnerRim else androidx.compose.ui.graphics.Color.Transparent,
+                shape = shape,
+            )
+            .applePressClickable(enabled = enabled, haptic = kind == ButtonKind.CONFIRM || kind == ButtonKind.DESTROY, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -369,11 +348,15 @@ internal fun ProgressDialog(
     keepScreenOn: Boolean = false,
     onCancel: (() -> Unit)?,
 ) {
-    val palette = LocalPalette.current
-    Dialog(
-        onDismissRequest = { onCancel?.invoke() },
-        properties = DialogProperties(dismissOnBackPress = onCancel != null, dismissOnClickOutside = onCancel != null && dismissOnClickOutside),
-    ) {
+    val tokens = LocalAppleTokens.current
+    FrostedModalSheet(
+        title = title,
+        subtitle = detail.takeIf { it.isNotBlank() },
+        onDismiss = { onCancel?.invoke() },
+        maxWidth = 340.dp,
+        scrollable = false,
+        dismissable = onCancel != null && dismissOnClickOutside,
+    ) { _ ->
         if (keepScreenOn) {
             val view = LocalView.current
             DisposableEffect(view) {
@@ -381,35 +364,33 @@ internal fun ProgressDialog(
                 onDispose { view.keepScreenOn = false }
             }
         }
-        DialogSheet(280.dp, 12.dp) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(panelColors().card)
-                    .padding(start = 16.dp, top = 24.dp, end = 16.dp, bottom = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                    if (fraction == null) {
-                        CircularProgressIndicator(Modifier.fillMaxSize(), color = palette.accent.toComposeColor(), strokeWidth = 5.dp)
-                    } else {
-                        CircularProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier.fillMaxSize(),
-                            color = palette.accent.toComposeColor(),
-                            trackColor = palette.border.toComposeColor(),
-                            strokeWidth = 5.dp,
-                        )
-                        if (inRing != null) Text(inRing, color = palette.text.toComposeColor(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(tokens.glassInnerTile)
+                .border(0.8.dp, tokens.glassInnerRim, RoundedCornerShape(18.dp))
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                if (fraction == null) {
+                    CircularProgressIndicator(Modifier.fillMaxSize(), color = tokens.accent, strokeWidth = 5.dp)
+                } else {
+                    CircularProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxSize(),
+                        color = tokens.accent,
+                        trackColor = tokens.separator,
+                        strokeWidth = 5.dp,
+                    )
+                    if (inRing != null) Text(inRing, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(title, color = palette.text.toComposeColor(), fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(4.dp))
-                Text(detail, color = palette.textDim.toComposeColor(), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (onCancel != null) SheetButton(stringResource(R.string.cancel), Modifier.fillMaxWidth(), onClick = onCancel)
+        }
+        if (onCancel != null) {
+            Spacer(Modifier.height(10.dp))
+            SheetButton(stringResource(R.string.cancel), Modifier.fillMaxWidth(), onClick = onCancel)
         }
     }
 }

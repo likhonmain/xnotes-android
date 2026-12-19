@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +60,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.platform.LocalDensity
@@ -80,6 +82,7 @@ import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
 import com.xnotes.custom.ui.SwatchContrast
 import com.xnotes.custom.ui.swatchOuterGlow
+import com.xnotes.platform.AppIcons
 import com.xnotes.settings.ExplorerLayout
 import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.ToolbarItem
@@ -93,7 +96,18 @@ import com.xnotes.settings.ToolbarSize
 import com.xnotes.settings.MaterialColourMode
 import com.xnotes.settings.SwatchRole
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleInsetDivider
+import com.xnotes.ui.theme.AppleInsetGroup
+import com.xnotes.ui.theme.AppleInsetRow
+import com.xnotes.ui.theme.AppleProminentButton
+import com.xnotes.ui.theme.AppleSectionHeader
+import com.xnotes.ui.theme.AppleSegmentedControl
+import com.xnotes.ui.theme.AppleSquircleGradients
+import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.nested
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.delay
@@ -133,8 +147,12 @@ fun PreferencesPane(
     onBackup: (export: Boolean) -> Unit = {},
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val ctx = LocalContext.current
     val focusManager = LocalFocusManager.current
     var prefs by remember { mutableStateOf(editor.preferences) }
+    var currentAppIcon by remember { mutableStateOf(AppIcons.current(ctx)) }
+    var pickingAppIcon by remember { mutableStateOf(false) }
     fun update(p: Preferences) {
         prefs = p
         editor.applyPreferences(p)
@@ -203,506 +221,704 @@ fun PreferencesPane(
     Column(Modifier.fillMaxSize()) {
         // Leading button inline with the title, at a constant row height so toggling the sidebar never
         // shifts the settings below: a back arrow to Home on compact, else a hamburger when hidden.
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             if (compact) {
                 Tooltip(stringResource(R.string.back_to_home)) {
                     IconButton(onClick = onBackToHome) {
-                        Icon(XnotesIcons.prev, stringResource(R.string.back_to_home), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
+                        Icon(XnotesIcons.prev, stringResource(R.string.back_to_home), tint = tokens.textPrimary, modifier = Modifier.size(24.dp))
                     }
                 }
                 Spacer(Modifier.width(4.dp))
             } else if (!sidebarOpen) {
                 Tooltip(stringResource(R.string.show_sidebar)) {
                     IconButton(onClick = onShowSidebar) {
-                        Icon(XnotesIcons.menu, stringResource(R.string.show_sidebar), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
+                        Icon(XnotesIcons.menu, stringResource(R.string.show_sidebar), tint = tokens.textPrimary, modifier = Modifier.size(24.dp))
                     }
                 }
                 Spacer(Modifier.width(4.dp))
             }
-            Text(stringResource(R.string.preferences), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Text(
+                stringResource(R.string.preferences),
+                color = tokens.textPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 28.sp,
+                letterSpacing = (-0.5).sp,
+            )
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { update(Preferences()) }) { Text(stringResource(R.string.reset_to_defaults), fontSize = 13.sp) }
+            AppleTintedButton(
+                text = stringResource(R.string.reset_to_defaults),
+                onClick = { update(Preferences()) },
+            )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         Column(
             // Ending at the keyboard's edge scrolls a focused field up out from under it.
-            Modifier.fillMaxSize().imePadding().verticalScroll(scrollState)
-                .onGloballyPositioned { viewport = it.boundsInRoot() },
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(scrollState)
+                .onGloballyPositioned { viewport = it.boundsInRoot() }
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            SectionTitle(stringResource(R.string.pref_general))
-            FieldLabel(stringResource(R.string.pref_ui_theme))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.theme_system), prefs.uiAppearance == "system") { update(prefs.copy(uiAppearance = "system")) }
-                Chip(stringResource(R.string.theme_dark), prefs.uiAppearance == "dark") { update(prefs.copy(uiAppearance = "dark")) }
-                Chip(stringResource(R.string.theme_light), prefs.uiAppearance == "light") { update(prefs.copy(uiAppearance = "light")) }
-                Chip(stringResource(R.string.theme_oled), prefs.uiAppearance == "oled") { update(prefs.copy(uiAppearance = "oled")) }
-            }
-            val systemColours = prefs.materialMode == MaterialColourMode.SYSTEM
-            FieldLabel(stringResource(R.string.material_tone))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.material_system_colours), systemColours) {
-                    update(prefs.copy(materialMode = MaterialColourMode.SYSTEM))
-                }
-                Chip(stringResource(R.string.material_single_tone), prefs.materialMode == MaterialColourMode.SINGLE) {
-                    update(prefs.copy(materialMode = MaterialColourMode.SINGLE))
-                }
-                Chip(stringResource(R.string.material_dual_tone), prefs.materialMode == MaterialColourMode.DUAL) {
-                    update(prefs.copy(materialMode = MaterialColourMode.DUAL))
-                }
-            }
-            if (!systemColours) {
-                key(prefs.materialMode) { MaterialColourPicker(prefs, ::update) }
-                CustomMaterialControls(prefs, ::update)
-            } else if (Build.VERSION.SDK_INT < 31) {
-                Text(stringResource(R.string.material_system_fallback), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            }
-            FieldLabel(stringResource(R.string.pref_corners))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((style, label) in listOf(CornerStyle.SHARP to R.string.corners_sharp, CornerStyle.ROUNDED to R.string.corners_rounded, CornerStyle.SOFT to R.string.corners_soft)) {
-                    Chip(stringResource(label), prefs.cornerStyle == style) { updateHome(prefs.copy(cornerStyle = style)) }
-                }
-            }
-            CheckRow(stringResource(R.string.pref_start_fullscreen), editor.fullscreen) { editor.setFullscreenPref(it) }
-
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_input))
-            CheckRow(stringResource(R.string.pref_finger_draws), prefs.fingerDraws) { update(prefs.copy(fingerDraws = it)) }
-            FieldLabel(stringResource(R.string.pref_zoom_lock_pan))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                Modifier.widthIn(max = 760.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Chip(stringResource(R.string.pan_single), prefs.zoomLockPan == "single") { update(prefs.copy(zoomLockPan = "single")) }
-                Chip(stringResource(R.string.pan_two), prefs.zoomLockPan == "double") { update(prefs.copy(zoomLockPan = "double")) }
-                Chip(stringResource(R.string.pan_none), prefs.zoomLockPan == "none") { update(prefs.copy(zoomLockPan = "none")) }
-            }
-            CheckRow(stringResource(R.string.pref_detect_shapes), prefs.detectShapes) { update(prefs.copy(detectShapes = it)) }
-            FieldLabel(stringResource(R.string.pref_pen_button_hold))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                penButtonOptions.forEach { (id, label) ->
-                    Chip(stringResource(label), prefs.penButtonTool == id) { update(prefs.copy(penButtonTool = id)) }
-                }
-            }
-            if (prefs.penButtonTool == "eraser" || prefs.penButtonTool == "pan") {
-                CheckRow(stringResource(R.string.pref_pen_button_hover), prefs.penButtonHover) {
-                    update(prefs.copy(penButtonHover = it))
-                }
-            }
-            val tapOptions = tapGestureOptions.map { (id, res) -> id to stringResource(res) }
-            FieldLabel(stringResource(R.string.pref_two_finger_tap))
-            OptionDropdown(tapOptions, prefs.twoFingerTap) { update(prefs.copy(twoFingerTap = it)) }
-            FieldLabel(stringResource(R.string.pref_three_finger_tap))
-            OptionDropdown(tapOptions, prefs.threeFingerTap) { update(prefs.copy(threeFingerTap = it)) }
-            FieldLabel(stringResource(R.string.pref_stylus_double_tap))
-            OptionDropdown(tapOptions, prefs.stylusDoubleTap) { update(prefs.copy(stylusDoubleTap = it)) }
-            FieldLabel(stringResource(R.string.pref_stylus_button_tap))
-            OptionDropdown(tapOptions, prefs.stylusButtonTap) { update(prefs.copy(stylusButtonTap = it)) }
-            FieldLabel(stringResource(R.string.pref_redmi_buttons))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.pen_button_1), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-                    OptionDropdown(tapOptions, prefs.stylusButton1Tap) { update(prefs.copy(stylusButton1Tap = it)) }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.pen_button_2), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-                    OptionDropdown(tapOptions, prefs.stylusButton2Tap) { update(prefs.copy(stylusButton2Tap = it)) }
-                }
-            }
-            CheckRow(stringResource(R.string.pref_volume_keys_turn_pages), prefs.volumeKeysTurnPages) { update(prefs.copy(volumeKeysTurnPages = it)) }
-
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_new_notes))
-            FieldLabel(stringResource(R.string.pref_filename_template))
-            Text(
-                stringResource(R.string.pref_filename_template_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            OutlinedTextField(
-                value = prefs.newNoteNameTemplate,
-                onValueChange = { update(prefs.copy(newNoteNameTemplate = it)) },
-                singleLine = true,
-                placeholder = { Text(NameTemplate.DEFAULT) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                modifier = Modifier.width(280.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NAME_TEMPLATE_PRESETS.forEach { t ->
-                    Chip(t, prefs.newNoteNameTemplate == t) { update(prefs.copy(newNoteNameTemplate = t)) }
-                }
-            }
-            Text(
-                stringResource(R.string.pref_next_note_named, "${editor.newNoteStem(emptySet())}.xnote"),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_page))
-            FieldLabel(stringResource(R.string.pref_default_page_size))
-            SizeDropdown(prefs.defaultPageSize) { it?.let { size -> update(prefs.copy(defaultPageSize = size)) } }
-            if (prefs.defaultPageSize == PageSize.CUSTOM) {
-                // A custom page is taken as typed, so the orientation chips have nothing to say
-                // about it and are left out rather than shown doing nothing.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MillimetreField(stringResource(R.string.width_mm), prefs.customPageWidthMm) {
-                        update(prefs.copy(customPageWidthMm = it))
-                    }
-                    MillimetreField(stringResource(R.string.height_mm), prefs.customPageHeightMm) {
-                        update(prefs.copy(customPageHeightMm = it))
-                    }
-                }
-            } else {
-                FieldLabel(stringResource(R.string.pref_orientation))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip(stringResource(R.string.orientation_portrait), prefs.defaultPageOrientation == Orientation.PORTRAIT) {
-                        update(prefs.copy(defaultPageOrientation = Orientation.PORTRAIT))
-                    }
-                    Chip(stringResource(R.string.orientation_landscape), prefs.defaultPageOrientation == Orientation.LANDSCAPE) {
-                        update(prefs.copy(defaultPageOrientation = Orientation.LANDSCAPE))
-                    }
-                }
-            }
-            CheckRow(stringResource(R.string.pref_hide_page_borders), prefs.hidePageBorders) {
-                update(prefs.copy(hidePageBorders = it))
-            }
-            FieldLabel(stringResource(R.string.pref_side_margin_px, prefs.sideMargin.toInt()))
-            Slider(
-                value = prefs.sideMargin.toFloat(),
-                onValueChange = { update(prefs.copy(sideMargin = it.toDouble())) },
-                valueRange = 0f..64f,
-                modifier = Modifier.width(280.dp),
-            )
-            FieldLabel(stringResource(R.string.pref_page_colour))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwatchCircles(editor, SwatchRole.PAPER, prefs.pageColor) { update(prefs.copy(pageColor = it)) }
-            }
-            CheckRow(stringResource(R.string.pref_page_colour_follows_theme), prefs.pageColor == null) {
-                update(
-                    prefs.copy(
-                        pageColor = if (it) null else com.xnotes.custom.pagecolor.UnifiedPageColor.defaultUnfollowedPaper(
-                            palette.paper,
-                            editor.swatches(SwatchRole.PAPER),
-                        ),
-                    ),
+            AppleSectionHeader(stringResource(R.string.pref_general))
+            AppleInsetGroup {
+                AppleInsetRow(
+                    title = stringResource(R.string.app_icon),
+                    subtitle = stringResource(currentAppIcon.label),
+                    leadingIcon = XnotesIcons.palette,
+                    iconGradient = AppleSquircleGradients.Blue,
+                    onClick = { pickingAppIcon = true },
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppIconImage(currentAppIcon, 30.dp, stringResource(R.string.app_icon))
+                            Icon(XnotesIcons.next, null, tint = tokens.textMuted, modifier = Modifier.size(15.dp))
+                        }
+                    },
                 )
+                AppleInsetDivider()
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_ui_theme))
+                    val appearances = listOf(
+                        "system" to R.string.theme_system,
+                        "light" to R.string.theme_light,
+                        "dark" to R.string.theme_dark,
+                        "oled" to R.string.theme_oled,
+                    )
+                    AppleSegmentedControl(
+                        options = appearances,
+                        selectedIndex = appearances.indexOfFirst { it.first == prefs.uiAppearance }.coerceAtLeast(0),
+                        onSelect = { _, opt -> update(prefs.copy(uiAppearance = opt.first)) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    val systemColours = prefs.materialMode == MaterialColourMode.SYSTEM
+                    FieldLabel(stringResource(R.string.material_tone))
+                    val modes = listOf(
+                        MaterialColourMode.SYSTEM to R.string.material_system_colours,
+                        MaterialColourMode.SINGLE to R.string.material_single_tone,
+                        MaterialColourMode.DUAL to R.string.material_dual_tone,
+                    )
+                    AppleSegmentedControl(
+                        options = modes,
+                        selectedIndex = modes.indexOfFirst { it.first == prefs.materialMode }.coerceAtLeast(0),
+                        onSelect = { _, opt -> update(prefs.copy(materialMode = opt.first)) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!systemColours) {
+                        key(prefs.materialMode) { MaterialColourPicker(prefs, ::update) }
+                        CustomMaterialControls(prefs, ::update)
+                    } else if (Build.VERSION.SDK_INT < 31) {
+                        Text(stringResource(R.string.material_system_fallback), color = tokens.textSecondary, fontSize = 12.sp)
+                    }
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_corners))
+                    val corners = listOf(
+                        CornerStyle.SHARP to R.string.corners_sharp,
+                        CornerStyle.ROUNDED to R.string.corners_rounded,
+                        CornerStyle.SOFT to R.string.corners_soft,
+                    )
+                    AppleSegmentedControl(
+                        options = corners,
+                        selectedIndex = corners.indexOfFirst { it.first == prefs.cornerStyle }.coerceAtLeast(0),
+                        onSelect = { _, opt -> updateHome(prefs.copy(cornerStyle = opt.first)) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                CheckRow(stringResource(R.string.pref_start_fullscreen), editor.fullscreen) { editor.setFullscreenPref(it) }
             }
 
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_home_explorer))
-            Text(
-                stringResource(R.string.pref_home_explorer_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            FieldLabel(stringResource(R.string.pref_default_layout))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExplorerLayout.entries.forEach { l -> Chip(stringResource(l.labelRes), editor.explorerView.layout == l) { editor.setDefaultLayout(l) } }
+            AppleSectionHeader(stringResource(R.string.pref_input))
+            AppleInsetGroup {
+                CheckRow(stringResource(R.string.pref_finger_draws), prefs.fingerDraws) { update(prefs.copy(fingerDraws = it)) }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_zoom_lock_pan))
+                    val panOpts = listOf(
+                        "single" to R.string.pan_single,
+                        "double" to R.string.pan_two,
+                        "none" to R.string.pan_none,
+                    )
+                    AppleSegmentedControl(
+                        options = panOpts,
+                        selectedIndex = panOpts.indexOfFirst { it.first == prefs.zoomLockPan }.coerceAtLeast(0),
+                        onSelect = { _, opt -> update(prefs.copy(zoomLockPan = opt.first)) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                CheckRow(stringResource(R.string.pref_detect_shapes), prefs.detectShapes) { update(prefs.copy(detectShapes = it)) }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_pen_button_hold))
+                    AppleSegmentedControl(
+                        options = penButtonOptions,
+                        selectedIndex = penButtonOptions.indexOfFirst { it.first == prefs.penButtonTool }.coerceAtLeast(0),
+                        onSelect = { _, opt -> update(prefs.copy(penButtonTool = opt.first)) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (prefs.penButtonTool == "eraser" || prefs.penButtonTool == "pan") {
+                    AppleInsetDivider(indented = false)
+                    CheckRow(stringResource(R.string.pref_pen_button_hover), prefs.penButtonHover) {
+                        update(prefs.copy(penButtonHover = it))
+                    }
+                }
+                val tapOptions = tapGestureOptions.map { (id, res) -> id to stringResource(res) }
+                AppleInsetDivider(indented = false)
+                InsetDropdownRow(stringResource(R.string.pref_two_finger_tap), tapOptions, prefs.twoFingerTap) { update(prefs.copy(twoFingerTap = it)) }
+                AppleInsetDivider(indented = false)
+                InsetDropdownRow(stringResource(R.string.pref_three_finger_tap), tapOptions, prefs.threeFingerTap) { update(prefs.copy(threeFingerTap = it)) }
+                AppleInsetDivider(indented = false)
+                InsetDropdownRow(stringResource(R.string.pref_stylus_double_tap), tapOptions, prefs.stylusDoubleTap) { update(prefs.copy(stylusDoubleTap = it)) }
+                AppleInsetDivider(indented = false)
+                InsetDropdownRow(stringResource(R.string.pref_stylus_button_tap), tapOptions, prefs.stylusButtonTap) { update(prefs.copy(stylusButtonTap = it)) }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_redmi_buttons))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(R.string.pen_button_1), color = tokens.textSecondary, fontSize = 12.sp)
+                            OptionDropdown(tapOptions, prefs.stylusButton1Tap) { update(prefs.copy(stylusButton1Tap = it)) }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(R.string.pen_button_2), color = tokens.textSecondary, fontSize = 12.sp)
+                            OptionDropdown(tapOptions, prefs.stylusButton2Tap) { update(prefs.copy(stylusButton2Tap = it)) }
+                        }
+                    }
+                }
+                AppleInsetDivider(indented = false)
+                CheckRow(stringResource(R.string.pref_volume_keys_turn_pages), prefs.volumeKeysTurnPages) { update(prefs.copy(volumeKeysTurnPages = it)) }
             }
-            FieldLabel(stringResource(R.string.pref_switcher_layouts))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExplorerLayout.entries.forEach { l ->
-                    val on = l in prefs.switcherLayouts
-                    ExplorerChip(stringResource(l.labelRes), on, icon = if (on) XnotesIcons.check else XnotesIcons.plus) {
-                        val next = if (on) prefs.switcherLayouts - l else prefs.switcherLayouts + l
-                        if (next.isNotEmpty()) updateHome(prefs.copy(switcherLayouts = ExplorerLayout.entries.filter { it in next }))
+
+            AppleSectionHeader(stringResource(R.string.pref_new_notes))
+            AppleInsetGroup {
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_filename_template))
+                    Text(
+                        stringResource(R.string.pref_filename_template_help),
+                        color = tokens.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                    OutlinedTextField(
+                        value = prefs.newNoteNameTemplate,
+                        onValueChange = { update(prefs.copy(newNoteNameTemplate = it)) },
+                        singleLine = true,
+                        placeholder = { Text(NameTemplate.DEFAULT) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth(),
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NAME_TEMPLATE_PRESETS.forEach { t ->
+                            Chip(t, prefs.newNoteNameTemplate == t) { update(prefs.copy(newNoteNameTemplate = t)) }
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.pref_next_note_named, "${editor.newNoteStem(emptySet())}.xnote"),
+                        color = tokens.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
+            AppleSectionHeader(stringResource(R.string.pref_page))
+            AppleInsetGroup {
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_default_page_size))
+                    SizeDropdown(prefs.defaultPageSize) { it?.let { size -> update(prefs.copy(defaultPageSize = size)) } }
+                    if (prefs.defaultPageSize == PageSize.CUSTOM) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MillimetreField(stringResource(R.string.width_mm), prefs.customPageWidthMm) {
+                                update(prefs.copy(customPageWidthMm = it))
+                            }
+                            MillimetreField(stringResource(R.string.height_mm), prefs.customPageHeightMm) {
+                                update(prefs.copy(customPageHeightMm = it))
+                            }
+                        }
+                    } else {
+                        FieldLabel(stringResource(R.string.pref_orientation))
+                        val orientations = listOf(
+                            Orientation.PORTRAIT to R.string.orientation_portrait,
+                            Orientation.LANDSCAPE to R.string.orientation_landscape,
+                        )
+                        AppleSegmentedControl(
+                            options = orientations,
+                            selectedIndex = if (prefs.defaultPageOrientation == Orientation.LANDSCAPE) 1 else 0,
+                            onSelect = { _, opt -> update(prefs.copy(defaultPageOrientation = opt.first)) },
+                            label = { stringResource(it.second) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                AppleInsetDivider(indented = false)
+                CheckRow(stringResource(R.string.pref_hide_page_borders), prefs.hidePageBorders) {
+                    update(prefs.copy(hidePageBorders = it))
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_side_margin_px, prefs.sideMargin.toInt()))
+                    Slider(
+                        value = prefs.sideMargin.toFloat(),
+                        onValueChange = { update(prefs.copy(sideMargin = it.toDouble())) },
+                        valueRange = 0f..64f,
+                        modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_page_colour))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SwatchCircles(editor, SwatchRole.PAPER, prefs.pageColor) { update(prefs.copy(pageColor = it)) }
+                    }
+                }
+                AppleInsetDivider(indented = false)
+                CheckRow(stringResource(R.string.pref_page_colour_follows_theme), prefs.pageColor == null) {
+                    update(
+                        prefs.copy(
+                            pageColor = if (it) null else com.xnotes.custom.pagecolor.UnifiedPageColor.defaultUnfollowedPaper(
+                                palette.paper,
+                                editor.swatches(SwatchRole.PAPER),
+                            ),
+                        ),
+                    )
+                }
+            }
+
+            AppleSectionHeader(stringResource(R.string.pref_home_explorer))
+            AppleInsetGroup {
+                InsetBlock {
+                    Text(
+                        stringResource(R.string.pref_home_explorer_help),
+                        color = tokens.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                    FieldLabel(stringResource(R.string.pref_default_layout))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExplorerLayout.entries.forEach { l -> Chip(stringResource(l.labelRes), editor.explorerView.layout == l) { editor.setDefaultLayout(l) } }
+                    }
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_switcher_layouts))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExplorerLayout.entries.forEach { l ->
+                            val on = l in prefs.switcherLayouts
+                            ExplorerChip(stringResource(l.labelRes), on, icon = if (on) XnotesIcons.check else XnotesIcons.plus) {
+                                val next = if (on) prefs.switcherLayouts - l else prefs.switcherLayouts + l
+                                if (next.isNotEmpty()) updateHome(prefs.copy(switcherLayouts = ExplorerLayout.entries.filter { it in next }))
+                            }
+                        }
+                    }
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_sidebar_sections))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        @Composable
+                        fun section(label: String, on: Boolean, flip: () -> Preferences) =
+                            ExplorerChip(label, on, icon = if (on) XnotesIcons.check else XnotesIcons.plus) { updateHome(flip()) }
+                        section(stringResource(R.string.recent), prefs.sidebarRecent) { prefs.copy(sidebarRecent = !prefs.sidebarRecent) }
+                        section(stringResource(R.string.pinned), prefs.sidebarPinned) { prefs.copy(sidebarPinned = !prefs.sidebarPinned) }
+                        section(stringResource(R.string.toolbar_colours), prefs.sidebarColours) { prefs.copy(sidebarColours = !prefs.sidebarColours) }
+                        if (prefs.trashDays != 0) section(stringResource(R.string.trash), prefs.sidebarTrash) { prefs.copy(sidebarTrash = !prefs.sidebarTrash) }
+                    }
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_home_opens_to))
+                    val openOpts = listOf(
+                        "top" to R.string.top_folder,
+                        "last" to R.string.last_folder,
+                        "shelves" to R.string.recent_and_pinned,
+                    )
+                    AppleSegmentedControl(
+                        options = openOpts,
+                        selectedIndex = openOpts.indexOfFirst { it.first == prefs.homeOpensTo }.coerceAtLeast(0),
+                        onSelect = { _, opt -> updateHome(prefs.copy(homeOpensTo = opt.first)) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    val words = rememberExplorerWords()
+                    FieldLabel(stringResource(R.string.pref_dates))
+                    val dateOpts = listOf(
+                        "relative" to words.daysAgo(2),
+                        "day" to "${words.shortWeekday(java.time.DayOfWeek.WEDNESDAY)} ${clockText(words, java.time.LocalTime.of(17, 30), true)}",
+                        "date" to words.dayMonthYear(16, java.time.Month.SEPTEMBER, 2026),
+                    )
+                    AppleSegmentedControl(
+                        options = dateOpts,
+                        selectedIndex = dateOpts.indexOfFirst { it.first == prefs.dateStyle }.coerceAtLeast(0),
+                        onSelect = { _, opt -> updateHome(prefs.copy(dateStyle = opt.first)) },
+                        label = { it.second },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_tapping_file))
+                    val tapFileOpts = listOf(
+                        false to R.string.tap_opens,
+                        true to R.string.tap_previews,
+                    )
+                    AppleSegmentedControl(
+                        options = tapFileOpts,
+                        selectedIndex = if (prefs.tapPreviews) 1 else 0,
+                        onSelect = { _, opt -> updateHome(prefs.copy(tapPreviews = opt.first)) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_keep_deleted))
+                    val trashOpts = listOf(
+                        0 to stringResource(R.string.off),
+                        7 to pluralStringResource(R.plurals.days_count, 7, 7),
+                        30 to pluralStringResource(R.plurals.days_count, 30, 30),
+                        Preferences.TRASH_FOREVER to stringResource(R.string.until_emptied),
+                    )
+                    AppleSegmentedControl(
+                        options = trashOpts,
+                        selectedIndex = trashOpts.indexOfFirst { it.first == prefs.trashDays }.coerceAtLeast(0),
+                        onSelect = { _, opt -> updateHome(prefs.copy(trashDays = opt.first)) },
+                        label = { it.second },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (editor.browseRoot != null) {
+                    AppleInsetDivider(indented = false)
+                    InsetBlock {
+                        FieldLabel(stringResource(R.string.pref_colour_names))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            editor.colorNames.entries.sortedBy { it.value.lowercase() }.forEach { (c, name) ->
+                                Row(
+                                    Modifier.clip(RoundedCornerShape(12.dp)).background(tokens.cardRaised)
+                                        .border(0.75.dp, tokens.separator, RoundedCornerShape(12.dp))
+                                        .applePressClickable { namingColor = c }.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(codeTint(c, palette)))
+                                    Text(name, color = tokens.textPrimary, fontSize = 14.sp, maxLines = 1)
+                                }
+                            }
+                            var picking by remember { mutableStateOf(false) }
+                            Box {
+                                ExplorerChip(stringResource(R.string.name_a_colour), false, icon = XnotesIcons.plus) { picking = true }
+                                DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
+                                    ColorCodeMenuContent { c -> picking = false; if (c != null) namingColor = c }
+                                }
+                            }
+                        }
+                    }
+                }
+                AppleInsetDivider(indented = false)
+                CheckRow(stringResource(R.string.pref_per_folder_views), prefs.perFolderViews) { updateHome(prefs.copy(perFolderViews = it)) }
+                AppleInsetDivider(indented = false)
+                CheckRow(stringResource(R.string.pref_show_folder_counts), prefs.showFolderCounts) { updateHome(prefs.copy(showFolderCounts = it)) }
+                AppleInsetDivider(indented = false)
+                CheckRow(stringResource(R.string.pref_show_extensions), prefs.showExtensions) { updateHome(prefs.copy(showExtensions = it)) }
+            }
+
+            AppleSectionHeader(stringResource(R.string.pref_pdf_export))
+            AppleInsetGroup {
+                CheckRow(stringResource(R.string.pref_pdf_heading_bookmarks), prefs.pdfHeadingBookmarks) {
+                    updateHome(prefs.copy(pdfHeadingBookmarks = it))
+                }
+            }
+
+            AppleSectionHeader(stringResource(R.string.pref_performance))
+            AppleInsetGroup {
+                InsetBlock {
+                    val cacheMin = com.xnotes.canvas.CacheBudget.MIN_MB
+                    val cacheStep = com.xnotes.canvas.CacheBudget.STEP_MB
+                    val cacheStops = (editor.maxCacheMemoryMb() - cacheMin) / cacheStep + 1
+                    val cacheStop = if (prefs.cacheMemoryMb <= 0) 0 else ((prefs.cacheMemoryMb - cacheMin) / cacheStep + 1).coerceIn(1, cacheStops)
+                    FieldLabel(
+                        if (cacheStop == 0) stringResource(R.string.pref_cache_memory_auto, (editor.automaticCacheBudget() shr 20).toInt())
+                        else stringResource(R.string.pref_cache_memory_mb, cacheMin + (cacheStop - 1) * cacheStep),
+                    )
+                    Slider(
+                        value = cacheStop.toFloat(),
+                        onValueChange = {
+                            val stop = Math.round(it)
+                            update(prefs.copy(cacheMemoryMb = if (stop == 0) 0 else cacheMin + (stop - 1) * cacheStep))
+                        },
+                        valueRange = 0f..cacheStops.toFloat(),
+                        steps = (cacheStops - 1).coerceAtLeast(0),
+                        colors = NoTicks,
+                        modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth(),
+                    )
+                    Text(
+                        stringResource(R.string.pref_cache_help),
+                        color = tokens.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                CheckRow(
+                    label = stringResource(R.string.pref_disable_front_buffering),
+                    checked = prefs.disableFrontBuffering,
+                    subtitle = stringResource(R.string.pref_front_buffering_help),
+                ) {
+                    update(prefs.copy(disableFrontBuffering = it))
+                }
+            }
+
+            if (editor.treeSitterAvailable) {
+                AppleSectionHeader(stringResource(R.string.pref_code_highlighting))
+                AppleInsetGroup {
+                    val langOptions = editor.scmLanguages().map { it to it }
+                    InsetDropdownRow(
+                        label = stringResource(R.string.pref_default_code_language),
+                        subtitle = stringResource(R.string.pref_code_language_help),
+                        options = listOf("plain" to stringResource(R.string.code_plain)) + langOptions,
+                        selectedId = prefs.defaultCodeLanguage,
+                    ) { update(prefs.copy(defaultCodeLanguage = it)) }
+                    AppleInsetDivider(indented = false)
+                    InsetBlock {
+                        FieldLabel(stringResource(R.string.pref_code_theme))
+                        Text(
+                            stringResource(R.string.pref_code_theme_help),
+                            color = tokens.textSecondary,
+                            fontSize = 12.sp,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppleTintedButton(stringResource(R.string.import_theme), onClick = onImportCodeTheme)
+                            if (editor.hasCustomCodeTheme) {
+                                Text(
+                                    prefs.codeThemeName ?: stringResource(R.string.custom_theme),
+                                    color = tokens.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                AppleTintedButton(stringResource(R.string.reset), destructive = true, onClick = { editor.resetCodeTheme() })
+                            }
+                        }
                     }
                 }
             }
-            FieldLabel(stringResource(R.string.pref_sidebar_sections))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                @Composable
-                fun section(label: String, on: Boolean, flip: () -> Preferences) =
-                    ExplorerChip(label, on, icon = if (on) XnotesIcons.check else XnotesIcons.plus) { updateHome(flip()) }
-                section(stringResource(R.string.recent), prefs.sidebarRecent) { prefs.copy(sidebarRecent = !prefs.sidebarRecent) }
-                section(stringResource(R.string.pinned), prefs.sidebarPinned) { prefs.copy(sidebarPinned = !prefs.sidebarPinned) }
-                section(stringResource(R.string.toolbar_colours), prefs.sidebarColours) { prefs.copy(sidebarColours = !prefs.sidebarColours) }
-                if (prefs.trashDays != 0) section(stringResource(R.string.trash), prefs.sidebarTrash) { prefs.copy(sidebarTrash = !prefs.sidebarTrash) }
-            }
-            FieldLabel(stringResource(R.string.pref_home_opens_to))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.top_folder), prefs.homeOpensTo == "top") { updateHome(prefs.copy(homeOpensTo = "top")) }
-                Chip(stringResource(R.string.last_folder), prefs.homeOpensTo == "last") { updateHome(prefs.copy(homeOpensTo = "last")) }
-                Chip(stringResource(R.string.recent_and_pinned), prefs.homeOpensTo == "shelves") { updateHome(prefs.copy(homeOpensTo = "shelves")) }
-            }
-            val words = rememberExplorerWords()
-            FieldLabel(stringResource(R.string.pref_dates))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(words.daysAgo(2), prefs.dateStyle == "relative") { updateHome(prefs.copy(dateStyle = "relative")) }
-                Chip("${words.shortWeekday(java.time.DayOfWeek.WEDNESDAY)} ${clockText(words, java.time.LocalTime.of(17, 30), true)}", prefs.dateStyle == "day") { updateHome(prefs.copy(dateStyle = "day")) }
-                Chip(words.dayMonthYear(16, java.time.Month.SEPTEMBER, 2026), prefs.dateStyle == "date") { updateHome(prefs.copy(dateStyle = "date")) }
-            }
-            FieldLabel(stringResource(R.string.pref_tapping_file))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.tap_opens), !prefs.tapPreviews) { updateHome(prefs.copy(tapPreviews = false)) }
-                Chip(stringResource(R.string.tap_previews), prefs.tapPreviews) { updateHome(prefs.copy(tapPreviews = true)) }
-            }
-            FieldLabel(stringResource(R.string.pref_keep_deleted))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.off), prefs.trashDays == 0) { updateHome(prefs.copy(trashDays = 0)) }
-                Chip(pluralStringResource(R.plurals.days_count, 7, 7), prefs.trashDays == 7) { updateHome(prefs.copy(trashDays = 7)) }
-                Chip(pluralStringResource(R.plurals.days_count, 30, 30), prefs.trashDays == 30) { updateHome(prefs.copy(trashDays = 30)) }
-                Chip(stringResource(R.string.until_emptied), prefs.trashDays == Preferences.TRASH_FOREVER) { updateHome(prefs.copy(trashDays = Preferences.TRASH_FOREVER)) }
-            }
-            if (editor.browseRoot != null) {
-                FieldLabel(stringResource(R.string.pref_colour_names))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    editor.colorNames.entries.sortedBy { it.value.lowercase() }.forEach { (c, name) ->
+
+            AppleSectionHeader(stringResource(R.string.pref_fonts))
+            AppleInsetGroup {
+                InsetBlock {
+                    Text(
+                        stringResource(R.string.pref_fonts_help),
+                        color = tokens.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                    AppleTintedButton(stringResource(R.string.import_font), onClick = onImportFont)
+                    for (font in editor.customFonts) {
                         Row(
-                            Modifier.clip(MaterialTheme.shapes.small).background(palette.surface.toComposeColor())
-                                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-                                .clickable { namingColor = c }.padding(horizontal = 12.dp, vertical = 6.dp),
+                            Modifier.fillMaxWidth().padding(top = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(codeTint(c, palette)))
-                            Text(name, color = palette.text.toComposeColor(), fontSize = 14.sp, maxLines = 1)
+                            Text(
+                                font.label,
+                                color = tokens.textPrimary,
+                                fontSize = 14.sp,
+                                style = TextStyle(fontFamily = font.face.toComposeFamily()),
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (font.mono) {
+                                Text(stringResource(R.string.mono_suffix), color = tokens.accentText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            AppleTintedButton(stringResource(R.string.remove), destructive = true, onClick = { editor.removeCustomFont(font.face) })
                         }
                     }
-                    var picking by remember { mutableStateOf(false) }
-                    Box {
-                        ExplorerChip(stringResource(R.string.name_a_colour), false, icon = XnotesIcons.plus) { picking = true }
-                        DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
-                            ColorCodeMenuContent { c -> picking = false; if (c != null) namingColor = c }
-                        }
-                    }
                 }
             }
-            CheckRow(stringResource(R.string.pref_per_folder_views), prefs.perFolderViews) { updateHome(prefs.copy(perFolderViews = it)) }
-            CheckRow(stringResource(R.string.pref_show_folder_counts), prefs.showFolderCounts) { updateHome(prefs.copy(showFolderCounts = it)) }
-            CheckRow(stringResource(R.string.pref_show_extensions), prefs.showExtensions) { updateHome(prefs.copy(showExtensions = it)) }
 
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_pdf_export))
-            CheckRow(stringResource(R.string.pref_pdf_heading_bookmarks), prefs.pdfHeadingBookmarks) {
-                updateHome(prefs.copy(pdfHeadingBookmarks = it))
-            }
-
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_performance))
-            // The first stop is Automatic; the rest run from the least a user may set to the most this device allows.
-            val cacheMin = com.xnotes.canvas.CacheBudget.MIN_MB
-            val cacheStep = com.xnotes.canvas.CacheBudget.STEP_MB
-            val cacheStops = (editor.maxCacheMemoryMb() - cacheMin) / cacheStep + 1
-            val cacheStop = if (prefs.cacheMemoryMb <= 0) 0 else ((prefs.cacheMemoryMb - cacheMin) / cacheStep + 1).coerceIn(1, cacheStops)
-            FieldLabel(
-                if (cacheStop == 0) stringResource(R.string.pref_cache_memory_auto, (editor.automaticCacheBudget() shr 20).toInt())
-                else stringResource(R.string.pref_cache_memory_mb, cacheMin + (cacheStop - 1) * cacheStep),
-            )
-            Slider(
-                value = cacheStop.toFloat(),
-                onValueChange = {
-                    val stop = Math.round(it)
-                    update(prefs.copy(cacheMemoryMb = if (stop == 0) 0 else cacheMin + (stop - 1) * cacheStep))
-                },
-                valueRange = 0f..cacheStops.toFloat(),
-                steps = (cacheStops - 1).coerceAtLeast(0),
-                colors = NoTicks,
-                modifier = Modifier.width(280.dp),
-            )
-            Text(
-                stringResource(R.string.pref_cache_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            CheckRow(stringResource(R.string.pref_disable_front_buffering), prefs.disableFrontBuffering) {
-                update(prefs.copy(disableFrontBuffering = it))
-            }
-            Text(
-                stringResource(R.string.pref_front_buffering_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-
-            if (editor.treeSitterAvailable) {
-                HorizontalDivider(color = palette.border.toComposeColor())
-                SectionTitle(stringResource(R.string.pref_code_highlighting))
-
-                val langOptions = editor.scmLanguages().map { it to it }
-                FieldLabel(stringResource(R.string.pref_default_code_language))
-                Text(
-                    stringResource(R.string.pref_code_language_help),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 12.sp,
-                )
-                OptionDropdown(listOf("plain" to stringResource(R.string.code_plain)) + langOptions, prefs.defaultCodeLanguage) {
-                    update(prefs.copy(defaultCodeLanguage = it))
-                }
-
-                FieldLabel(stringResource(R.string.pref_code_theme))
-                Text(
-                    stringResource(R.string.pref_code_theme_help),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 12.sp,
-                )
-                if (editor.hasCustomCodeTheme) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            prefs.codeThemeName ?: stringResource(R.string.custom_theme),
-                            color = palette.text.toComposeColor(),
-                            fontSize = 13.sp,
-                        )
-                        TextButton(onClick = { editor.resetCodeTheme() }) { Text(stringResource(R.string.reset), fontSize = 13.sp) }
-                    }
-                }
-                TextButton(onClick = { onImportCodeTheme() }) { Text(stringResource(R.string.import_theme), fontSize = 13.sp) }
-            }
-
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_fonts))
-            Text(
-                stringResource(R.string.pref_fonts_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            TextButton(onClick = { onImportFont() }) { Text(stringResource(R.string.import_font), fontSize = 13.sp) }
-            for (font in editor.customFonts) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        font.label,
-                        color = palette.text.toComposeColor(),
-                        fontSize = 13.sp,
-                        style = TextStyle(fontFamily = font.face.toComposeFamily()),
+            AppleSectionHeader(stringResource(R.string.pref_toolbar))
+            AppleInsetGroup {
+                val look = prefs.toolbarLook
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_toolbar_style))
+                    val styleOpts = listOf(
+                        false to R.string.toolbar_docked,
+                        true to R.string.toolbar_floating,
                     )
-                    if (font.mono) {
-                        Text(stringResource(R.string.mono_suffix), color = palette.accent.toComposeColor(), fontSize = 11.sp)
+                    AppleSegmentedControl(
+                        options = styleOpts,
+                        selectedIndex = if (look.floating) 1 else 0,
+                        onSelect = { _, opt -> updateHome(prefs.copy(toolbarLook = look.copy(floating = opt.first))) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_toolbar_position))
+                    val posOpts = listOf(
+                        ToolbarPosition.TOP to R.string.edge_top,
+                        ToolbarPosition.BOTTOM to R.string.edge_bottom,
+                        ToolbarPosition.LEFT to R.string.edge_left,
+                        ToolbarPosition.RIGHT to R.string.edge_right,
+                    )
+                    AppleSegmentedControl(
+                        options = posOpts,
+                        selectedIndex = posOpts.indexOfFirst { it.first == look.position }.coerceAtLeast(0),
+                        onSelect = { _, opt -> updateHome(prefs.copy(toolbarLook = look.copy(position = opt.first))) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_toolbar_size))
+                    val sizeOpts = listOf(
+                        ToolbarSize.COMPACT to R.string.toolbar_size_compact,
+                        ToolbarSize.REGULAR to R.string.toolbar_size_regular,
+                        ToolbarSize.COMFORTABLE to R.string.toolbar_size_comfortable,
+                    )
+                    AppleSegmentedControl(
+                        options = sizeOpts,
+                        selectedIndex = sizeOpts.indexOfFirst { it.first == look.size }.coerceAtLeast(0),
+                        onSelect = { _, opt -> updateHome(prefs.copy(toolbarLook = look.copy(size = opt.first))) },
+                        label = { stringResource(it.second) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    FieldLabel(stringResource(R.string.pref_toolbar_colours_n, editor.toolbarColorCount))
+                    Slider(
+                        value = editor.toolbarColorCount.toFloat(),
+                        onValueChange = { editor.applyToolbarColorCount(Math.round(it)) },
+                        valueRange = 1f..InkPalette.MAX_SWATCHES.toFloat(),
+                        steps = InkPalette.MAX_SWATCHES - 2,
+                        modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth(),
+                    )
+                }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val barKinds = listOf(false to stringResource(R.string.kind_note), true to stringResource(R.string.kind_canvas))
+                        AppleSegmentedControl(
+                            options = barKinds,
+                            selectedIndex = if (canvasTab) 1 else 0,
+                            onSelect = { _, opt -> showTab(opt.first) },
+                            label = { it.second },
+                            modifier = Modifier.width(210.dp),
+                        )
+                        Spacer(Modifier.weight(1f))
+                        AppleTintedButton(
+                            text = stringResource(R.string.reset),
+                            onClick = { applyEdited(if (canvasTab) ToolbarLayout.CANVAS_DEFAULT else ToolbarLayout.DEFAULT) },
+                        )
                     }
-                    TextButton(onClick = { editor.removeCustomFont(font.face) }) { Text(stringResource(R.string.remove), fontSize = 12.sp) }
+                    Text(
+                        stringResource(R.string.pref_toolbar_help),
+                        color = tokens.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                    ToolbarCustomizerBody(
+                        layout = layout,
+                        dragItem = dragItem,
+                        dropTarget = dropTarget,
+                        dragSection = dragSection,
+                        sectionDropTarget = sectionDropTarget,
+                        chipBounds = chipBounds,
+                        sectionBounds = sectionBounds,
+                        sectionGrabBounds = sectionGrabBounds,
+                        onToggle = { s, i -> applyEdited(editedLayout().toggleVisible(s, i)) },
+                        onDelete = { s -> applyEdited(editedLayout().removeSection(s)) },
+                        onAdd = { applyEdited(editedLayout().addSection()) },
+                        onDragStart = { item, local ->
+                            dragItem = item
+                            dragGrab = local
+                            dragFinger = (chipBounds[item]?.topLeft ?: Offset.Zero) + local
+                            retarget()
+                        },
+                        onDrag = { delta -> dragFinger += delta; retarget() },
+                        onDrop = {
+                            val target = dropTarget
+                            val moving = dragItem
+                            if (target != null && moving != null) {
+                                val cur = editedLayout()
+                                val fSec = cur.sections.indexOfFirst { s -> s.entries.any { it.item == moving } }
+                                val fIdx = if (fSec >= 0) cur.sections[fSec].entries.indexOfFirst { it.item == moving } else -1
+                                if (fSec >= 0 && fIdx >= 0) {
+                                    applyEdited(cur.moveItem(fSec, fIdx, target.first, target.second))
+                                }
+                            }
+                            dragItem = null
+                            dropTarget = null
+                        },
+                        onCancel = {
+                            dragItem = null
+                            dropTarget = null
+                        },
+                        onSectionDragStart = { sec, local ->
+                            dragSection = sec
+                            val grab = sectionGrabBounds[sec]?.topLeft ?: sectionBounds[sec]?.topLeft ?: Offset.Zero
+                            val card = sectionBounds[sec]?.topLeft ?: Offset.Zero
+                            dragFinger = grab + local
+                            dragGrab = dragFinger - card
+                            retargetSection()
+                        },
+                        onSectionDrag = { delta -> dragFinger += delta; retargetSection() },
+                        onSectionDrop = {
+                            val from = dragSection
+                            val insertAt = sectionDropTarget
+                            if (from != null && insertAt != null) {
+                                val cur = editedLayout()
+                                val to = (if (insertAt > from) insertAt - 1 else insertAt).coerceIn(0, cur.sections.lastIndex)
+                                if (to != from) applyEdited(cur.moveSection(from, to))
+                            }
+                            dragSection = null
+                            sectionDropTarget = null
+                        },
+                        onSectionCancel = {
+                            dragSection = null
+                            sectionDropTarget = null
+                        },
+                    )
                 }
             }
 
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_toolbar))
-            // The look, like the swatch count below, is one setting for both bars.
-            val look = prefs.toolbarLook
-            FieldLabel(stringResource(R.string.pref_toolbar_style))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.toolbar_docked), !look.floating) { updateHome(prefs.copy(toolbarLook = look.copy(floating = false))) }
-                Chip(stringResource(R.string.toolbar_floating), look.floating) { updateHome(prefs.copy(toolbarLook = look.copy(floating = true))) }
-            }
-            FieldLabel(stringResource(R.string.pref_toolbar_position))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((position, label) in listOf(
-                    ToolbarPosition.TOP to R.string.edge_top,
-                    ToolbarPosition.BOTTOM to R.string.edge_bottom,
-                    ToolbarPosition.LEFT to R.string.edge_left,
-                    ToolbarPosition.RIGHT to R.string.edge_right,
-                )) {
-                    Chip(stringResource(label), look.position == position) { updateHome(prefs.copy(toolbarLook = look.copy(position = position))) }
+            AppleSectionHeader(stringResource(R.string.pref_backup))
+            AppleInsetGroup {
+                InsetBlock {
+                    Text(stringResource(R.string.pref_backup_help), color = tokens.textSecondary, fontSize = 12.5.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AppleProminentButton(stringResource(R.string.export_settings), onClick = { onBackup(true) })
+                        AppleTintedButton(stringResource(R.string.import_settings), onClick = { onBackup(false) })
+                    }
                 }
             }
-            FieldLabel(stringResource(R.string.pref_toolbar_size))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((size, label) in listOf(
-                    ToolbarSize.COMPACT to R.string.toolbar_size_compact,
-                    ToolbarSize.REGULAR to R.string.toolbar_size_regular,
-                    ToolbarSize.COMFORTABLE to R.string.toolbar_size_comfortable,
-                )) {
-                    Chip(stringResource(label), look.size == size) { updateHome(prefs.copy(toolbarLook = look.copy(size = size))) }
-                }
+            Spacer(Modifier.height(12.dp))
             }
-            FieldLabel(stringResource(R.string.pref_toolbar_colours_n, editor.toolbarColorCount))
-            Slider(
-                value = editor.toolbarColorCount.toFloat(),
-                onValueChange = { editor.applyToolbarColorCount(Math.round(it)) },
-                valueRange = 1f..InkPalette.MAX_SWATCHES.toFloat(),
-                steps = InkPalette.MAX_SWATCHES - 2,
-                modifier = Modifier.width(280.dp),
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Chip("xnote", selected = !canvasTab) { showTab(false) }
-                Chip("xcanvas", selected = canvasTab) { showTab(true) }
-                Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = {
-                        applyEdited(if (canvasTab) ToolbarLayout.CANVAS_DEFAULT else ToolbarLayout.DEFAULT)
-                    },
-                ) { Text(stringResource(R.string.reset), fontSize = 13.sp) }
-            }
-            Text(
-                stringResource(R.string.pref_toolbar_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            ToolbarCustomizerBody(
-                layout = layout,
-                dragItem = dragItem,
-                dropTarget = dropTarget,
-                dragSection = dragSection,
-                sectionDropTarget = sectionDropTarget,
-                chipBounds = chipBounds,
-                sectionBounds = sectionBounds,
-                sectionGrabBounds = sectionGrabBounds,
-                onToggle = { s, i -> applyEdited(editedLayout().toggleVisible(s, i)) },
-                onDelete = { s -> applyEdited(editedLayout().removeSection(s)) },
-                onAdd = { applyEdited(editedLayout().addSection()) },
-                onDragStart = { item, local ->
-                    dragItem = item
-                    dragGrab = local
-                    dragFinger = (chipBounds[item]?.topLeft ?: Offset.Zero) + local
-                    retarget()
-                },
-                onDrag = { delta -> dragFinger += delta; retarget() },
-                onDrop = {
-                    val target = dropTarget
-                    val moving = dragItem
-                    if (target != null && moving != null) {
-                        val cur = editedLayout()
-                        val fSec = cur.sections.indexOfFirst { s -> s.entries.any { it.item == moving } }
-                        val fIdx = if (fSec >= 0) cur.sections[fSec].entries.indexOfFirst { it.item == moving } else -1
-                        if (fSec >= 0 && fIdx >= 0) {
-                            applyEdited(cur.moveItem(fSec, fIdx, target.first, target.second))
-                        }
-                    }
-                    dragItem = null
-                    dropTarget = null
-                },
-                onCancel = {
-                    dragItem = null
-                    dropTarget = null
-                },
-                onSectionDragStart = { sec, local ->
-                    dragSection = sec
-                    val grab = sectionGrabBounds[sec]?.topLeft ?: sectionBounds[sec]?.topLeft ?: Offset.Zero
-                    val card = sectionBounds[sec]?.topLeft ?: Offset.Zero
-                    dragFinger = grab + local
-                    dragGrab = dragFinger - card
-                    retargetSection()
-                },
-                onSectionDrag = { delta -> dragFinger += delta; retargetSection() },
-                onSectionDrop = {
-                    val from = dragSection
-                    val insertAt = sectionDropTarget
-                    if (from != null && insertAt != null) {
-                        val cur = editedLayout()
-                        val to = (if (insertAt > from) insertAt - 1 else insertAt).coerceIn(0, cur.sections.lastIndex)
-                        if (to != from) applyEdited(cur.moveSection(from, to))
-                    }
-                    dragSection = null
-                    sectionDropTarget = null
-                },
-                onSectionCancel = {
-                    dragSection = null
-                    sectionDropTarget = null
-                },
-            )
-
-            HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_backup))
-            Text(stringResource(R.string.pref_backup_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { onBackup(true) }) { Text(stringResource(R.string.export_settings), fontSize = 13.sp) }
-                TextButton(onClick = { onBackup(false) }) { Text(stringResource(R.string.import_settings), fontSize = 13.sp) }
-            }
-            Spacer(Modifier.size(8.dp))
         }
+    }
+    if (pickingAppIcon) {
+        IconPicker(
+            current = currentAppIcon,
+            onPick = { AppIcons.apply(ctx, it); currentAppIcon = it },
+            onDismiss = { pickingAppIcon = false },
+        )
     }
         // The dragged chip/section's floating copy: a pane-root sibling so the scroll never clips it.
         val gx = (dragFinger.x - dragGrab.x - paneTopLeft.x).toInt()
@@ -742,13 +958,41 @@ fun PreferencesPane(
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(text, color = LocalPalette.current.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+private fun InsetBlock(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun InsetDropdownRow(
+    label: String,
+    options: List<Pair<String, String>>,
+    selectedId: String,
+    subtitle: String? = null,
+    onSelect: (String) -> Unit,
+) {
+    val tokens = LocalAppleTokens.current
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, color = tokens.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = tokens.textSecondary, fontSize = 12.sp)
+            }
+        }
+        OptionDropdown(options, selectedId, onSelect)
+    }
 }
 
 @Composable
 private fun FieldLabel(text: String) {
-    Text(text, color = LocalPalette.current.accent.toComposeColor(), fontSize = 13.sp)
+    Text(text, color = LocalAppleTokens.current.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -797,20 +1041,22 @@ private fun CustomMaterialControls(prefs: Preferences, update: (Preferences) -> 
 
 @Composable
 private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(12.dp)
     Box(
         Modifier
-            .clip(MaterialTheme.shapes.small)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-            .border(1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
+            .clip(shape)
+            .background(if (selected) tokens.accentSoft else tokens.cardRaised)
+            .border(if (selected) 1.2.dp else 0.75.dp, if (selected) tokens.accent else tokens.separator, shape)
             .semantics { this.selected = selected }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .applePressClickable(haptic = true, onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
     ) {
         Text(
             label,
-            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
-            fontSize = 14.sp,
+            color = if (selected) tokens.accentText else tokens.textPrimary,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
         )
@@ -1062,11 +1308,24 @@ internal fun PageColorGridPopup(initial: Rgba?, onDismiss: () -> Unit, onPick: (
 }
 
 @Composable
-private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onChange(!checked) }) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
-        Spacer(Modifier.width(2.dp))
-        Text(label, color = LocalPalette.current.text.toComposeColor(), fontSize = 14.sp)
+private fun CheckRow(label: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
+    val tokens = LocalAppleTokens.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(role = Role.Switch) { onChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, color = tokens.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = tokens.textSecondary, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+        }
+        AppleSwitch(checked = checked, onCheckedChange = onChange)
     }
 }
 
@@ -1095,17 +1354,22 @@ private fun MillimetreField(label: String, value: Double, onChange: (Double) -> 
 @Composable
 private fun OptionDropdown(options: List<Pair<String, String>>, selectedId: String, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val label = options.firstOrNull { it.first == selectedId }?.second ?: options.first().second
+    val shape = RoundedCornerShape(12.dp)
     Box {
-        Box(
+        Row(
             Modifier
-                .clip(MaterialTheme.shapes.small)
-                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-                .clickable { expanded = true }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .clip(shape)
+                .background(tokens.cardRaised)
+                .border(0.75.dp, tokens.separator, shape)
+                .applePressClickable { expanded = true }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(label, color = palette.text.toComposeColor(), fontSize = 14.sp)
+            Text(label, color = tokens.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Icon(XnotesIcons.chevronDown, null, tint = tokens.textSecondary, modifier = Modifier.size(14.dp))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (id, lbl) ->

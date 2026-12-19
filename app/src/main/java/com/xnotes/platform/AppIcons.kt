@@ -8,41 +8,28 @@ import androidx.annotation.StringRes
 import com.xnotes.R
 import java.util.concurrent.Executors
 
-/** A launcher icon xnotes ships, in the order the picker shows them: its activity alias and its adaptive icon. */
+/** Launcher icons BrokenNote ships, in the order the icon picker presents them. */
 enum class AppIcon(val alias: String, @param:DrawableRes val icon: Int, @param:StringRes val label: Int) {
-    BUBBLEGUM("com.xnotes.MainActivity", R.mipmap.ic_launcher, R.string.icon_bubblegum),
-    CREAM_ROSE("com.xnotes.IconCreamRose", R.mipmap.ic_launcher_cream_rose, R.string.icon_cream_rose),
-    INK_TILE("com.xnotes.IconInkTile", R.mipmap.ic_launcher_ink_tile, R.string.icon_ink_tile),
-    GRAPHITE("com.xnotes.IconGraphite", R.mipmap.ic_launcher_graphite, R.string.icon_graphite),
-    SUMI("com.xnotes.IconSumi", R.mipmap.ic_launcher_sumi, R.string.icon_sumi),
-    POW("com.xnotes.IconPow", R.mipmap.ic_launcher_pow, R.string.icon_pow),
-    MARBLING("com.xnotes.IconMarbling", R.mipmap.ic_launcher_marbling, R.string.icon_marbling),
-    CLASSIC("com.xnotes.IconClassic", R.mipmap.ic_launcher_classic, R.string.icon_classic),
+    COBALT_PEN("com.xnotes.MainActivity", R.mipmap.ic_launcher, R.string.icon_cobalt_pen),
+    AMBER_NOTEPAD("com.xnotes.IconAmber", R.mipmap.ic_launcher_amber, R.string.icon_amber_notepad),
+    PORCELAIN_PEN("com.xnotes.IconPorcelain", R.mipmap.ic_launcher_porcelain, R.string.icon_porcelain_pen),
+    MIDNIGHT_STYLUS("com.xnotes.IconMidnight", R.mipmap.ic_launcher_midnight, R.string.icon_midnight_stylus),
+    GLASS_COBALT("com.xnotes.IconGlassCobalt", R.mipmap.ic_launcher_glass_cobalt, R.string.icon_glass_cobalt),
+    GLASS_DARK("com.xnotes.IconGlassDark", R.mipmap.ic_launcher_glass_dark, R.string.icon_glass_dark),
 }
 
-/** Which launcher icon shows. Exactly one alias is enabled; the system keeps that across updates. */
+/** Manages which BrokenNote launcher icon alias is enabled. */
 object AppIcons {
-    // One at a time, so quick taps cannot interleave and leave every alias off.
     private val worker = Executors.newSingleThreadExecutor()
 
-    // Aliases of icons no longer offered, kept so a launcher entry using one stays; each draws as the icon it maps to.
-    private val retired = mapOf(
-        "com.xnotes.IconLime" to AppIcon.BUBBLEGUM,
-        "com.xnotes.IconAqua" to AppIcon.BUBBLEGUM,
-        "com.xnotes.IconCreamTile" to AppIcon.INK_TILE,
-    )
-
     fun current(context: Context): AppIcon =
-        AppIcon.entries.firstOrNull { isOn(context, it.alias) }
-            ?: retired.entries.firstOrNull { isOn(context, it.key) }?.value
-            ?: AppIcon.BUBBLEGUM
+        AppIcon.entries.firstOrNull { isOn(context, it.alias) } ?: AppIcon.COBALT_PEN
 
-    /** Show [icon], off the main thread: its alias goes on before the others go off, so the launcher always has one. */
     fun apply(context: Context, icon: AppIcon) {
         val app = context.applicationContext
         worker.execute {
             set(app, icon.alias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
-            (AppIcon.entries.map { it.alias } + retired.keys).filter { it != icon.alias && isOn(app, it) }
+            AppIcon.entries.map { it.alias }.filter { it != icon.alias && isOn(app, it) }
                 .forEach { set(app, it, PackageManager.COMPONENT_ENABLED_STATE_DISABLED) }
         }
     }
@@ -50,7 +37,7 @@ object AppIcons {
     private fun isOn(context: Context, alias: String): Boolean =
         when (runCatching { context.packageManager.getComponentEnabledSetting(ComponentName(context, alias)) }.getOrNull()) {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> alias == AppIcon.BUBBLEGUM.alias // the manifest enables it alone
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> alias == AppIcon.COBALT_PEN.alias
             else -> false
         }
 

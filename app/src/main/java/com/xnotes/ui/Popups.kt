@@ -88,8 +88,13 @@ import com.xnotes.platform.FontCatalog
 import com.xnotes.platform.TemplateLibrary
 import com.xnotes.settings.Preferences
 import com.xnotes.settings.SwatchRole
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
@@ -587,8 +592,8 @@ internal fun PopupTitle(text: String) {
 internal fun ToggleRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.width(220.dp)) {
         val palette = LocalPalette.current
-        Text(label, color = (if (enabled) palette.text else palette.textDim).toComposeColor(), fontSize = 12.sp)
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Text(label, color = (if (enabled) palette.text else palette.textDim).toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        AppleSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
@@ -679,11 +684,11 @@ internal fun DropdownMenu(
     modifier: Modifier = Modifier,
     offset: DpOffset = LocalMenuOffset.current,
     properties: PopupProperties = PopupProperties(focusable = true),
-    shape: Shape = MaterialTheme.shapes.large,
-    containerColor: Color = LocalPalette.current.menuBg.toComposeColor(),
+    shape: Shape = RoundedCornerShape(22.dp),
+    containerColor: Color = LocalAppleTokens.current.glassStrongTop,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val opened = remember(expanded) { Eyedropper.ended }
     val ended = expanded && Eyedropper.ended != opened
     LaunchedEffect(ended) { if (ended) onDismissRequest() }
@@ -695,7 +700,8 @@ internal fun DropdownMenu(
         properties = properties,
         shape = shape,
         containerColor = containerColor,
-        border = BorderStroke(1.dp, palette.border.toComposeColor()),
+        shadowElevation = 14.dp,
+        border = BorderStroke(1.1.dp, tokens.glassSpecularTop),
     ) {
         // A menu or tip opened from inside this one hangs off its own row, not beside the rail.
         CompositionLocalProvider(LocalMenuOffset provides DpOffset.Zero, LocalTipSide provides TipSide.BELOW) { content() }
@@ -705,24 +711,16 @@ internal fun DropdownMenu(
 /** A bar's icons sit this far in from its rounded ends. */
 internal val BAR_END = 4.dp
 
-/** The frame of a bar or card floating by what it acts on: the menus' surface and corners, lifted off the page. */
+/** Floating glossy Liquid Glass capsule for canvas action bars, selection bars, and floating tool cards. */
 @Composable
-internal fun Modifier.floatingBar(shape: Shape = MaterialTheme.shapes.large): Modifier {
-    val palette = LocalPalette.current
-    return shadow(6.dp, shape)
-        .background(palette.menuBg.toComposeColor(), shape)
-        .border(1.dp, palette.border.toComposeColor(), shape)
-        .clip(shape)
+internal fun Modifier.floatingBar(shape: Shape = RoundedCornerShape(22.dp)): Modifier {
+    return liquidGlassSurface(shape = shape, elevation = 14.dp, strong = false)
 }
 
 /** A menu's rows sit this far in from its edges, so a press or the current choice is a pill. */
 private val MENU_ROW_INSET = 8.dp
 
-/**
- * The app's menu row: rounded and inset from the menu's edges, its icons dim beside its label.
- * [selected] fills it with the selection container and [danger] colours a destructive action.
- * Shadows material3's composable like [DropdownMenu] does.
- */
+/** Apple-styled menu row with spring press scale and WCAG-verified accent highlight. */
 @Composable
 internal fun DropdownMenuItem(
     text: @Composable () -> Unit,
@@ -735,21 +733,22 @@ internal fun DropdownMenuItem(
     danger: Boolean = false,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val fg = when {
-        !enabled -> palette.disabled
-        selected -> palette.selectionForeground
-        danger -> palette.danger
-        else -> palette.text
-    }.toComposeColor()
-    val iconTint = if (enabled && !selected && !danger) palette.textDim.toComposeColor() else fg
+        !enabled -> palette.disabled.toComposeColor()
+        selected -> tokens.accentText
+        danger -> tokens.red
+        else -> tokens.textPrimary
+    }
+    val iconTint = if (enabled && !selected && !danger) tokens.textSecondary else fg
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = MENU_ROW_INSET, vertical = 1.dp)
             .sizeIn(minWidth = 112.dp, maxWidth = 280.dp, minHeight = 42.dp)
-            .clip(MaterialTheme.shapes.small)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) tokens.accentSoft else Color.Transparent)
+            .applePressClickable(enabled = enabled, pressedScale = 0.98f, role = Role.Button, onClick = onClick)
             .padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

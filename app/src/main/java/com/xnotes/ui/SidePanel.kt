@@ -1,6 +1,10 @@
 package com.xnotes.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.Brush
+import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.appleDirectionalTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -142,19 +146,32 @@ fun SidePanel(
             },
         )
     }
+    val tokens = LocalAppleTokens.current
     Column(
         Modifier
-            .width(224.dp)
+            .width(232.dp)
             .fillMaxHeight()
-            .background(palette.panel.toComposeColor()),
+            .background(Brush.verticalGradient(listOf(tokens.glassStrongTop, tokens.glassStrongBot)))
+            .border(0.6.dp, tokens.separator),
     ) {
         PanelTabs(editor)
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            when (tab) {
-                SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertPdfAt, onInsertImagePagesAt) { pickingCover = true }
-                SidePanelTab.CONTENTS -> ContentsTab(editor)
-                SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
-                SidePanelTab.SEARCH -> SearchTab(editor)
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    appleDirectionalTransition(
+                        forward = targetState.ordinal > initialState.ordinal,
+                        reduceMotion = tokens.reduceMotion,
+                    )
+                },
+                label = "SidePanelTabTransition",
+            ) { currentTab ->
+                when (currentTab) {
+                    SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertPdfAt, onInsertImagePagesAt) { pickingCover = true }
+                    SidePanelTab.CONTENTS -> ContentsTab(editor)
+                    SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
+                    SidePanelTab.SEARCH -> SearchTab(editor)
+                }
             }
             if (tab == SidePanelTab.PAGES && editor.inPageSelectionMode) {
                 PageSelectionBar(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, Modifier.align(Alignment.BottomCenter))
@@ -170,7 +187,8 @@ private fun PanelTabs(editor: Editor) {
     var cell by remember { mutableStateOf(0f) }
     val glide = rememberGlide(if (cell > 0f) cell * (editor.sidePanelTab.ordinal + 0.5f) else null)
     val shape = MaterialTheme.shapes.small
-    val fill = palette.selectionBackground.toComposeColor()
+    val tokens = LocalAppleTokens.current
+    val fill = tokens.accentSoft
     Row(
         Modifier
             .fillMaxWidth()
@@ -202,9 +220,10 @@ private val TAB_PILL_H = 32.dp
 @Composable
 private fun RowScope.PanelTab(editor: Editor, tab: SidePanelTab, icon: ImageVector, label: String, shortcut: String? = null) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val selected = editor.sidePanelTab == tab
     val tint by animateColorAsState(
-        (if (selected) palette.selectionForeground else palette.accent).toComposeColor(),
+        if (selected) tokens.accentText else tokens.textSecondary,
         tween(GLIDE_TINT_MS),
         label = "tabTint",
     )

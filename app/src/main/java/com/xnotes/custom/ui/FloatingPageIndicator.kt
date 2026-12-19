@@ -51,7 +51,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.ui.Editor
+import com.xnotes.ui.theme.AppleProminentButton
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.delay
 
@@ -81,10 +87,7 @@ fun FloatingPageIndicator(
 
     Row(
         modifier = modifier
-            .shadow(4.dp, pillShape)
-            .clip(pillShape)
-            .background(palette.menuBg.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), pillShape)
+            .liquidGlassSurface(shape = pillShape, elevation = 12.dp, strong = false)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -93,11 +96,11 @@ fun FloatingPageIndicator(
             .height(44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left half: stacked current / total page fraction -> opens Go to page dialog
+        // Left half: stacked current / total page fraction -> opens Go to page FrostedModalSheet
         Column(
             modifier = Modifier
                 .widthIn(min = 52.dp)
-                .clickable(role = Role.Button) { dialogOpen = true }
+                .applePressClickable(haptic = true, role = Role.Button) { dialogOpen = true }
                 .semantics { contentDescription = "$goToPageLabel ($currentPage / $pageCount)" }
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -141,7 +144,7 @@ fun FloatingPageIndicator(
         // Right half: zoom percentage -> fit to width
         Box(
             modifier = Modifier
-                .clickable(role = Role.Button) { editor.fitWidth() }
+                .applePressClickable(haptic = true, role = Role.Button) { editor.fitWidth() }
                 .semantics { contentDescription = "$fitWidthLabel ($zoomPercent%)" }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
@@ -209,96 +212,76 @@ fun GoToPageDialog(
         runCatching { focusRequester.requestFocus() }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        val cardShape = RoundedCornerShape(24.dp)
-        val accent = palette.accent.toComposeColor()
-        val fieldShape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+    val tokens = LocalAppleTokens.current
+    FrostedModalSheet(
+        title = stringResource(R.string.title_go_to_page),
+        subtitle = "Enter a page between 1 and $pageCount",
+        onDismiss = onDismiss,
+        maxWidth = 380.dp,
+        scrollable = false,
+    ) { dismissAnimated ->
+        val accent = tokens.accent
+        val fieldShape = RoundedCornerShape(16.dp)
 
         Column(
-            modifier = Modifier
-                .width(296.dp)
-                .shadow(10.dp, cardShape)
-                .clip(cardShape)
-                .background(palette.menuBg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), cardShape)
-                .padding(horizontal = 24.dp, vertical = 22.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = stringResource(R.string.title_go_to_page),
-                color = palette.text.toComposeColor(),
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-            )
-
-            Spacer(Modifier.height(20.dp))
-
-            // Tinted underlined page input pill with `/ total`
-            Column(
+            Row(
                 modifier = Modifier
-                    .width(176.dp)
+                    .fillMaxWidth()
+                    .height(54.dp)
                     .clip(fieldShape)
-                    .background(accent.copy(alpha = 0.12f)),
+                    .background(tokens.glassInnerTile)
+                    .border(
+                        width = 1.2.dp,
+                        color = if (showRangeError) tokens.red else tokens.glassInnerRim,
+                        shape = fieldShape,
+                    )
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
-                Row(
+                BasicTextField(
+                    value = field,
+                    onValueChange = { incoming ->
+                        val digits = incoming.text.filter { it.isDigit() }.take(maxDigits)
+                        val selStart = incoming.selection.start.coerceIn(0, digits.length)
+                        val selEnd = incoming.selection.end.coerceIn(0, digits.length)
+                        field = incoming.copy(
+                            text = digits,
+                            selection = TextRange(selStart, selEnd),
+                        )
+                    },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = tokens.textPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.End,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    cursorBrush = SolidColor(accent),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onGo = { submit() },
+                        onDone = { submit() },
+                    ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    BasicTextField(
-                        value = field,
-                        onValueChange = { incoming ->
-                            val digits = incoming.text.filter { it.isDigit() }.take(maxDigits)
-                            val selStart = incoming.selection.start.coerceIn(0, digits.length)
-                            val selEnd = incoming.selection.end.coerceIn(0, digits.length)
-                            field = incoming.copy(
-                                text = digits,
-                                selection = TextRange(selStart, selEnd),
-                            )
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = palette.text.toComposeColor(),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.End,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        cursorBrush = SolidColor(accent),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Go,
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onGo = { submit() },
-                            onDone = { submit() },
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "/ $pageCount",
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Normal,
-                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .background(if (showRangeError) palette.danger.toComposeColor() else accent),
+                        .weight(1f)
+                        .focusRequester(focusRequester),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "/ $pageCount",
+                    color = tokens.textSecondary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
                 )
             }
 
@@ -306,40 +289,30 @@ fun GoToPageDialog(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = stringResource(R.string.go_to_page_range_hint, pageCount),
-                    color = palette.danger.toComposeColor(),
-                    fontSize = 12.sp,
+                    color = tokens.red,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
                 )
-            } else {
-                Spacer(Modifier.height(14.dp))
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) {
-                    Text(
-                        text = stringResource(R.string.cancel),
-                        color = palette.text.toComposeColor(),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                TextButton(
+                AppleTintedButton(
+                    text = stringResource(R.string.cancel),
+                    onClick = { dismissAnimated() },
+                    modifier = Modifier.weight(1f),
+                )
+                AppleProminentButton(
+                    text = stringResource(R.string.go_to_page_ok),
                     onClick = { submit() },
                     enabled = valid,
-                ) {
-                    Text(
-                        text = stringResource(R.string.go_to_page_ok),
-                        color = if (valid) accent else palette.disabled.toComposeColor(),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

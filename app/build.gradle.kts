@@ -22,11 +22,11 @@ android {
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
-        applicationId = "com.xnotes"
+        applicationId = "com.likhon.brokennote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 72
-        versionName = "0.9.11"
+        versionCode = 1
+        versionName = "1.0.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -71,9 +71,7 @@ android {
 
     buildTypes {
         debug {
-            // [FORK:identity] Side-by-side install alongside official XNotes
-            applicationIdSuffix = ".md.debug"
-            versionNameSuffix = "-md-debug"
+            // BrokenNote debug uses the canonical com.likhon.brokennote package ID directly.
         }
         release {
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")

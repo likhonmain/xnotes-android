@@ -50,7 +50,10 @@ import com.xnotes.R
 import com.xnotes.core.model.Rgba
 import com.xnotes.settings.SwatchRole
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
@@ -123,6 +126,7 @@ internal fun MenuCard(groups: List<MenuGroup>) {
 @Composable
 internal fun MenuSwitch(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -133,13 +137,14 @@ internal fun MenuSwitch(label: String, checked: Boolean, enabled: Boolean = true
     ) {
         Text(
             label,
-            color = (if (enabled) palette.text else palette.disabled).toComposeColor(),
+            color = if (enabled) tokens.textPrimary else palette.disabled.toComposeColor(),
             fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        AppleSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
@@ -373,18 +378,20 @@ internal fun MenuTile(icon: ImageVector, label: String, selected: Boolean, size:
 /** A button on the sheet under the cards, such as the tape's Reveal all. */
 @Composable
 internal fun MenuAction(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
     Row(
         modifier
             .height(44.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .background(panelColors().card)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clip(shape)
+            .background(tokens.glassInnerTile)
+            .border(0.8.dp, tokens.glassInnerRim, shape)
+            .applePressClickable(haptic = true, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        Icon(icon, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
-        Text(label, color = palette.text.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Icon(icon, null, tint = tokens.accentText, modifier = Modifier.size(16.dp))
+        Text(label, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

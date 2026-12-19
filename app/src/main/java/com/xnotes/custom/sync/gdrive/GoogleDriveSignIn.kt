@@ -40,6 +40,10 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.xnotes.R
 import com.xnotes.custom.sync.ui.SyncIcons
+import com.xnotes.ui.theme.AppleProminentButton
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.launch
@@ -156,51 +160,43 @@ fun GoogleDriveSignIn(
 
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedButton(onClick = onBack, enabled = !busy) {
-                Text(stringResource(R.string.sync_back), fontSize = 13.sp)
-            }
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = { showNotice = true }, enabled = !busy) {
-                Text(stringResource(R.string.sync_sign_in), fontSize = 13.sp)
-            }
+            AppleTintedButton(
+                text = stringResource(R.string.sync_back),
+                enabled = !busy,
+                onClick = onBack,
+            )
+            AppleProminentButton(
+                text = stringResource(R.string.sync_sign_in),
+                enabled = !busy,
+                onClick = { showNotice = true },
+            )
         }
     }
 
     if (showNotice) {
-        AlertDialog(
-            onDismissRequest = { showNotice = false },
-            title = {
-                Text(
-                    stringResource(R.string.sync_gdrive_notice_title),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            },
-            text = {
-                Text(
-                    stringResource(R.string.sync_gdrive_notice_body),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 13.sp,
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { showNotice = false }) {
-                    Text(stringResource(R.string.sync_cancel))
-                }
-            },
-            confirmButton = {
-                Button(
+        FrostedModalSheet(
+            title = stringResource(R.string.sync_gdrive_notice_title),
+            subtitle = stringResource(R.string.sync_gdrive_notice_body),
+            onDismiss = { showNotice = false },
+            maxWidth = 460.dp,
+            scrollable = false,
+        ) { dismissAnimated ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                AppleTintedButton(stringResource(R.string.sync_cancel), onClick = dismissAnimated)
+                AppleProminentButton(
+                    text = stringResource(R.string.sync_continue),
                     onClick = {
                         showNotice = false
                         startAuthorization()
                     },
-                ) {
-                    Text(stringResource(R.string.sync_continue))
-                }
-            },
-        )
+                )
+            }
+        }
     }
 }

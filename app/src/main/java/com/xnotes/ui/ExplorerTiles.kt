@@ -1,6 +1,8 @@
 package com.xnotes.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -9,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,8 +52,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -73,7 +78,9 @@ import com.xnotes.settings.ExplorerSortKey
 import com.xnotes.settings.ExplorerView
 import com.xnotes.settings.ThumbShape
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 import java.time.ZoneId
 
@@ -366,42 +373,56 @@ private fun Modifier.registered(b: ExplorerBody, e: BrowseEntry): Modifier {
 @Composable
 internal fun GridFileTile(b: ExplorerBody, e: BrowseEntry) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val selecting = b.host.selecting()
     val selected = b.host.isSelected(e)
     val code = b.colorOf(e)?.let { codeTint(it, palette) }
-    val accent = palette.accent.toComposeColor()
-    val shape = MaterialTheme.shapes.medium
+    val accent = tokens.accent
+    val cardShape = RoundedCornerShape(18.dp)
+    val thumbShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && !tokens.reduceMotion) 0.972f else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
+        label = "GridTilePress",
+    )
     Column(
         Modifier
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .alpha(if (b.host.isCut(e)) 0.4f else 1f)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { b.host.onClick(e) }
+            .shadow(if (tokens.isDark) 0.dp else 2.5.dp, cardShape, ambientColor = Color(0x100A0F1A), spotColor = Color(0x140A0F1A))
+            .clip(cardShape)
+            .background(tokens.cardBg)
+            .border(if (selected) 2.dp else 0.75.dp, if (selected) accent else (code ?: tokens.separator), cardShape)
+            .clickable(interactionSource = src, indication = null) { b.host.onClick(e) }
             .registered(b, e),
     ) {
-        // Only the thumbnail is outlined, so the colour code and selection show on it alone.
         Box(
             Modifier.fillMaxWidth().aspectRatio(if (b.view.thumb == ThumbShape.PAGE) 100f / 141f else 1f)
-                .clip(shape).border(if (selected) 2.dp else 1.dp, if (selected) accent else (code ?: palette.border.toComposeColor()), shape),
+                .clip(thumbShape),
         ) {
             EntryThumb(b.editor, e, b.view.thumb, Modifier.fillMaxSize())
-            if (selected) Box(Modifier.fillMaxSize().background(palette.selectionBackground.withAlpha(77).toComposeColor()))
+            if (selected) Box(Modifier.fillMaxSize().background(tokens.accentSoft))
             ThumbBadges(b, e)
             if (selecting) CheckRing(selected, Modifier.align(Alignment.TopStart).padding(8.dp))
         }
+        Box(Modifier.fillMaxWidth().height(0.6.dp).background(tokens.separator))
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 50.dp)
-                .padding(start = 10.dp, end = 2.dp, top = 7.dp, bottom = 8.dp),
+                .heightIn(min = 52.dp)
+                .padding(start = 12.dp, end = 4.dp, top = 7.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(b.label(e), color = palette.text.toComposeColor(), fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(b.label(e), color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val meta = b.metaText(e)
                 if (meta.isNotEmpty()) {
-                    Text(meta, color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(meta, color = tokens.textSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (!selecting) EntryMenuButton(b, e, palette.textDim.toComposeColor())
+            if (!selecting) EntryMenuButton(b, e, tokens.textSecondary)
         }
     }
 }
@@ -428,42 +449,51 @@ internal fun FolderChipTile(b: ExplorerBody, e: BrowseEntry, height: Dp = 60.dp)
             b.host.onPulseDone(e)
         }
     }
-    val shape = MaterialTheme.shapes.small
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(16.dp)
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && !tokens.reduceMotion) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
+        label = "FolderChipPress",
+    )
     Row(
         Modifier
             .fillMaxWidth()
             .height(height)
-            .scale(pulse.value)
+            .graphicsLayer { scaleX = pressScale * pulse.value; scaleY = pressScale * pulse.value }
             .registered(b, e)
+            .shadow(if (tokens.isDark) 0.dp else 1.5.dp, shape, ambientColor = Color(0x0E0A0F1A), spotColor = Color(0x120A0F1A))
             .clip(shape)
-            .background(if (active) palette.selectionBackground.toComposeColor() else Color.Transparent)
+            .background(if (active) tokens.accentSoft else tokens.cardBg)
             .then(if (!active && code != null) Modifier.colorHatch(code) else Modifier)
-            .border(1.dp, if (active) accent else (code ?: palette.border.toComposeColor()), shape)
+            .border(if (active) 1.5.dp else 0.75.dp, if (active) tokens.accent else (code ?: tokens.separator), shape)
             .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = src,
                 indication = null,
                 onClick = { b.host.onClick(e) },
                 onLongClick = { b.host.onLongClick(e) },
             )
             .alpha(if (b.host.isCut(e)) 0.4f else 1f)
-            .padding(start = 12.dp, end = 2.dp),
+            .padding(start = 13.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(XnotesIcons.folder, null, tint = if (active) onAccent else (code ?: palette.textDim.toComposeColor()), modifier = Modifier.size(22.dp))
+        Icon(XnotesIcons.folder, null, tint = if (active) tokens.accentText else (code ?: tokens.accent), modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(b.label(e), color = if (active) onAccent else palette.text.toComposeColor(), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(b.label(e), color = if (active) tokens.accentText else tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val meta = b.metaOverride?.invoke(e) ?: b.counts[e.documentUri]?.let { itemsLabel(b.words, it) }
-            if (meta != null) Text(meta, color = if (active) onAccent else palette.textDim.toComposeColor(), fontSize = 11.5.sp, maxLines = 1)
+            if (meta != null) Text(meta, color = if (active) tokens.accentText else tokens.textSecondary, fontSize = 11.5.sp, maxLines = 1)
         }
-        if (b.host.isPinned(e)) Icon(XnotesIcons.pin, stringResource(R.string.pinned_to_sidebar), tint = if (active) onAccent else palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
+        if (b.host.isPinned(e)) Icon(XnotesIcons.pin, stringResource(R.string.pinned_to_sidebar), tint = if (active) tokens.accentText else tokens.textSecondary, modifier = Modifier.size(14.dp))
         // Kept in select mode so the chip never changes width; there it only ends the selection.
         if (selecting) {
             IconButton(onClick = { b.host.onClick(e) }, modifier = Modifier.size(width = 32.dp, height = 40.dp)) {
-                Icon(XnotesIcons.more, null, tint = if (active) onAccent else palette.textDim.toComposeColor(), modifier = Modifier.size(17.dp))
+                Icon(XnotesIcons.more, null, tint = if (active) tokens.accentText else tokens.textSecondary, modifier = Modifier.size(17.dp))
             }
         } else {
-            EntryMenuButton(b, e, palette.textDim.toComposeColor())
+            EntryMenuButton(b, e, tokens.textSecondary)
         }
     }
 }
@@ -788,24 +818,33 @@ internal fun HomeShelves(
 @Composable
 private fun RecentCard(b: ExplorerBody, r: RecentEntry, onOpen: (BrowseEntry) -> Unit) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val e = r.entry
-    val shape = MaterialTheme.shapes.medium
+    val cardShape = RoundedCornerShape(18.dp)
+    val thumbShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
     val code = b.colorOf(e)?.let { codeTint(it, palette) }
     Column(
-        Modifier.width(168.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onOpen(e) },
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        Modifier
+            .width(172.dp)
+            .shadow(if (tokens.isDark) 0.dp else 2.dp, cardShape, ambientColor = Color(0x100A0F1A), spotColor = Color(0x140A0F1A))
+            .clip(cardShape)
+            .background(tokens.cardBg)
+            .border(0.75.dp, code ?: tokens.separator, cardShape)
+            .applePressClickable(pressedScale = 0.972f) { onOpen(e) },
     ) {
-        Box(Modifier.size(168.dp).clip(shape).border(1.dp, code ?: palette.border.toComposeColor(), shape)) {
+        Box(Modifier.size(172.dp, 136.dp).clip(thumbShape)) {
             EntryThumb(b.editor, e, ThumbShape.TOP, Modifier.fillMaxSize())
-            ThumbBadges(b, e, 6.dp)
+            ThumbBadges(b, e, 7.dp)
         }
-        Spacer(Modifier.height(4.dp))
-        Text(b.label(e), color = palette.text.toComposeColor(), fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(openedLabel(b.words, r.opened, b.now, b.zone), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, maxLines = 1)
-        r.where?.let { where ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(XnotesIcons.folder, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(12.dp))
-                Text(where, color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxWidth().height(0.6.dp).background(tokens.separator))
+        Column(Modifier.padding(horizontal = 11.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(b.label(e), color = tokens.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(openedLabel(b.words, r.opened, b.now, b.zone), color = tokens.textSecondary, fontSize = 11.5.sp, maxLines = 1)
+            r.where?.let { where ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(XnotesIcons.folder, null, tint = tokens.textMuted, modifier = Modifier.size(12.dp))
+                    Text(where, color = tokens.textSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -868,12 +907,20 @@ internal fun PinnedCard(b: ExplorerBody, e: BrowseEntry, whole: Boolean) {
 /** A heading over a Home shelf, with an optional action at its end. */
 @Composable
 internal fun ShelfTitle(title: String, action: String? = null, onAction: () -> Unit = {}) {
-    val palette = LocalPalette.current
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = palette.text.toComposeColor(), fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+    val tokens = LocalAppleTokens.current
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = tokens.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, modifier = Modifier.weight(1f))
         if (action != null) {
-            Text(action, color = palette.accent.toComposeColor(), fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clip(MaterialTheme.shapes.extraSmall).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 4.dp))
+            Text(
+                action,
+                color = tokens.accentText,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .applePressClickable(onClick = onAction)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }

@@ -2,28 +2,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- The infinite canvas renders on GLES 3.0. Not required: the paged notebook does not use
-         it, so a device without it keeps the rest of the app. -->
     <uses-feature android:glEsVersion="0x00030000" android:required="false" />
 
-    <!-- [FORK:sync] Opt-in cloud sync (Google Drive, Nextcloud / WebDAV, Dropbox); off by default. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Recording a note's audio: the microphone, asked for the first time Record is chosen, and a
-         foreground service so a recording carries on with the screen off or another app in front.
-         Android 13 and later also ask whether that service may show its notification. -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <!-- Drawing a PDF's pages again once its note is closed goes on after xnotes leaves the screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- The apps that act on selected text ("Translate", "Search"), listed in a PDF text
-         selection's menu; Android 11 and later hide them from apps that do not ask. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -31,17 +22,16 @@
         </intent>
     </queries>
 
-    <!-- Left to right in every locale: the chrome places menus and overlays by screen coordinates. -->
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:resizeableActivity="true"
         android:supportsRtl="false"
-        android:theme="@style/Theme.Xnotes">
-        <!-- [FORK:multiwindow] Declare multi-instance support for Android 15/16 System UI & Samsung One UI taskbar/floating/split windows -->
+        android:theme="@style/Theme.BrokenNote">
         <property
             android:name="android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI"
             android:value="true" />
@@ -52,7 +42,7 @@
             android:name="com.samsung.android.sdk.multiwindow.multiinstance.enable"
             android:value="true" />
         <meta-data
-            android:name="com.samsung.android.multiwindow.support.multiinstance"
+            android:name="android.multiwindow.support.multiinstance"
             android:value="true" />
 
         <activity
@@ -61,27 +51,24 @@
             android:launchMode="singleInstancePerTask"
             android:maxRecents="10"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.Xnotes.Splash"
+            android:theme="@style/Theme.BrokenNote.Splash"
             android:hardwareAccelerated="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|uiMode"
             android:windowSoftInputMode="adjustResize">
             <property
                 android:name="android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI"
                 android:value="true" />
-            <!-- "Open with" a PDF from a file manager: import it into a new note. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
-            <!-- "Share" a PDF to xnotes: same import. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
-            <!-- "Open with" or "Share" a markdown file: import it into a new note as its text. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -97,7 +84,7 @@
             </intent-filter>
         </activity>
 
-        <!-- The launcher entry: an alias, so the icon can switch; the old name keeps shortcuts working. -->
+        <!-- Default BrokenNote launcher entry (#2 Classic Cobalt Studio Page & Sculpted Dark Pen) -->
         <activity-alias
             android:name=".MainActivity"
             android:exported="true"
@@ -108,12 +95,12 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- The other icons, off until one is picked. -->
+        <!-- Alternate BrokenNote icons -->
         <activity-alias
-            android:name=".IconCreamRose"
+            android:name=".IconAmber"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_cream_rose"
+            android:icon="@mipmap/ic_launcher_amber"
             android:targetActivity=".EditorActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -121,10 +108,10 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".IconInkTile"
+            android:name=".IconPorcelain"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_ink_tile"
+            android:icon="@mipmap/ic_launcher_porcelain"
             android:targetActivity=".EditorActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -132,10 +119,10 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".IconGraphite"
+            android:name=".IconMidnight"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_graphite"
+            android:icon="@mipmap/ic_launcher_midnight"
             android:targetActivity=".EditorActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -143,10 +130,10 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".IconSumi"
+            android:name=".IconGlassCobalt"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_sumi"
+            android:icon="@mipmap/ic_launcher_glass_cobalt"
             android:targetActivity=".EditorActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -154,67 +141,10 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".IconPow"
+            android:name=".IconGlassDark"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_pow"
-            android:targetActivity=".EditorActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconMarbling"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_marbling"
-            android:targetActivity=".EditorActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconClassic"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_classic"
-            android:targetActivity=".EditorActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <!-- Icons no longer offered: kept so a launcher entry using one stays, drawn as the icon AppIcons maps it to. -->
-        <activity-alias
-            android:name=".IconLime"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:targetActivity=".EditorActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconAqua"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:targetActivity=".EditorActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconCreamTile"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_ink_tile"
+            android:icon="@mipmap/ic_launcher_glass_dark"
             android:targetActivity=".EditorActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -232,7 +162,6 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- [FORK:sync] Android 14+ requires foregroundServiceType on WorkManager's SystemForegroundService. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

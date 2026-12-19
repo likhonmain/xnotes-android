@@ -40,7 +40,7 @@ object XnotesIcons {
             pathData = nodes,
             fill = if (filled) SolidColor(Color.White) else null,
             stroke = SolidColor(Color.White),
-            strokeLineWidth = 2f,
+            strokeLineWidth = 1.85f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
         ).build()
@@ -67,6 +67,7 @@ object XnotesIcons {
     // to read better at 22dp, so it stays gone on purpose.
     val eraser = icon(
         "m7 21-4.3-4.3a1.7 1.7 0 0 1 0-2.4l9.6-9.6a1.7 1.7 0 0 1 2.4 0l5.6 5.6a1.7 1.7 0 0 1 0 2.4L13 21Z",
+        "M9.4 9.2l5.8 5.8",
         "M22 21H7",
     )
     val eyedropper = icon(
@@ -76,12 +77,14 @@ object XnotesIcons {
     )
     val pan = icon("M5 9 2 12l3 3", "M9 5l3-3 3 3", "M15 19l-3 3-3-3", "M19 9l3 3-3 3", "M2 12h20", "M12 2v20")
     val select = icon("M3 3l7.07 16.97 2.51-7.39 7.39-2.51Z", "M13 13l6 6")
-    // Free selection, drawn as the marquee it leaves behind: a freehand loop in marching ants.
+    // Freehand Lasso: unmistakable dashed rope loop with classic rope knot & tail (never confused with Dashed Pen).
     val lasso = icon(
-        "M21.4 8.3Q22.9 10.4 21.7 12.8", "M19.7 14.9Q17.6 16.1 15.5 17.3",
-        "M13 18.8Q10.8 19.9 8.4 19.6", "M5.7 18.5Q3.7 16.9 3.6 14.4",
-        "M3.6 11.4Q3.7 9 4.9 6.9", "M7.1 4.9Q9.3 3.9 11.7 4.3",
-        "M14.6 4.8Q17 5.4 19.1 6.4",
+        "M20.2 9.4A8.2 5.4 0 0 0 14.5 4.8",
+        "M10.4 4.5A8.2 5.4 0 0 0 4.5 7.4",
+        "M4.1 11.4A8.2 5.4 0 0 0 6.8 14.2",
+        "M19.8 12.2A8.2 5.4 0 0 1 13.4 15.2",
+        circle(8.4, 15.2, 2.0),
+        "M9.0 17.2c.7 1.8 2.4 3.0 4.6 3.2",
     )
     val shape = icon(
         "M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z",

@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -247,16 +249,14 @@ private fun TipPopup(tip: TipState, text: String, hint: String?, shortcut: Strin
 
 @Composable
 private fun TipChip(text: String, hint: String?, shortcut: String?) {
-    val m = LocalPalette.current.materialColors
-    val bg = m.inverseSurface.toComposeColor()
-    val fg = m.inverseOnSurface.toComposeColor()
-    val shape = MaterialTheme.shapes.small
+    val tokens = LocalAppleTokens.current
+    val fg = tokens.textPrimary
+    val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier
-            .shadow(TIP_ELEVATION, shape)
-            .background(bg, shape)
+            .liquidGlassSurface(shape = shape, elevation = 10.dp, strong = true)
             .widthIn(max = TIP_MAX_WIDTH)
-            .padding(start = 10.dp, end = if (shortcut != null) 6.dp else 10.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 11.dp, end = if (shortcut != null) 7.dp else 11.dp, top = 7.dp, bottom = 7.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 17.sp, modifier = Modifier.weight(1f, fill = false))

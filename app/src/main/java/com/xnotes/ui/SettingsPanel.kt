@@ -2,12 +2,26 @@ package com.xnotes.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.shadow
+import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.appleDirectionalTransition
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.nested
+import com.xnotes.ui.theme.toComposeColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +36,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,9 +67,6 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.ui.icons.XnotesIcons
-import com.xnotes.ui.theme.LocalPalette
-import com.xnotes.ui.theme.nested
-import com.xnotes.ui.theme.toComposeColor
 
 /*
  * The pieces of the settings panel both bars' gear opens: a front page of the controls reached for
@@ -76,10 +88,12 @@ internal class PanelColors(val sheet: Color, val card: Color, val raised: Color)
 
 @Composable
 internal fun panelColors(): PanelColors {
-    val p = LocalPalette.current
-    val deep = p.isDark && p.menuBg != p.bg
-    return if (deep) PanelColors(p.bg.toComposeColor(), p.menuBg.toComposeColor(), p.surface.toComposeColor())
-    else PanelColors(p.menuBg.toComposeColor(), p.surface.toComposeColor(), p.surfaceHi.toComposeColor())
+    val t = LocalAppleTokens.current
+    return PanelColors(
+        sheet = t.glassStrongTop,
+        card = t.glassInnerTile,
+        raised = if (t.isDark) Color(0xFF2C2C32) else Color(0xFFEFF2F8),
+    )
 }
 
 /** The gear, and the panel [content] fills while [open]. */
@@ -99,30 +113,33 @@ internal fun SettingsButton(open: Boolean, onOpen: (Boolean) -> Unit, content: @
 /** Shows [page]; a deeper one (by [depth]) slides in from the end and Back slides it out again. */
 @Composable
 internal fun <P> PanelPages(page: P, depth: (P) -> Int, content: @Composable ColumnScope.(P) -> Unit) {
+    val tokens = LocalAppleTokens.current
     AnimatedContent(
         targetState = page,
         transitionSpec = {
-            val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
-            (slideInHorizontally(tween(PAGE_MS)) { w -> dir * w / 6 } + fadeIn(tween(PAGE_MS))) togetherWith
-                (slideOutHorizontally(tween(PAGE_MS)) { w -> -dir * w / 6 } + fadeOut(tween(PAGE_MS / 2))) using
-                SizeTransform { _, _ -> tween(PAGE_MS) }
+            val forward = depth(targetState) >= depth(initialState)
+            appleDirectionalTransition(forward = forward, reduceMotion = tokens.reduceMotion) using
+                SizeTransform { _, _ -> spring(dampingRatio = 0.84f, stiffness = 440f) }
         },
         label = "settingsPage",
     ) { p -> Column(Modifier.fillMaxWidth()) { content(p) } }
 }
 
-/** A raised block of related controls on the panel. */
+/** A translucent frosted inner card inside Liquid Glass panels and sheets. */
 @Composable
 internal fun PanelCard(
     modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 14.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .background(panelColors().card)
+            .clip(shape)
+            .background(tokens.glassInnerTile)
+            .border(0.8.dp, tokens.glassInnerRim, shape)
             .padding(padding),
         content = content,
     )
@@ -180,7 +197,7 @@ internal fun CaptionHint(text: String) {
     Text(text, color = LocalPalette.current.textDim.toComposeColor().copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1)
 }
 
-/** A circular button on a card, such as the page arrows. */
+/** A circular button on a card with tactile Apple spring press scale. */
 @Composable
 internal fun RoundButton(icon: ImageVector, label: String, size: Dp = 44.dp, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
@@ -190,7 +207,7 @@ internal fun RoundButton(icon: ImageVector, label: String, size: Dp = 44.dp, ena
                 .size(size)
                 .clip(CircleShape)
                 .background(panelColors().raised)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+                .applePressClickable(enabled = enabled, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, label, tint = (if (enabled) palette.text else palette.disabled).toComposeColor(), modifier = Modifier.size(20.dp))
@@ -198,33 +215,34 @@ internal fun RoundButton(icon: ImageVector, label: String, size: Dp = 44.dp, ena
     }
 }
 
-/** A choice or action chip; selected it wears the selection container, as the popups' chips do. */
+/** A choice or action chip with Apple tinted accent pill & spring press feedback. */
 @Composable
 internal fun PanelChip(text: String, selected: Boolean = false, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val fg = when {
-        !enabled -> palette.disabled
-        selected -> palette.selectionForeground
-        else -> palette.text
-    }.toComposeColor()
-    val shape = MaterialTheme.shapes.small
+        !enabled -> palette.disabled.toComposeColor()
+        selected -> tokens.accentText
+        else -> tokens.textPrimary
+    }
+    val shape = RoundedCornerShape(10.dp)
     Row(
         Modifier
-            .height(30.dp)
+            .height(32.dp)
             .clip(shape)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
-            .border(1.dp, (if (selected) palette.accent else palette.border).toComposeColor(), shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .background(if (selected) tokens.accentSoft else Color.Transparent)
+            .border(0.9.dp, if (selected) tokens.accent.copy(alpha = 0.55f) else tokens.separator, shape)
+            .applePressClickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(15.dp))
-        Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = fg, fontSize = 12.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
     }
 }
 
-/** A row of [count] equal segments, the [selected] one filled; [segment] draws each. [sunken] on a card, not on the sheet. */
+/** Apple single gliding spring thumb segmented control (spring 0.78f / 460f) for every panel & tool popup. */
 @Composable
 internal fun PanelSegmented(
     count: Int,
@@ -234,31 +252,45 @@ internal fun PanelSegmented(
     sunken: Boolean = true,
     segment: @Composable (index: Int, on: Boolean) -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val outer = if (sunken) MaterialTheme.shapes.small else MaterialTheme.shapes.medium
-    val inner = outer.nested(3.dp, LocalDensity.current)
-    Row(
+    val tokens = LocalAppleTokens.current
+    val safeSelected = selected.coerceIn(0, (count - 1).coerceAtLeast(0))
+    val outer = RoundedCornerShape(11.dp)
+    val inner = RoundedCornerShape(8.dp)
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
+            .height(height + 6.dp)
             .clip(outer)
-            .then(
-                if (sunken) Modifier.background(palette.bg.toComposeColor()).border(1.dp, palette.border.toComposeColor(), outer)
-                else Modifier.background(panelColors().card),
-            )
+            .background(tokens.segTrack)
             .padding(3.dp),
     ) {
-        for (i in 0 until count) {
-            val on = i == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(height)
-                    .clip(inner)
-                    .background(if (on) palette.selectionBackground.toComposeColor() else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelect(i) }
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) { segment(i, on) }
+        val segW = maxWidth / count.coerceAtLeast(1)
+        val thumbX by animateDpAsState(
+            targetValue = segW * safeSelected,
+            animationSpec = if (tokens.reduceMotion) tween(90) else spring(dampingRatio = 0.78f, stiffness = 460f),
+            label = "PanelSegThumb",
+        )
+        Box(
+            Modifier
+                .offset(x = thumbX)
+                .width(segW)
+                .fillMaxHeight()
+                .shadow(2.dp, inner, ambientColor = Color(0x1C000000), spotColor = Color(0x20000000))
+                .clip(inner)
+                .background(tokens.segThumb),
+        )
+        Row(Modifier.fillMaxSize()) {
+            for (i in 0 until count) {
+                val on = i == safeSelected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(role = Role.Tab) { onSelect(i) }
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) { segment(i, on) }
+            }
         }
     }
 }
@@ -266,23 +298,24 @@ internal fun PanelSegmented(
 /** [PanelSegmented] with a word on each segment. */
 @Composable
 internal fun PanelSegmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, height: Dp = 34.dp, sunken: Boolean = true) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     PanelSegmented(options.size, selected, onSelect, height, sunken) { i, on ->
         Text(
             options[i],
-            color = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
+            color = if (on) tokens.textPrimary else tokens.textSecondary,
             fontSize = 13.sp,
-            fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** One switch on a card, the whole row its target. */
+/** One switch on a card, using authentic Apple green spring Switch. */
 @Composable
 internal fun PanelSwitch(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -291,8 +324,8 @@ internal fun PanelSwitch(label: String, checked: Boolean, enabled: Boolean = tru
             .padding(start = 16.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = (if (enabled) palette.text else palette.disabled).toComposeColor(), fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Text(label, color = if (enabled) tokens.textPrimary else palette.disabled.toComposeColor(), fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        AppleSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
@@ -305,12 +338,20 @@ internal fun CardDivider(start: Dp = 16.dp) {
 /** A labelled checkbox, its box pulled back so it lines up with the captions above it. */
 @Composable
 internal fun PanelCheck(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val tokens = LocalAppleTokens.current
     Row(
-        Modifier.fillMaxWidth().offset(x = (-10).dp).clickable(role = Role.Checkbox) { onChange(!checked) },
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(tokens.glassInnerTile)
+            .border(1.dp, tokens.glassInnerRim, RoundedCornerShape(14.dp))
+            .clickable(role = Role.Switch) { onChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
-        Text(label, color = LocalPalette.current.text.toComposeColor(), fontSize = 13.sp)
+        Text(label, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        AppleSwitch(checked = checked, onCheckedChange = onChange)
     }
 }
 
@@ -370,18 +411,21 @@ internal fun QuickTile(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val fg = (if (active) palette.selectionForeground else palette.text).toComposeColor()
+    val tokens = LocalAppleTokens.current
+    val fg = if (active) tokens.accentText else tokens.textPrimary
     val iconTint = when {
-        !enabled -> palette.disabled
-        active -> palette.selectionForeground
-        else -> palette.accent
-    }.toComposeColor()
+        !enabled -> palette.disabled.toComposeColor()
+        active -> tokens.accentText
+        else -> tokens.accent
+    }
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier
             .height(92.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .background(if (active) palette.selectionBackground.toComposeColor() else panelColors().card)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clip(shape)
+            .background(if (active) tokens.accentSoft else tokens.glassInnerTile)
+            .border(0.9.dp, if (active) tokens.accent.copy(alpha = 0.45f) else tokens.glassInnerRim, shape)
+            .applePressClickable(enabled = enabled, haptic = true, role = Role.Button, onClick = onClick)
             .padding(start = 14.dp, top = 14.dp, end = 12.dp, bottom = 13.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {

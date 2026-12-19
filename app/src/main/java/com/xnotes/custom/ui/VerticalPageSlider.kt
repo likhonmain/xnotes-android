@@ -47,8 +47,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.spring
 import com.xnotes.R
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -172,13 +175,13 @@ fun VerticalPageSlider(
         label = "pageSliderRailAlpha",
     )
     val pillWidth by animateDpAsState(
-        targetValue = if (dragging) 20.dp else 15.dp,
-        animationSpec = tween(140),
+        targetValue = if (dragging) 22.dp else 16.dp,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 480f),
         label = "pageSliderPillW",
     )
     val pillHeight by animateDpAsState(
-        targetValue = if (dragging) 54.dp else 46.dp,
-        animationSpec = tween(140),
+        targetValue = if (dragging) 56.dp else 46.dp,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 480f),
         label = "pageSliderPillH",
     )
 
@@ -228,12 +231,9 @@ fun VerticalPageSlider(
                 val bubbleShape = RoundedCornerShape(16.dp)
                 Box(
                     modifier = Modifier
-                        .height(32.dp)
-                        .shadow(5.dp, bubbleShape)
-                        .clip(bubbleShape)
-                        .background(menuBg.copy(alpha = 0.96f))
-                        .border(1.dp, accent.copy(alpha = 0.75f), bubbleShape)
-                        .padding(horizontal = 12.dp),
+                        .height(34.dp)
+                        .liquidGlassSurface(shape = bubbleShape, elevation = 10.dp, strong = false)
+                        .padding(horizontal = 13.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -301,22 +301,13 @@ fun VerticalPageSlider(
                 },
             contentAlignment = Alignment.CenterEnd,
         ) {
-            val pillShape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp, topEnd = 4.dp, bottomEnd = 4.dp)
+            val pillShape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp, topEnd = 5.dp, bottomEnd = 5.dp)
             Box(
                 modifier = Modifier
                     .padding(end = 2.dp)
                     .width(pillWidth)
                     .height(pillHeight)
-                    .shadow(if (dragging) 6.dp else 2.dp, pillShape)
-                    .clip(pillShape)
-                    .background(
-                        if (dragging) menuBg.copy(alpha = 0.96f) else menuBg.copy(alpha = 0.80f),
-                    )
-                    .border(
-                        width = if (dragging) 1.5.dp else 1.dp,
-                        color = if (dragging) accent else border.copy(alpha = 0.9f),
-                        shape = pillShape,
-                    ),
+                    .liquidGlassSurface(shape = pillShape, elevation = if (dragging) 10.dp else 5.dp, strong = dragging),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(

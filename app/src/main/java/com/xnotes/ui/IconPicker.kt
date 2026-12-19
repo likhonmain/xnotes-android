@@ -7,16 +7,19 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -26,24 +29,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.xnotes.platform.AppIcon
-import com.xnotes.ui.theme.LocalPalette
-import com.xnotes.ui.theme.toComposeColor
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.applePressClickable
 
-/** How long a press rests, without moving, before the icon picker opens. */
-private const val PICKER_HOLD_MS = 3000L
+private const val PICKER_HOLD_MS = 1200L
 
-private val GAP = 8.dp
-private val CELL_PAD = 8.dp
-private val FRAME_PAD = 16.dp
-
-/** Opens the icon picker once a press has rested here for [PICKER_HOLD_MS]; nothing shows before that. */
+/** Opens the BrokenNote app icon picker on long-press. */
 internal fun Modifier.holdForIconPicker(onOpen: () -> Unit): Modifier = pointerInput(onOpen) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -57,7 +57,6 @@ internal fun Modifier.holdForIconPicker(onOpen: () -> Unit): Modifier = pointerI
     }
 }
 
-/** [icon] the way a launcher shows it: its adaptive layers cut to the device's icon shape. */
 @Composable
 internal fun AppIconImage(icon: AppIcon, size: Dp, contentDescription: String?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -65,30 +64,36 @@ internal fun AppIconImage(icon: AppIcon, size: Dp, contentDescription: String?, 
     val bitmap = remember(icon, px) {
         runCatching { context.getDrawable(icon.icon)?.toBitmap(px, px)?.asImageBitmap() }.getOrNull()
     }
-    if (bitmap != null) Image(bitmap, contentDescription, modifier.size(size)) else Box(modifier.size(size))
+    val squircle = RoundedCornerShape((size.value * 0.23f).dp)
+    if (bitmap != null) {
+        Image(bitmap, contentDescription, modifier.size(size).clip(squircle))
+    } else {
+        Box(modifier.size(size).clip(squircle))
+    }
 }
 
-/** Every launcher icon, in rows of four, the one in use wearing the selection; a tap switches to one at once. */
+/** Frosted Liquid Glass App Icon picker sheet for BrokenNote's curated icon collection. */
 @Composable
 internal fun IconPicker(current: AppIcon, onPick: (AppIcon) -> Unit, onDismiss: () -> Unit) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.large
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        BoxWithConstraints(Modifier.padding(24.dp)) {
-            val size = ((maxWidth - FRAME_PAD * 2 - GAP * 3) / 4 - CELL_PAD * 2).coerceIn(40.dp, 64.dp)
-            Column(
-                Modifier
-                    .clip(shape)
-                    .background(palette.menuBg.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), shape)
-                    .padding(FRAME_PAD)
-                    .selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(GAP),
-            ) {
-                AppIcon.entries.chunked(4).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                        row.forEach { icon -> IconChoice(icon, icon == current, size) { onPick(icon) } }
+    FrostedModalSheet(
+        title = "App Icon",
+        subtitle = "Choose your BrokenNote home screen icon",
+        onDismiss = onDismiss,
+        maxWidth = 440.dp,
+    ) { _ ->
+        Column(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AppIcon.entries.chunked(3).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    row.forEach { icon ->
+                        IconChoice(icon, icon == current, Modifier.weight(1f)) { onPick(icon) }
                     }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -96,17 +101,28 @@ internal fun IconPicker(current: AppIcon, onPick: (AppIcon) -> Unit, onDismiss: 
 }
 
 @Composable
-private fun IconChoice(icon: AppIcon, selected: Boolean, size: Dp, onPick: () -> Unit) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.medium
-    Box(
-        Modifier
+private fun IconChoice(icon: AppIcon, selected: Boolean, modifier: Modifier, onPick: () -> Unit) {
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = modifier
             .clip(shape)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
-            .border(1.dp, if (selected) palette.accent.toComposeColor() else Color.Transparent, shape)
-            .selectable(selected, role = Role.RadioButton, onClick = onPick)
-            .padding(CELL_PAD),
+            .background(if (selected) tokens.accentSoft else tokens.glassInnerTile)
+            .border(if (selected) 1.6.dp else 0.8.dp, if (selected) tokens.accent else tokens.glassInnerRim, shape)
+            .applePressClickable(haptic = true, role = Role.RadioButton, onClick = onPick)
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AppIconImage(icon, size, stringResource(icon.label))
+        AppIconImage(icon, 56.dp, stringResource(icon.label))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(icon.label),
+            color = if (selected) tokens.accentText else tokens.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

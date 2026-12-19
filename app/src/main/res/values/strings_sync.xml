@@ -30,8 +30,8 @@
 
     <!-- Google Drive -->
     <string name="sync_gdrive_notice_title">Google Drive app-folder scope</string>
-    <string name="sync_gdrive_notice_body">XNotes MD requests only the drive.file permission, so it can access ONLY folders and notes it created itself. Files uploaded manually through the Google Drive website or app will not appear — create or choose your sync folder inside XNotes MD.</string>
-    <string name="sync_gdrive_hint">Sign in with your Google account to grant XNotes MD access to its own sync folder on Google Drive.</string>
+    <string name="sync_gdrive_notice_body">BrokenNote requests only the drive.file permission, so it can access ONLY folders and notes it created itself. Files uploaded manually through the Google Drive website or app will not appear — create or choose your sync folder inside BrokenNote.</string>
+    <string name="sync_gdrive_hint">Sign in with your Google account to grant BrokenNote access to its own sync folder on Google Drive.</string>
     <string name="sync_gdrive_oauth_help_title">Google Cloud OAuth setup required for this build</string>
     <string name="sync_gdrive_oauth_help_body">Google Play Services returned DEVELOPER_ERROR (status 10). Because Play Services binds Google Drive authorization to this fork\'s package name and keystore SHA-1:\n1. Open Google Cloud Console &amp; enable the Google Drive API.\n2. Configure the OAuth Consent Screen (External, Testing mode) with scope https://www.googleapis.com/auth/drive.file and add your Google email under Audience → Test users.\n3. Create an Android OAuth 2.0 Client ID for package \"%1$s\" using your signing keystore SHA-1 (run ./gradlew signingReport).</string>
 
@@ -88,7 +88,7 @@
     <string name="sync_on_app_open">Sync on app open</string>
     <string name="sync_on_note_exit">Sync when closing a note</string>
     <string name="sync_on_app_close">Sync shortly after leaving app</string>
-    <string name="sync_include_trash">Also sync Trash folder (.xnote/trash)</string>
+    <string name="sync_include_trash">Also sync Trash folder</string>
 
     <string name="sync_battery_restricted">Battery optimization is active, which may delay periodic background sync.</string>
     <string name="sync_battery_allow">Allow unrestricted</string>
@@ -124,7 +124,7 @@
     <string name="sync_found_by">Recorded by %1$s on %2$s</string>
 
     <string name="sync_notification_channel">Cloud sync</string>
-    <string name="sync_notification_title">Syncing XNotes MD</string>
+    <string name="sync_notification_title">Syncing BrokenNote</string>
     <string name="sync_error_channel">Cloud sync errors</string>
     <string name="sync_error_notification_title">Cloud sync failed</string>
 

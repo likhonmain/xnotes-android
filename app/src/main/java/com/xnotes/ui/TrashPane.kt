@@ -52,7 +52,12 @@ import com.xnotes.core.util.DocumentKind
 import com.xnotes.settings.Preferences
 import com.xnotes.settings.ThumbShape
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleInsetDivider
+import com.xnotes.ui.theme.AppleInsetGroup
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,6 +71,7 @@ import java.time.ZoneId
 @Composable
 internal fun TrashPane(editor: Editor, sidebarOpen: Boolean, onShowSidebar: () -> Unit, onOpenPreferences: () -> Unit) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val context = LocalContext.current
     val root = editor.browseRoot
     val prefs = remember(editor.prefsVersion) { editor.preferences }
@@ -103,47 +109,58 @@ internal fun TrashPane(editor: Editor, sidebarOpen: Boolean, onShowSidebar: () -
                         }
                     }
                 }
-                Text(stringResource(R.string.trash), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                Text(
+                    stringResource(R.string.trash),
+                    color = tokens.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 28.sp,
+                    letterSpacing = (-0.5).sp,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
                 ExplorerSearchField(query, { query = it }, expandedWidth = searchRoom.coerceIn(40.dp, 300.dp))
                 Spacer(Modifier.width(12.dp))
-                val shape = MaterialTheme.shapes.medium
                 val enabled = !busy && !items.isNullOrEmpty()
-                Row(
-                    Modifier.onSizeChanged { emptyWidth = with(density) { it.width.toDp() } }
-                        .height(40.dp).clip(shape).border(1.dp, palette.border.toComposeColor(), shape)
-                        .clickable(enabled = enabled) { confirmEmpty = true }.padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val tint = if (enabled) palette.accent.toComposeColor() else palette.textDim.toComposeColor().copy(alpha = 0.5f)
-                    Icon(XnotesIcons.trash, null, tint = tint, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.empty_trash), color = if (enabled) palette.text.toComposeColor() else tint, fontSize = 14.sp, maxLines = 1)
+                Box(Modifier.onSizeChanged { emptyWidth = with(density) { it.width.toDp() } }) {
+                    AppleTintedButton(
+                        text = stringResource(R.string.empty_trash),
+                        icon = XnotesIcons.trash,
+                        enabled = enabled,
+                        destructive = true,
+                        onClick = { confirmEmpty = true },
+                    )
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        val bannerShape = MaterialTheme.shapes.medium
-        Row(
-            Modifier.fillMaxWidth().clip(bannerShape).background(palette.surface.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), bannerShape).padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(XnotesIcons.clock, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
-            Text(
-                when (prefs.trashDays) {
-                    0 -> stringResource(R.string.trash_off_hint)
-                    Preferences.TRASH_FOREVER -> stringResource(R.string.trash_forever_hint)
-                    else -> pluralStringResource(R.plurals.trash_deleted_after, prefs.trashDays, prefs.trashDays)
-                },
-                color = palette.text.toComposeColor(), fontSize = 13.5.sp, modifier = Modifier.weight(1f),
-            )
-            Text(
-                stringResource(R.string.change), color = palette.accent.toComposeColor(), fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clip(MaterialTheme.shapes.extraSmall).clickable(onClick = onOpenPreferences).padding(horizontal = 6.dp, vertical = 4.dp),
-            )
-        }
         Spacer(Modifier.height(10.dp))
+        AppleInsetGroup {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(XnotesIcons.clock, null, tint = tokens.textSecondary, modifier = Modifier.size(18.dp))
+                Text(
+                    when (prefs.trashDays) {
+                        0 -> stringResource(R.string.trash_off_hint)
+                        Preferences.TRASH_FOREVER -> stringResource(R.string.trash_forever_hint)
+                        else -> pluralStringResource(R.plurals.trash_deleted_after, prefs.trashDays, prefs.trashDays)
+                    },
+                    color = tokens.textPrimary, fontSize = 13.5.sp, modifier = Modifier.weight(1f),
+                )
+                Text(
+                    stringResource(R.string.change),
+                    color = tokens.accentText,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                        .applePressClickable(onClick = onOpenPreferences)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val wide = maxWidth >= 720.dp
             val list = items
@@ -289,12 +306,16 @@ private fun TrashRow(
         }
         Row(Modifier.width(150.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             Row(
-                Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onRestore).padding(horizontal = 8.dp, vertical = 8.dp),
+                Modifier
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                    .background(LocalAppleTokens.current.accentSoft)
+                    .applePressClickable(haptic = true, onClick = onRestore)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(XnotesIcons.restore, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
-                Text(stringResource(R.string.restore), color = palette.accent.toComposeColor(), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                Icon(XnotesIcons.restore, null, tint = LocalAppleTokens.current.accentText, modifier = Modifier.size(15.dp))
+                Text(stringResource(R.string.restore), color = LocalAppleTokens.current.accentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             var menu by remember { mutableStateOf(false) }
             Box {

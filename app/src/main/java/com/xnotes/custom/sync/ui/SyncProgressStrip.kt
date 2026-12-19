@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.custom.sync.SyncManager
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
@@ -38,7 +39,7 @@ import com.xnotes.ui.theme.toComposeColor
  */
 @Composable
 fun SyncProgressStrip(modifier: Modifier = Modifier) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val status by SyncManager.status.collectAsState()
 
     AnimatedVisibility(
@@ -50,19 +51,19 @@ fun SyncProgressStrip(modifier: Modifier = Modifier) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(palette.panel.toComposeColor()),
+                .background(tokens.glassStrongTop),
         ) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Start,
             ) {
                 Icon(
                     SyncIcons.cloudSync,
                     contentDescription = null,
-                    tint = palette.accent.toComposeColor(),
+                    tint = tokens.accent,
                     modifier = Modifier.size(14.dp),
                 )
                 Spacer(Modifier.width(6.dp))
@@ -73,8 +74,8 @@ fun SyncProgressStrip(modifier: Modifier = Modifier) {
                 }
                 Text(
                     text = label,
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 11.sp,
+                    color = tokens.textSecondary,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -82,15 +83,15 @@ fun SyncProgressStrip(modifier: Modifier = Modifier) {
             if (status.total > 0) {
                 LinearProgressIndicator(
                     progress = { (status.done.toFloat() / status.total.toFloat()).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(2.dp),
-                    color = palette.accent.toComposeColor(),
-                    trackColor = palette.border.toComposeColor(),
+                    modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                    color = tokens.accent,
+                    trackColor = tokens.separator,
                 )
             } else {
                 LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(2.dp),
-                    color = palette.accent.toComposeColor(),
-                    trackColor = palette.border.toComposeColor(),
+                    modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                    color = tokens.accent,
+                    trackColor = tokens.separator,
                 )
             }
         }

@@ -108,8 +108,12 @@ import com.xnotes.ui.Toolbar
 import com.xnotes.ui.ReadingIslands
 import com.xnotes.ui.ToolbarAround
 import com.xnotes.ui.icons.XnotesIcons
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.XnotesTheme
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -208,7 +212,7 @@ class EditorActivity : ComponentActivity() {
         com.xnotes.custom.sync.SyncCoordinator.setOnRemoteChangesPulled {
             com.xnotes.custom.multiwindow.WindowRegistry.anyLivePrimaryEditor()?.onRemoteSyncPulled()
         }
-        setTheme(com.xnotes.R.style.Theme_Xnotes) // leave the launch theme behind
+        setTheme(com.xnotes.R.style.Theme_BrokenNote) // leave the launch theme behind
         applyFullscreen(!deviceHasDisplayCutout(this)) // provisional; reconciled once the editor loads prefs
         // The intent that started the task comes back whenever Android rebuilds it, from a saved state
         // or from Recents after the process died or the app was updated; it was handled the first time.
@@ -1345,7 +1349,30 @@ private fun EditorScreen(
     val floatingController = remember { com.xnotes.custom.floating.FloatingWindowController() }
     val density = LocalDensity.current
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar, Modifier.windowInsetsPadding(WindowInsets.ime.exclude(contentInsets))) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbar,
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.ime.exclude(contentInsets))
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            ) { data ->
+                val tokens = LocalAppleTokens.current
+                val toastShape = RoundedCornerShape(20.dp)
+                Row(
+                    modifier = Modifier
+                        .liquidGlassSurface(shape = toastShape, elevation = 16.dp, strong = true)
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = data.visuals.message,
+                        color = tokens.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        },
         contentWindowInsets = contentInsets,
     ) { inner ->
         Box(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
@@ -1358,7 +1385,7 @@ private fun EditorScreen(
                 onImportCodeTheme = { importCodeThemeLauncher.launch(arrayOf("*/*")) },
                 onImportFont = { importFontLauncher.launch(arrayOf("*/*")) },
                 onBackup = { export ->
-                    if (export) exportSettingsLauncher.launch("xnotes-settings-${java.time.LocalDate.now()}.zip")
+                    if (export) exportSettingsLauncher.launch("brokennote-settings-${java.time.LocalDate.now()}.zip")
                     else importSettingsLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                 },
                 onImportPdf = { importPdfLauncher.launch(arrayOf("application/pdf")) },
@@ -2156,14 +2183,31 @@ private fun SplitHost(
     val isOpenInWorkspace: (String) -> Boolean = { uri ->
         editor.openPanes.any { p -> p.activeDocumentUri?.let { editor.sameDocument(it, uri) } == true }
     }
-    Column(Modifier.fillMaxSize().then(SwallowTouches).imePadding()) {
+    val tokens = LocalAppleTokens.current
+    val enterAnim = remember { androidx.compose.animation.core.Animatable(if (tokens.reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!tokens.reduceMotion) {
+            enterAnim.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 460f))
+        }
+    }
+    val densityLocal = LocalDensity.current
+    Column(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = enterAnim.value.coerceIn(0f, 1f)
+                translationX = with(densityLocal) { 24.dp.toPx() } * (1f - enterAnim.value)
+            }
+            .then(SwallowTouches)
+            .imePadding(),
+    ) {
         // Top child: 0dp when hidden or during tool-free floating fullscreen; sits above all toolbars & TextPresetsBar
         val showTabBar = editor.tabBarVisible && anyPaneOpen &&
             !(floatingController.isOpen && floatingController.isFullscreen)
         AnimatedVisibility(
             visible = showTabBar,
-            enter = expandVertically(),
-            exit = shrinkVertically(),
+            enter = expandVertically(androidx.compose.animation.core.spring(dampingRatio = 0.84f, stiffness = 460f)) + fadeIn(androidx.compose.animation.core.tween(160)),
+            exit = shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 500f)) + fadeOut(androidx.compose.animation.core.tween(120)),
         ) {
             com.xnotes.custom.tabs.TabBar(
                 tabs = editor.openTabs,

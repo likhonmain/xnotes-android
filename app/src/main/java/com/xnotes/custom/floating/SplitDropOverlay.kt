@@ -39,7 +39,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 
 /**
@@ -199,8 +201,9 @@ fun SplitDropOverlay(
         val animW by animateDpAsState(targetW, animationSpec = morphSpec, label = "dropWidth")
         val animH by animateDpAsState(targetH, animationSpec = morphSpec, label = "dropHeight")
 
-        val accent = palette.accent.toComposeColor()
-        val scrim = palette.bg.toComposeColor().copy(alpha = 0.22f * overlayAlpha)
+        val tokens = LocalAppleTokens.current
+        val accent = tokens.accent
+        val scrim = tokens.canvasBg.copy(alpha = 0.24f * overlayAlpha)
 
         // Subtle dim behind the active target zone so the highlight pops cleanly.
         Box(
@@ -211,41 +214,39 @@ fun SplitDropOverlay(
 
         // Passive center cue when hovering Left/Right so users discover the Floating drop pocket.
         val floatingCueAlpha by animateFloatAsState(
-            targetValue = if (visible && activeZone != SplitDropZone.FLOATING) 0.78f else 0f,
-            animationSpec = tween(durationMillis = 140),
+            targetValue = if (visible && activeZone != SplitDropZone.FLOATING) 0.90f else 0f,
+            animationSpec = tween(durationMillis = 150),
             label = "floatingCueAlpha",
         )
         if (floatingCueAlpha > 0.02f) {
-            val cueShape = RoundedCornerShape(16.dp)
+            val cueShape = RoundedCornerShape(20.dp)
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .alpha(floatingCueAlpha * overlayAlpha)
-                    .clip(cueShape)
-                    .background(palette.menuBg.toComposeColor().copy(alpha = 0.86f))
-                    .border(1.dp, palette.border.toComposeColor(), cueShape)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .liquidGlassSurface(shape = cueShape, elevation = 10.dp, strong = true)
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
                     imageVector = FloatingIcons.floatingWindow,
                     contentDescription = null,
-                    tint = palette.textDim.toComposeColor(),
+                    tint = tokens.textSecondary,
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
                     text = stringResource(R.string.split_drop_floating),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 12.sp,
+                    color = tokens.textSecondary,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
             }
         }
 
-        val highlightShape = RoundedCornerShape(16.dp)
-        val badgeShape = RoundedCornerShape(14.dp)
+        val highlightShape = RoundedCornerShape(22.dp)
+        val badgeShape = RoundedCornerShape(18.dp)
 
         val zoneIcon = when (shownZone) {
             SplitDropZone.LEFT -> if (isLandscape) FloatingIcons.splitLeft else FloatingIcons.splitTop
@@ -272,13 +273,10 @@ fun SplitDropOverlay(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(min = 144.dp, max = 260.dp)
+                    .widthIn(min = 148.dp, max = 264.dp)
                     .padding(horizontal = 16.dp)
-                    .shadow(6.dp, badgeShape)
-                    .clip(badgeShape)
-                    .background(palette.menuBg.toComposeColor().copy(alpha = 0.96f))
-                    .border(1.dp, accent.copy(alpha = 0.55f), badgeShape)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .liquidGlassSurface(shape = badgeShape, elevation = 14.dp, strong = true)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {

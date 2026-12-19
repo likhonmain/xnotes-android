@@ -68,7 +68,13 @@ import com.xnotes.core.tools.Tool
 import com.xnotes.ui.ColorPickerPopup
 import com.xnotes.ui.Editor
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleProminentButton
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -118,19 +124,16 @@ fun TextPresetsBar(
     var creatingNew by remember { mutableStateOf(false) }
     var managerOpen by remember { mutableStateOf(false) }
 
-    val pillShape = RoundedCornerShape(20.dp)
+    val pillShape = RoundedCornerShape(22.dp)
     Row(
         modifier = modifier
-            .shadow(5.dp, pillShape)
-            .clip(pillShape)
-            .background(palette.menuBg.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), pillShape)
+            .liquidGlassSurface(shape = pillShape, elevation = 12.dp, strong = false)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {},
             )
-            .height(40.dp)
+            .height(42.dp)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -330,356 +333,327 @@ private fun TextPresetEditorDialog(
 
     val trimmedName = name.trim()
     val canSave = trimmedName.isNotEmpty()
+    val tokens = LocalAppleTokens.current
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        val cardShape = RoundedCornerShape(22.dp)
-        Column(
+    FrostedModalSheet(
+        title = stringResource(if (initial == null) R.string.preset_new else R.string.preset_edit),
+        onDismiss = onDismiss,
+        maxWidth = 440.dp,
+        scrollable = false,
+    ) { dismissAnimated ->
+        // Live preview card
+        val previewShape = RoundedCornerShape(16.dp)
+        Box(
             modifier = Modifier
-                .widthIn(min = 310.dp, max = 380.dp)
-                .heightIn(max = 640.dp)
-                .shadow(10.dp, cardShape)
-                .clip(cardShape)
-                .background(palette.menuBg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), cardShape)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .fillMaxWidth()
+                .clip(previewShape)
+                .background(tokens.cardBg)
+                .border(1.dp, tokens.separator, previewShape)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
+            val previewAlign = when (align) {
+                ParaAlign.CENTER -> TextAlign.Center
+                ParaAlign.RIGHT -> TextAlign.End
+                ParaAlign.JUSTIFY -> TextAlign.Justify
+                else -> TextAlign.Start
+            }
+            val previewTextColor = textColor?.toComposeColor()
+                ?: bgColor?.let(::contrastInk)
+                ?: tokens.textPrimary
+            val previewFontSize = (sizePt ?: 14.0).coerceIn(10.0, 24.0).sp
             Text(
-                text = stringResource(if (initial == null) R.string.preset_new else R.string.preset_edit),
-                color = palette.text.toComposeColor(),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            Spacer(Modifier.height(10.dp))
-
-            // Live preview card
-            val previewShape = RoundedCornerShape(12.dp)
-            Box(
+                text = trimmedName.ifEmpty { stringResource(R.string.preset_preview_sample) },
+                color = previewTextColor,
+                fontSize = previewFontSize,
+                fontWeight = when (bold) {
+                    true -> FontWeight.Bold
+                    false -> FontWeight.Normal
+                    null -> FontWeight.Medium
+                },
+                fontStyle = if (italic == true) FontStyle.Italic else FontStyle.Normal,
+                textAlign = previewAlign,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(previewShape)
-                    .background(palette.bg.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), previewShape)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
-                val previewAlign = when (align) {
-                    ParaAlign.CENTER -> TextAlign.Center
-                    ParaAlign.RIGHT -> TextAlign.End
-                    ParaAlign.JUSTIFY -> TextAlign.Justify
-                    else -> TextAlign.Start
-                }
-                val previewTextColor = textColor?.toComposeColor()
-                    ?: bgColor?.let(::contrastInk)
-                    ?: palette.text.toComposeColor()
-                val previewFontSize = (sizePt ?: 14.0).coerceIn(10.0, 24.0).sp
-                Text(
-                    text = trimmedName.ifEmpty { stringResource(R.string.preset_preview_sample) },
-                    color = previewTextColor,
-                    fontSize = previewFontSize,
-                    fontWeight = when (bold) {
-                        true -> FontWeight.Bold
-                        false -> FontWeight.Normal
-                        null -> FontWeight.Medium
-                    },
-                    fontStyle = if (italic == true) FontStyle.Italic else FontStyle.Normal,
-                    textAlign = previewAlign,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    .then(
+                        if (bgColor != null) {
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(bgColor!!.toComposeColor())
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Preset name input
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionLabel(stringResource(R.string.preset_name))
+                val fieldShape = RoundedCornerShape(14.dp)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(
-                            if (bgColor != null) {
-                                Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(bgColor!!.toComposeColor())
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            } else {
-                                Modifier
-                            },
+                        .height(44.dp)
+                        .clip(fieldShape)
+                        .background(tokens.glassInnerTile)
+                        .border(1.dp, tokens.glassInnerRim, fieldShape)
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (name.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.preset_name_hint),
+                            color = tokens.textMuted,
+                            fontSize = 14.sp,
+                        )
+                    }
+                    BasicTextField(
+                        value = name,
+                        onValueChange = { if (it.length <= 24) name = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = tokens.textPrimary,
+                            fontSize = 14.sp,
                         ),
-                )
+                        cursorBrush = SolidColor(tokens.accent),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.preset_default_hint),
+                color = tokens.textSecondary,
+                fontSize = 11.5.sp,
+            )
 
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // Preset name input
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SectionLabel(stringResource(R.string.preset_name))
-                    val fieldShape = RoundedCornerShape(10.dp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp)
-                            .clip(fieldShape)
-                            .background(palette.bg.toComposeColor())
-                            .border(1.dp, palette.border.toComposeColor(), fieldShape)
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (name.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.preset_name_hint),
-                                color = palette.textDim.toComposeColor().copy(alpha = 0.65f),
-                                fontSize = 14.sp,
-                            )
-                        }
-                        BasicTextField(
-                            value = name,
-                            onValueChange = { if (it.length <= 24) name = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = palette.text.toComposeColor(),
-                                fontSize = 14.sp,
-                            ),
-                            cursorBrush = SolidColor(accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-
-                Text(
-                    text = stringResource(R.string.preset_default_hint),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 11.sp,
-                )
-
-                // Font size
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SectionLabel(stringResource(R.string.preset_font_size))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            OptionChip(
-                                label = stringResource(R.string.preset_default),
-                                selected = sizePt == null,
-                                onClick = { sizePt = null },
-                            )
-                            val activeSize = sizePt
-                            if (activeSize != null) {
-                                StepPill(
-                                    value = "${activeSize.roundToInt()}pt",
-                                    onMinus = { sizePt = (activeSize - 1.0).coerceIn(6.0, 96.0) },
-                                    onPlus = { sizePt = (activeSize + 1.0).coerceIn(6.0, 96.0) },
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (s in QUICK_SIZES) {
-                            OptionChip(
-                                label = "${s.roundToInt()}",
-                                selected = sizePt != null && abs(sizePt!! - s) < 0.05,
-                                onClick = { sizePt = s },
-                            )
-                        }
-                    }
-                }
-
-                // Font colour
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SectionLabel(stringResource(R.string.text_colour))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        OptionChip(
-                            label = stringResource(R.string.preset_default),
-                            selected = textColor == null,
-                            onClick = { textColor = null },
-                        )
-                        for (c in QUICK_TEXT_COLORS) {
-                            SwatchDot(
-                                color = c,
-                                selected = textColor == c,
-                                onClick = { textColor = c },
-                            )
-                        }
-                        Box {
-                            CustomColorButton(
-                                selected = textColor != null && textColor !in QUICK_TEXT_COLORS,
-                                color = textColor,
-                                onClick = { textPickerOpen = true },
-                            )
-                            if (textPickerOpen) {
-                                ColorPickerPopup(
-                                    initial = textColor ?: Rgba(211, 47, 47),
-                                    recents = recentColors,
-                                    onDismiss = { textPickerOpen = false },
-                                    onPick = { textColor = it },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Font background (highlight)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SectionLabel(stringResource(R.string.preset_font_background))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        OptionChip(
-                            label = stringResource(R.string.preset_default),
-                            selected = bgColor == null,
-                            onClick = { bgColor = null },
-                        )
-                        for (c in QUICK_BG_COLORS) {
-                            SwatchDot(
-                                color = c,
-                                selected = bgColor == c,
-                                onClick = { bgColor = c },
-                            )
-                        }
-                        Box {
-                            CustomColorButton(
-                                selected = bgColor != null && bgColor !in QUICK_BG_COLORS,
-                                color = bgColor,
-                                onClick = { bgPickerOpen = true },
-                            )
-                            if (bgPickerOpen) {
-                                ColorPickerPopup(
-                                    initial = bgColor ?: Rgba(255, 241, 118),
-                                    recents = recentColors,
-                                    onDismiss = { bgPickerOpen = false },
-                                    onPick = { bgColor = it },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Paragraph alignment
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SectionLabel(stringResource(R.string.alignment))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        OptionChip(
-                            label = stringResource(R.string.preset_default),
-                            selected = align == null,
-                            onClick = { align = null },
-                        )
-                        for ((al, labelRes) in listOf(
-                            ParaAlign.LEFT to R.string.align_left,
-                            ParaAlign.CENTER to R.string.align_center,
-                            ParaAlign.RIGHT to R.string.align_right,
-                            ParaAlign.JUSTIFY to R.string.align_justify,
-                        )) {
-                            OptionChip(
-                                label = stringResource(labelRes),
-                                selected = align == al,
-                                onClick = { align = al },
-                            )
-                        }
-                    }
-                }
-
-                // Optional Bold & Italic tri-state (Default / On / Off)
+            // Font size
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        SectionLabel(stringResource(R.string.bold))
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OptionChip(stringResource(R.string.preset_default_short), bold == null) { bold = null }
-                            OptionChip(stringResource(R.string.preset_on), bold == true) { bold = true }
-                            OptionChip(stringResource(R.string.preset_off), bold == false) { bold = false }
+                    SectionLabel(stringResource(R.string.preset_font_size))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OptionChip(
+                            label = stringResource(R.string.preset_default),
+                            selected = sizePt == null,
+                            onClick = { sizePt = null },
+                        )
+                        val activeSize = sizePt
+                        if (activeSize != null) {
+                            StepPill(
+                                value = "${activeSize.roundToInt()}pt",
+                                onMinus = { sizePt = (activeSize - 1.0).coerceIn(6.0, 96.0) },
+                                onPlus = { sizePt = (activeSize + 1.0).coerceIn(6.0, 96.0) },
+                            )
                         }
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        SectionLabel(stringResource(R.string.italic))
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OptionChip(stringResource(R.string.preset_default_short), italic == null) { italic = null }
-                            OptionChip(stringResource(R.string.preset_on), italic == true) { italic = true }
-                            OptionChip(stringResource(R.string.preset_off), italic == false) { italic = false }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (s in QUICK_SIZES) {
+                        OptionChip(
+                            label = "${s.roundToInt()}",
+                            selected = sizePt != null && abs(sizePt!! - s) < 0.05,
+                            onClick = { sizePt = s },
+                        )
+                    }
+                }
+            }
+
+            // Font colour
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel(stringResource(R.string.text_colour))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    OptionChip(
+                        label = stringResource(R.string.preset_default),
+                        selected = textColor == null,
+                        onClick = { textColor = null },
+                    )
+                    for (c in QUICK_TEXT_COLORS) {
+                        SwatchDot(
+                            color = c,
+                            selected = textColor == c,
+                            onClick = { textColor = c },
+                        )
+                    }
+                    Box {
+                        CustomColorButton(
+                            selected = textColor != null && textColor !in QUICK_TEXT_COLORS,
+                            color = textColor,
+                            onClick = { textPickerOpen = true },
+                        )
+                        if (textPickerOpen) {
+                            ColorPickerPopup(
+                                initial = textColor ?: Rgba(211, 47, 47),
+                                recents = recentColors,
+                                onDismiss = { textPickerOpen = false },
+                                onPick = { textColor = it },
+                            )
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            // Font background (highlight)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel(stringResource(R.string.preset_font_background))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    OptionChip(
+                        label = stringResource(R.string.preset_default),
+                        selected = bgColor == null,
+                        onClick = { bgColor = null },
+                    )
+                    for (c in QUICK_BG_COLORS) {
+                        SwatchDot(
+                            color = c,
+                            selected = bgColor == c,
+                            onClick = { bgColor = c },
+                        )
+                    }
+                    Box {
+                        CustomColorButton(
+                            selected = bgColor != null && bgColor !in QUICK_BG_COLORS,
+                            color = bgColor,
+                            onClick = { bgPickerOpen = true },
+                        )
+                        if (bgPickerOpen) {
+                            ColorPickerPopup(
+                                initial = bgColor ?: Rgba(255, 241, 118),
+                                recents = recentColors,
+                                onDismiss = { bgPickerOpen = false },
+                                onPick = { bgColor = it },
+                            )
+                        }
+                    }
+                }
+            }
 
+            // Paragraph alignment
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel(stringResource(R.string.alignment))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OptionChip(
+                        label = stringResource(R.string.preset_default),
+                        selected = align == null,
+                        onClick = { align = null },
+                    )
+                    for ((al, labelRes) in listOf(
+                        ParaAlign.LEFT to R.string.align_left,
+                        ParaAlign.CENTER to R.string.align_center,
+                        ParaAlign.RIGHT to R.string.align_right,
+                        ParaAlign.JUSTIFY to R.string.align_justify,
+                    )) {
+                        OptionChip(
+                            label = stringResource(labelRes),
+                            selected = align == al,
+                            onClick = { align = al },
+                        )
+                    }
+                }
+            }
+
+            // Optional Bold & Italic tri-state (Default / On / Off)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete) {
-                        Text(
-                            text = stringResource(R.string.delete),
-                            color = palette.danger.toComposeColor(),
-                            fontSize = 14.sp,
-                        )
-                    }
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onDismiss) {
-                        Text(
-                            text = stringResource(R.string.cancel),
-                            color = palette.text.toComposeColor(),
-                            fontSize = 14.sp,
-                        )
-                    }
-                    TextButton(
-                        enabled = canSave,
-                        onClick = {
-                            if (!canSave) return@TextButton
-                            onSave(
-                                TextStylePreset(
-                                    id = initial?.id ?: TextStylePreset.newId(),
-                                    name = trimmedName,
-                                    sizePt = sizePt,
-                                    textColor = textColor,
-                                    backgroundColor = bgColor,
-                                    align = align,
-                                    bold = bold,
-                                    italic = italic,
-                                ),
-                            )
-                        },
-                    ) {
-                        Text(
-                            text = stringResource(R.string.save),
-                            color = if (canSave) accent else palette.disabled.toComposeColor(),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    SectionLabel(stringResource(R.string.bold))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OptionChip(stringResource(R.string.preset_default_short), bold == null) { bold = null }
+                        OptionChip(stringResource(R.string.preset_on), bold == true) { bold = true }
+                        OptionChip(stringResource(R.string.preset_off), bold == false) { bold = false }
                     }
                 }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    SectionLabel(stringResource(R.string.italic))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OptionChip(stringResource(R.string.preset_default_short), italic == null) { italic = null }
+                        OptionChip(stringResource(R.string.preset_on), italic == true) { italic = true }
+                        OptionChip(stringResource(R.string.preset_off), italic == false) { italic = false }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onDelete != null) {
+                AppleTintedButton(
+                    text = stringResource(R.string.delete),
+                    destructive = true,
+                    onClick = onDelete,
+                )
+            } else {
+                Spacer(Modifier.width(1.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppleTintedButton(
+                    text = stringResource(R.string.cancel),
+                    onClick = dismissAnimated,
+                )
+                AppleProminentButton(
+                    text = stringResource(R.string.save),
+                    enabled = canSave,
+                    onClick = {
+                        if (!canSave) return@AppleProminentButton
+                        onSave(
+                            TextStylePreset(
+                                id = initial?.id ?: TextStylePreset.newId(),
+                                name = trimmedName,
+                                sizePt = sizePt,
+                                textColor = textColor,
+                                backgroundColor = bgColor,
+                                align = align,
+                                bold = bold,
+                                italic = italic,
+                            ),
+                        )
+                    },
+                )
             }
         }
     }
@@ -695,141 +669,110 @@ private fun TextPresetsManagerDialog(
     onMove: (index: Int, delta: Int) -> Unit,
     onReset: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val accent = palette.accent.toComposeColor()
+    val tokens = LocalAppleTokens.current
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        val cardShape = RoundedCornerShape(22.dp)
+    FrostedModalSheet(
+        title = stringResource(R.string.presets_manage),
+        onDismiss = onDismiss,
+        maxWidth = 440.dp,
+        scrollable = false,
+        headerAction = {
+            OptionChip(
+                label = stringResource(R.string.preset_new),
+                selected = true,
+                onClick = onAddNew,
+            )
+        },
+    ) { dismissAnimated ->
         Column(
             modifier = Modifier
-                .widthIn(min = 300.dp, max = 380.dp)
-                .heightIn(max = 560.dp)
-                .shadow(10.dp, cardShape)
-                .clip(cardShape)
-                .background(palette.menuBg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), cardShape)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            if (presets.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.presets_manage),
-                    color = palette.text.toComposeColor(),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                OptionChip(
-                    label = stringResource(R.string.preset_new),
-                    selected = true,
-                    onClick = onAddNew,
+                    text = stringResource(R.string.presets_empty),
+                    color = tokens.textSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 12.dp),
                 )
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (presets.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.presets_empty),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                }
-                presets.forEachIndexed { idx, preset ->
-                    val rowShape = RoundedCornerShape(12.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(rowShape)
-                            .background(palette.bg.toComposeColor())
-                            .border(1.dp, palette.border.toComposeColor(), rowShape)
-                            .clickable { onEdit(preset) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = preset.name,
-                                color = preset.textColor?.toComposeColor() ?: palette.text.toComposeColor(),
-                                fontSize = 14.sp,
-                                fontWeight = if (preset.bold == true) FontWeight.Bold else FontWeight.Medium,
-                                fontStyle = if (preset.italic == true) FontStyle.Italic else FontStyle.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = summarizePreset(preset),
-                                color = palette.textDim.toComposeColor(),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        SmallIconButton(
-                            icon = Icons.Filled.KeyboardArrowUp,
-                            description = stringResource(R.string.preset_move_up),
-                            enabled = idx > 0,
-                            onClick = { onMove(idx, -1) },
+            presets.forEachIndexed { idx, preset ->
+                val rowShape = RoundedCornerShape(16.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(rowShape)
+                        .background(tokens.glassInnerTile)
+                        .border(1.dp, tokens.glassInnerRim, rowShape)
+                        .applePressClickable(pressedScale = 0.985f) { onEdit(preset) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = preset.name,
+                            color = preset.textColor?.toComposeColor() ?: tokens.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = if (preset.bold == true) FontWeight.Bold else FontWeight.SemiBold,
+                            fontStyle = if (preset.italic == true) FontStyle.Italic else FontStyle.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        SmallIconButton(
-                            icon = Icons.Filled.KeyboardArrowDown,
-                            description = stringResource(R.string.preset_move_down),
-                            enabled = idx < presets.lastIndex,
-                            onClick = { onMove(idx, 1) },
-                        )
-                        SmallIconButton(
-                            icon = Icons.Filled.Edit,
-                            description = stringResource(R.string.preset_edit),
-                            enabled = true,
-                            onClick = { onEdit(preset) },
-                        )
-                        SmallIconButton(
-                            icon = Icons.Filled.Delete,
-                            description = stringResource(R.string.delete),
-                            enabled = true,
-                            tint = palette.danger.toComposeColor(),
-                            onClick = { onDelete(preset) },
+                        Text(
+                            text = summarizePreset(preset),
+                            color = tokens.textSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onReset) {
-                    Text(
-                        text = stringResource(R.string.reset),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 14.sp,
+                    SmallIconButton(
+                        icon = Icons.Filled.KeyboardArrowUp,
+                        description = stringResource(R.string.preset_move_up),
+                        enabled = idx > 0,
+                        onClick = { onMove(idx, -1) },
+                    )
+                    SmallIconButton(
+                        icon = Icons.Filled.KeyboardArrowDown,
+                        description = stringResource(R.string.preset_move_down),
+                        enabled = idx < presets.lastIndex,
+                        onClick = { onMove(idx, 1) },
+                    )
+                    SmallIconButton(
+                        icon = Icons.Filled.Edit,
+                        description = stringResource(R.string.preset_edit),
+                        enabled = true,
+                        onClick = { onEdit(preset) },
+                    )
+                    SmallIconButton(
+                        icon = Icons.Filled.Delete,
+                        description = stringResource(R.string.delete),
+                        enabled = true,
+                        tint = tokens.red,
+                        onClick = { onDelete(preset) },
                     )
                 }
-                TextButton(onClick = onDismiss) {
-                    Text(
-                        text = stringResource(R.string.done),
-                        color = accent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
             }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppleTintedButton(
+                text = stringResource(R.string.reset),
+                onClick = onReset,
+            )
+            AppleProminentButton(
+                text = stringResource(R.string.done),
+                onClick = dismissAnimated,
+            )
         }
     }
 }
@@ -837,10 +780,11 @@ private fun TextPresetsManagerDialog(
 @Composable
 private fun SectionLabel(text: String) {
     Text(
-        text = text,
-        color = LocalPalette.current.textDim.toComposeColor(),
-        fontSize = 12.sp,
+        text = text.uppercase(),
+        color = LocalAppleTokens.current.textSecondary,
+        fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.4.sp,
     )
 }
 
@@ -850,22 +794,22 @@ private fun OptionChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val shape = RoundedCornerShape(10.dp)
-    val bg = if (selected) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor()
-    val border = if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor()
-    val fg = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor()
+    val t = LocalAppleTokens.current
+    val shape = RoundedCornerShape(12.dp)
+    val bg = if (selected) t.accentSoft else t.glassInnerTile
+    val border = if (selected) t.accent else t.glassInnerRim
+    val fg = if (selected) t.accentText else t.textPrimary
     Box(
         modifier = Modifier
-            .height(30.dp)
+            .height(32.dp)
             .clip(shape)
             .background(bg)
-            .border(1.dp, border, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .border(if (selected) 1.3.dp else 1.dp, border, shape)
+            .applePressClickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = fg, fontSize = 12.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -875,32 +819,32 @@ private fun StepPill(
     onMinus: () -> Unit,
     onPlus: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val shape = RoundedCornerShape(10.dp)
+    val t = LocalAppleTokens.current
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
-            .height(30.dp)
+            .height(32.dp)
             .clip(shape)
-            .background(palette.surface.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), shape),
+            .background(t.glassInnerTile)
+            .border(1.dp, t.glassInnerRim, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(28.dp)
-                .clickable(role = Role.Button, onClick = onMinus),
+                .size(30.dp)
+                .applePressClickable(role = Role.Button, onClick = onMinus),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(XnotesIcons.minus, stringResource(R.string.smaller), tint = palette.text.toComposeColor(), modifier = Modifier.size(14.dp))
+            Icon(XnotesIcons.minus, stringResource(R.string.smaller), tint = t.textPrimary, modifier = Modifier.size(14.dp))
         }
-        Text(value, color = palette.text.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
+        Text(value, color = t.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
         Box(
             Modifier
-                .size(28.dp)
-                .clickable(role = Role.Button, onClick = onPlus),
+                .size(30.dp)
+                .applePressClickable(role = Role.Button, onClick = onPlus),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(XnotesIcons.plus, stringResource(R.string.larger), tint = palette.text.toComposeColor(), modifier = Modifier.size(14.dp))
+            Icon(XnotesIcons.plus, stringResource(R.string.larger), tint = t.textPrimary, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -911,17 +855,17 @@ private fun SwatchDot(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val ring = if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor()
+    val t = LocalAppleTokens.current
+    val ring = if (selected) t.accent else t.separator
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .border(if (selected) 2.5.dp else 1.dp, ring, CircleShape)
             .padding(if (selected) 3.dp else 1.dp)
             .clip(CircleShape)
             .background(color.toComposeColor())
-            .clickable(role = Role.Button, onClick = onClick),
+            .applePressClickable(role = Role.Button, onClick = onClick),
     )
 }
 
@@ -931,17 +875,17 @@ private fun CustomColorButton(
     color: Rgba?,
     onClick: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val ring = if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor()
-    val bg = if (selected && color != null) color.toComposeColor() else palette.surface.toComposeColor()
-    val tint = if (selected && color != null) contrastInk(color) else palette.textDim.toComposeColor()
+    val t = LocalAppleTokens.current
+    val ring = if (selected) t.accent else t.glassInnerRim
+    val bg = if (selected && color != null) color.toComposeColor() else t.glassInnerTile
+    val tint = if (selected && color != null) contrastInk(color) else t.textSecondary
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .background(bg)
             .border(if (selected) 2.dp else 1.dp, ring, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick),
+            .applePressClickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(Icons.Filled.Palette, stringResource(R.string.colour), tint = tint, modifier = Modifier.size(15.dp))
@@ -956,17 +900,17 @@ private fun SmallIconButton(
     tint: Color? = null,
     onClick: () -> Unit,
 ) {
-    val palette = LocalPalette.current
+    val t = LocalAppleTokens.current
     val resolvedTint = when {
-        !enabled -> palette.disabled.toComposeColor()
+        !enabled -> t.textMuted.copy(alpha = 0.4f)
         tint != null -> tint
-        else -> palette.textDim.toComposeColor()
+        else -> t.textSecondary
     }
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(30.dp)
             .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .applePressClickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, description, tint = resolvedTint, modifier = Modifier.size(17.dp))

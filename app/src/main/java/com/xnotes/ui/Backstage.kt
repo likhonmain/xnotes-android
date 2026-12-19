@@ -1,6 +1,7 @@
 package com.xnotes.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExitTransition
@@ -10,9 +11,22 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
+import com.xnotes.platform.AppIcons
+import com.xnotes.ui.theme.AppleSquircleBadge
+import com.xnotes.ui.theme.AppleSquircleGradients
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.PastelBentoTile
+import com.xnotes.ui.theme.PastelBentoTone
+import com.xnotes.ui.theme.appleDirectionalTransition
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassSurface
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -377,13 +391,13 @@ private fun BackstageContent(
             }
             AnimatedVisibility(
                 visible = drawerOpen,
-                enter = slideInHorizontally(animationSpec = tween(SIDEBAR_ANIM_MS), initialOffsetX = { -it }),
+                enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f), initialOffsetX = { -it }),
                 exit = if (animateClose) slideOutHorizontally(animationSpec = tween(SIDEBAR_ANIM_MS), targetOffsetX = { -it }) else ExitTransition.None,
             ) {
-                // Flush with the screen's edge, so only its open side is rounded.
-                val shape = MaterialTheme.shapes.large.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp))
+                // Flush with the screen's edge, glossy Liquid Glass drawer rounded on its open side.
+                val shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
                 BackstageSidebar(
-                    Modifier.width(DRAWER_WIDTH).background(palette.menuBg.toComposeColor(), shape).clip(shape).padding(vertical = SHEET_MARGIN),
+                    Modifier.width(DRAWER_WIDTH).liquidGlassSurface(shape = shape, elevation = 20.dp, strong = true).padding(vertical = SHEET_MARGIN),
                     nav, dismissDrawer,
                 )
             }
@@ -392,7 +406,7 @@ private fun BackstageContent(
         // Expanding pushes the explorer along with the panel; collapsing hands it the room at once and the panel
         // folds away over it, as the old sidebar did, since resizing the grid on every frame is what a fold costs.
         // The width is read only in layout, so neither direction recomposes anything.
-        val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, tween(SIDEBAR_ANIM_MS), label = "sidebarWidth")
+        val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, spring(dampingRatio = 0.86f, stiffness = 450f), label = "sidebarWidth")
         Box(Modifier.fillMaxSize().background(palette.bg.toComposeColor())) {
             // A navigation surface is always on screen here, so the panes never need their own menu button.
             BackstageMain(
@@ -470,16 +484,27 @@ private class SidebarNav(
 @Composable
 private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, onCollapse: () -> Unit) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val ctx = LocalContext.current
+    val appIcon = remember(ctx) { AppIcons.current(ctx) }
     Column(modifier.fillMaxHeight().padding(vertical = 8.dp)) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 2.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("xnotes", color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            AppIconImage(appIcon, 28.dp, stringResource(R.string.app_name))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = stringResource(R.string.app_name),
+                color = tokens.textPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                letterSpacing = (-0.3).sp,
+            )
             Spacer(Modifier.weight(1f))
             Tooltip(stringResource(R.string.collapse_sidebar)) {
                 IconButton(onClick = onCollapse) {
-                    Icon(XnotesIcons.prev, stringResource(R.string.collapse_sidebar), tint = palette.text.toComposeColor(), modifier = Modifier.size(22.dp))
+                    Icon(XnotesIcons.prev, stringResource(R.string.collapse_sidebar), tint = tokens.textSecondary, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -612,12 +637,24 @@ private fun BackstageMain(
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = PANE_GUTTER, end = PANE_GUTTER, top = 4.dp, bottom = 12.dp)) {
-            when (view) {
-                BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link)
-                BackstageView.SYNC -> SyncBackstagePane(compact, sidebarOpen, onShowSidebar, onBackToHome)
-                BackstageView.PREFERENCES -> PreferencesPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup)
-                BackstageView.TRASH -> TrashPane(editor, sidebarOpen, onShowSidebar, onOpenPreferences)
-                BackstageView.ABOUT -> AboutPane()
+            val tokens = LocalAppleTokens.current
+            AnimatedContent(
+                targetState = view,
+                transitionSpec = {
+                    appleDirectionalTransition(
+                        forward = targetState.ordinal >= initialState.ordinal,
+                        reduceMotion = tokens.reduceMotion,
+                    )
+                },
+                label = "BackstageView",
+            ) { targetView ->
+                when (targetView) {
+                    BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link)
+                    BackstageView.SYNC -> SyncBackstagePane(compact, sidebarOpen, onShowSidebar, onBackToHome)
+                    BackstageView.PREFERENCES -> PreferencesPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup)
+                    BackstageView.TRASH -> TrashPane(editor, sidebarOpen, onShowSidebar, onOpenPreferences)
+                    BackstageView.ABOUT -> AboutPane()
+                }
             }
         }
     }
@@ -654,9 +691,10 @@ private fun SyncBackstagePane(
             }
             Text(
                 stringResource(R.string.sync_section_title),
-                color = palette.text.toComposeColor(),
+                color = LocalAppleTokens.current.textPrimary,
                 fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
+                fontSize = 28.sp,
+                letterSpacing = (-0.5).sp,
             )
         }
         Box(
@@ -681,12 +719,13 @@ private fun SyncBackstagePane(
 /** A sidebar row's pill, inset in the sheet on the usual 48dp pitch and filled when [selected]; the caller adds its click and content padding. */
 @Composable
 private fun Modifier.sidebarRow(selected: Boolean): Modifier {
-    val shape = MaterialTheme.shapes.large.nested(ROW_INSET, LocalDensity.current)
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(14.dp)
     return fillMaxWidth()
         .padding(horizontal = ROW_INSET, vertical = 2.dp)
         .height(44.dp)
         .clip(shape)
-        .then(if (selected) Modifier.background(LocalPalette.current.selectionBackground.toComposeColor()) else Modifier)
+        .then(if (selected) Modifier.background(tokens.accentSoft) else Modifier)
 }
 
 /** Content padding inside a sidebar row's pill, wider on the text side (see the menus' rows). */
@@ -694,24 +733,33 @@ private val SIDEBAR_ROW_PADDING = PaddingValues(start = 12.dp, end = 16.dp)
 
 @Composable
 private fun Command(icon: ImageVector, label: String, selected: Boolean = false, count: String? = null, onClick: () -> Unit) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     Row(
         Modifier
             .sidebarRow(selected)
-            .clickable(onClick = onClick)
+            .applePressClickable(pressedScale = 0.97f, haptic = true, onClick = onClick)
             .padding(SIDEBAR_ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = label, tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(14.dp))
+        Icon(icon, contentDescription = label, tint = if (selected) tokens.accentText else tokens.textSecondary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(13.dp))
         Text(
             label,
-            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
+            color = if (selected) tokens.accentText else tokens.textPrimary,
             fontSize = 15.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             modifier = Modifier.weight(1f),
         )
-        if (count != null) Text(count, color = palette.textDim.toComposeColor(), fontSize = 13.sp)
+        if (count != null) {
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (selected) tokens.accentSoft else tokens.segTrack)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(count, color = if (selected) tokens.accentText else tokens.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
@@ -719,27 +767,27 @@ private fun Command(icon: ImageVector, label: String, selected: Boolean = false,
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RailItem(icon: ImageVector, label: String, selected: Boolean = false, labelled: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val pill = MaterialTheme.shapes.large
+    val tokens = LocalAppleTokens.current
+    val pill = RoundedCornerShape(14.dp)
     val item = @Composable {
         Column(
             Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(top = if (labelled) 6.dp else 8.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
-                Modifier.size(width = 56.dp, height = 32.dp).clip(pill)
-                    .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent),
+                Modifier.size(width = 52.dp, height = 34.dp).clip(pill)
+                    .background(if (selected) tokens.accentSoft else Color.Transparent),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, if (labelled) null else label, tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
+                Icon(icon, if (labelled) null else label, tint = if (selected) tokens.accentText else tokens.textSecondary, modifier = Modifier.size(20.dp))
             }
             if (labelled) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     label,
-                    color = palette.text.toComposeColor(),
+                    color = if (selected) tokens.accentText else tokens.textPrimary,
                     fontSize = 11.sp,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -754,11 +802,11 @@ private fun RailItem(icon: ImageVector, label: String, selected: Boolean = false
 @Composable
 private fun SidebarLabel(text: String) {
     Text(
-        text,
-        color = LocalPalette.current.textDim.toComposeColor(),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.4.sp,
+        text.uppercase(),
+        color = LocalAppleTokens.current.textSecondary,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.5.sp,
         modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp),
     )
 }
@@ -944,7 +992,7 @@ private fun HomePane(
     }
 }
 
-/** The explorer's quick-create button, the ⋮ menu's New block; while items are picked it stretches into an Export PDF pill. */
+/** The explorer's quick-create button opening a Frosted Pastel Bento Create sheet; stretches into Export PDF during selection. */
 @Composable
 private fun CreateButton(
     exporting: Boolean,
@@ -953,26 +1001,91 @@ private fun CreateButton(
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
+    val tokens = LocalAppleTokens.current
+    var sheetOpen by remember { mutableStateOf(false) }
     val createLabel = stringResource(R.string.create_new)
     val exportLabel = stringResource(R.string.export_pdf_action)
     Box(modifier) {
-        // One button throughout, so the pill grows out of the circle instead of replacing it.
         Tooltip(if (exporting) exportLabel else createLabel) {
-            ExtendedFloatingActionButton(
-                text = { Text(exportLabel) },
-                icon = {
-                    Crossfade(exporting, label = "createButtonIcon") { e ->
-                        Icon(if (e) XnotesIcons.pdfFile else XnotesIcons.edit, if (e) exportLabel else createLabel, Modifier.size(24.dp))
+            Row(
+                modifier = Modifier
+                    .height(54.dp)
+                    .shadow(14.dp, CircleShape, ambientColor = tokens.accentFill.copy(alpha = 0.28f), spotColor = tokens.accentFill.copy(alpha = 0.36f))
+                    .clip(CircleShape)
+                    .background(tokens.accentFill)
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                    .applePressClickable(haptic = true, role = Role.Button) {
+                        if (exporting) onExport() else sheetOpen = true
                     }
-                },
-                onClick = { if (exporting) onExport() else menuOpen = true },
-                expanded = exporting,
-                shape = CircleShape,
-            )
+                    .padding(horizontal = if (exporting) 20.dp else 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Crossfade(exporting, label = "createButtonIcon") { e ->
+                    Icon(
+                        if (e) XnotesIcons.pdfFile else XnotesIcons.plus,
+                        if (e) exportLabel else createLabel,
+                        tint = tokens.accentFillInk,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Text(
+                    text = if (exporting) exportLabel else stringResource(R.string.create),
+                    color = tokens.accentFillInk,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            NewItemMenuItems({ menuOpen = false }, onCreateMode, onImportPdf)
+    }
+
+    if (sheetOpen) {
+        FrostedModalSheet(
+            title = stringResource(R.string.create_new),
+            subtitle = "Start a note, infinite canvas, import a PDF, or organize with a folder",
+            onDismiss = { sheetOpen = false },
+            maxWidth = 460.dp,
+            scrollable = false,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PastelBentoTile(
+                        title = stringResource(R.string.new_note_menu),
+                        subtitle = "Pages, Markdown & ink",
+                        icon = XnotesIcons.edit,
+                        tone = PastelBentoTone.SKY,
+                        onClick = { sheetOpen = false; onCreateMode(CreateMode.FILE) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    PastelBentoTile(
+                        title = stringResource(R.string.new_canvas_menu),
+                        subtitle = "Boundless whiteboard",
+                        icon = XnotesIcons.canvas,
+                        tone = PastelBentoTone.INDIGO,
+                        onClick = { sheetOpen = false; onCreateMode(CreateMode.CANVAS) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PastelBentoTile(
+                        title = stringResource(R.string.import_pdf),
+                        subtitle = "Annotate PDF or notes",
+                        icon = XnotesIcons.importDoc,
+                        tone = PastelBentoTone.CORAL,
+                        onClick = { sheetOpen = false; onImportPdf() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    PastelBentoTile(
+                        title = stringResource(R.string.new_folder_menu),
+                        subtitle = "Group by subject",
+                        icon = XnotesIcons.newFolder,
+                        tone = PastelBentoTone.MINT,
+                        onClick = { sheetOpen = false; onCreateMode(CreateMode.FOLDER) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
     }
 }
@@ -1004,7 +1117,10 @@ private fun ExplorerSection(
                         }
                     }
                     Spacer(Modifier.width(4.dp))
-                    Text("xnotes", color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    val ctx = LocalContext.current
+                    AppIconImage(remember(ctx) { AppIcons.current(ctx) }, 26.dp, stringResource(R.string.app_name))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.app_name), color = LocalAppleTokens.current.textPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.3).sp)
                 }
             }
             Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1531,8 +1647,9 @@ private fun ExplorerSection(
         snapshotFlow { liftSource.value?.canScrollBackward == true }.collectLatest { headerLift.animateTo(if (it) 1f else 0f, tween(180)) }
     }
     val liftNow: () -> Float = remember(headerLift) { { headerLift.value } }
-    val floatFill = palette.surface.toComposeColor()
-    val floatEdge = palette.border.toComposeColor()
+    val appleTokens = LocalAppleTokens.current
+    val floatFill = appleTokens.glassStrongTop
+    val floatEdge = appleTokens.glassSpecularTop
     // The chip row is the files' first row, so it scrolls away with them; under the pinned selection bar it stays empty.
     val chipRow: @Composable (Dp) -> Unit = { height ->
         Box(Modifier.fillMaxWidth().height(height).padding(top = 8.dp)) {
@@ -2273,11 +2390,12 @@ internal fun ExplorerSearchField(query: String, onQueryChange: (String) -> Unit,
     // 0 is the bare icon, 1 the open pill; eased so it decelerates into place with no rebound.
     val open by animateFloatAsState(
         if (expanded) 1f else 0f,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
         label = "searchOpen",
     )
-    val surface = palette.surface.toComposeColor()
-    val border = palette.border.toComposeColor()
+    val tokens = LocalAppleTokens.current
+    val surface = tokens.glassStrongTop
+    val border = tokens.glassSpecularTop
     LaunchedEffect(active) { if (active) runCatching { focus.requestFocus() } }
     // Back exits the search
     BackHandler(enabled = expanded) { focusManager.clearFocus() }
@@ -2559,54 +2677,29 @@ private fun NameDialog(
 
 private const val PRESS_FILL_MS = 120L
 
-/** Line glyph above a label in a bordered box; fills with the selection container while pressed. Matches the About pane buttons. */
+/** Layer 1 Apple card action tile with vibrant squircle icon badge and spring press bounce. */
 @Composable
 private fun PrimaryButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val interaction = remember { MutableInteractionSource() }
-    // Keep the pressed fill visible for a minimum time so even a millisecond tap registers.
-    var pressed by remember { mutableStateOf(false) }
-    LaunchedEffect(interaction) {
-        val scope = this
-        var pressedAt = 0L
-        var clearJob: Job? = null
-        interaction.interactions.collect { event ->
-            when (event) {
-                is PressInteraction.Press -> {
-                    clearJob?.cancel()
-                    pressedAt = System.currentTimeMillis()
-                    pressed = true
-                }
-                is PressInteraction.Release, is PressInteraction.Cancel -> {
-                    val remaining = PRESS_FILL_MS - (System.currentTimeMillis() - pressedAt)
-                    clearJob?.cancel()
-                    clearJob = scope.launch {
-                        if (remaining > 0) delay(remaining)
-                        pressed = false
-                    }
-                }
-            }
-        }
-    }
-    val accent = palette.accent.toComposeColor()
-    val onAccent = palette.selectionForeground.toComposeColor()
-    val shape = MaterialTheme.shapes.medium
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier
+            .shadow(if (tokens.isDark) 0.dp else 2.dp, shape, ambientColor = Color(0x100A0F1A), spotColor = Color(0x140A0F1A))
             .clip(shape)
-            .background(if (pressed) palette.selectionBackground.toComposeColor() else Color.Transparent)
-            .border(1.dp, if (pressed) accent else palette.border.toComposeColor(), shape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = 14.dp, horizontal = 22.dp),
+            .background(tokens.cardBg)
+            .border(0.75.dp, tokens.separator, shape)
+            .applePressClickable(haptic = true, role = Role.Button, onClick = onClick)
+            .padding(vertical = 16.dp, horizontal = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, tint = if (pressed) onAccent else accent, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(8.dp))
+        AppleSquircleBadge(icon = icon, gradient = AppleSquircleGradients.Blue, size = 36.dp, iconSize = 19.dp)
+        Spacer(Modifier.height(10.dp))
         Text(
             label,
-            color = if (pressed) onAccent else palette.text.toComposeColor(),
-            fontWeight = FontWeight.Medium,
+            color = tokens.textPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
         )
     }

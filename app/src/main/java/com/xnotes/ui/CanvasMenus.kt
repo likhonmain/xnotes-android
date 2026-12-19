@@ -69,7 +69,10 @@ import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.tools.ToolConversions
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.LiquidGlassPopoverCard
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
@@ -547,45 +550,40 @@ private fun SelectionStylePopup(
             clippingEnabled = false,
         ),
     ) {
-        val cardShape = MaterialTheme.shapes.large
         ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
-            Column(
+            LiquidGlassPopoverCard(
                 modifier = Modifier
                     .width(TOOL_MENU_WIDTH)
-                    .heightIn(max = 520.dp)
-                    .shadow(10.dp, cardShape)
-                    .clip(cardShape)
-                    .background(panelColors().sheet)
-                    .border(1.dp, palette.border.toComposeColor(), cardShape),
+                    .heightIn(max = 520.dp),
             ) {
                 // Pinned header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, top = 8.dp, end = 10.dp, bottom = 4.dp)
+                        .padding(start = 16.dp, top = 10.dp, end = 10.dp, bottom = 4.dp)
                         .height(30.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = stringResource(R.string.title_change_style),
-                        color = palette.text.toComposeColor(),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
+                        color = LocalAppleTokens.current.textPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = { settlePreviews(); onDismiss() }),
+                            .applePressClickable(haptic = true, onClick = { settlePreviews(); onDismiss() }),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             XnotesIcons.close,
                             contentDescription = stringResource(R.string.close),
-                            tint = palette.textDim.toComposeColor(),
+                            tint = LocalAppleTokens.current.textSecondary,
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -1158,40 +1156,39 @@ private fun SelectionRotatePopup(
             clippingEnabled = false,
         ),
     ) {
-        val cardShape = MaterialTheme.shapes.large
-        Column(
+        LiquidGlassPopoverCard(
             modifier = Modifier
-                .width(264.dp)
-                .shadow(8.dp, cardShape)
-                .clip(cardShape)
-                .background(panelColors().sheet)
-                .border(1.dp, palette.border.toComposeColor(), cardShape)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .width(268.dp),
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.rotate),
-                    color = palette.text.toComposeColor(),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    color = LocalAppleTokens.current.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = "${angle.roundToInt()}°",
-                    color = palette.accent.toComposeColor(),
-                    fontSize = 13.sp,
+                    color = LocalAppleTokens.current.accentText,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(end = 6.dp),
                 )
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onDismiss),
+                        .applePressClickable(haptic = true, onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1251,12 +1248,14 @@ private fun SelectionRotatePopup(
                     ) {
                         Text(
                             text = "$preset°",
-                            color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+                            color = (if (selected) LocalAppleTokens.current.accentText else LocalAppleTokens.current.textPrimary),
                             fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
                         )
                     }
                 }
+            }
             }
         }
     }

@@ -18,11 +18,11 @@ import com.xnotes.settings.CornerStyle
 fun uiShapes(style: CornerStyle): Shapes {
     val k = style.scale
     return Shapes(
-        extraSmall = RoundedCornerShape((4 * k).dp),
-        small = RoundedCornerShape((8 * k).dp),
-        medium = RoundedCornerShape((12 * k).dp),
-        large = RoundedCornerShape((16 * k).dp),
-        extraLarge = RoundedCornerShape((16 * k).dp),
+        extraSmall = RoundedCornerShape((8 * k).dp),
+        small = RoundedCornerShape((11 * k).dp),
+        medium = RoundedCornerShape((16 * k).dp),
+        large = RoundedCornerShape((22 * k).dp),
+        extraLarge = RoundedCornerShape((28 * k).dp),
     )
 }
 

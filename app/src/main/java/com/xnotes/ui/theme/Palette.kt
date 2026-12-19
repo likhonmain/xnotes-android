@@ -44,52 +44,50 @@ data class Palette(
             else -> materialDark(m)
         }
 
-        /** Light sits a few tone steps below white so panels and the backstage keep visible
-         *  depth against white paper instead of washing out near the top of the ladder. */
+        /** Porcelain Light: calm #F2F2F7 Apple grouped canvas, crisp #FFFFFF cards & paper, high-contrast ink. */
         fun materialLight(m: MaterialColors): Palette = Palette(
-            bg = m.surfaceContainerHighest,
-            panel = m.surfaceContainerHigh,
-            paper = m.surfaceContainerLowest,
-            paperBorder = m.outline,
+            bg = hex(0xF2F2F7),
+            panel = hex(0xEAECEF),
+            paper = hex(0xFFFFFF),
+            paperBorder = Rgba(0x3C, 0x3C, 0x43, 0x38),
             accent = m.primary,
-            // Raw outlineVariant reads too hard against the chrome; sink it a third of the way in.
-            border = ColorMath.mix(m.outlineVariant, m.surfaceContainer, 0.35),
-            text = m.onSurface,
-            textDim = m.onSurfaceVariant,
-            surface = m.surfaceDim,
-            surfaceHi = ColorMath.darken(m.surfaceDim, 0.06),
-            menuBg = m.surfaceContainer,
+            border = Rgba(0x3C, 0x3C, 0x43, 0x26),
+            text = hex(0x0A0F1A),
+            textDim = hex(0x48484F),
+            surface = hex(0xFFFFFF),
+            surfaceHi = hex(0xF0F1F5),
+            menuBg = hex(0xFFFFFF),
             isDark = false,
             materialColors = m,
         )
 
+        /** OLED / Studio Dark: deep #000000 canvas, #1C1C1E elevated cards, crisp white text & softened hairlines. */
         fun materialDark(m: MaterialColors): Palette = Palette(
-            bg = m.surfaceContainerLowest,
-            panel = m.surface,
-            paper = m.surfaceContainerLow,
-            paperBorder = m.outlineVariant,
+            bg = hex(0x000000),
+            panel = hex(0x131317),
+            paper = hex(0x161618),
+            paperBorder = Rgba(0xFF, 0xFF, 0xFF, 0x22),
             accent = m.primary,
-            // Raw outlineVariant reads too hard against the chrome; sink it a third of the way in.
-            border = ColorMath.mix(m.outlineVariant, m.surfaceContainerLowest, 0.35),
-            text = m.onSurface,
-            textDim = m.onSurfaceVariant,
-            surface = m.surfaceContainerHigh,
-            surfaceHi = m.surfaceContainerHighest,
-            menuBg = m.surfaceContainerLow,
+            border = Rgba(0xFF, 0xFF, 0xFF, 0x22),
+            text = hex(0xFFFFFF),
+            textDim = Rgba(0xEB, 0xEB, 0xF5, 0xAD),
+            surface = hex(0x1C1C1E),
+            surfaceHi = hex(0x2C2C2E),
+            menuBg = hex(0x1C1C1E),
             isDark = true,
             materialColors = m,
         )
 
-        /** Material OLED: the big surfaces drop to pure black, small lifts step down one slot. */
+        /** OLED Dark: pure black canvas & paper with #1C1C1E Apple grouped cards. */
         fun materialOled(m: MaterialColors): Palette {
             val black = hex(0x000000)
             return materialDark(m).copy(
                 bg = black,
-                panel = black,
+                panel = hex(0x0D0D10),
                 paper = black,
-                menuBg = black,
-                surface = m.surfaceContainerLow,
-                surfaceHi = m.surfaceContainer,
+                menuBg = hex(0x1C1C1E),
+                surface = hex(0x1C1C1E),
+                surfaceHi = hex(0x2C2C2E),
             )
         }
 

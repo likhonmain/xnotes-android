@@ -53,7 +53,10 @@ import com.xnotes.R
 import com.xnotes.core.audio.AudioPill
 import com.xnotes.core.audio.AudioTime
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 
 /** A play triangle, or two pause bars while [playing], filled in [color]. */
@@ -91,14 +94,15 @@ internal fun PlaybackChip(session: AudioPlayback.Session, onOpenChange: (Boolean
         onDispose { if (open) onOpenChange(false) }
     }
     val time = AudioTime.format(session.position, session.duration >= 3_600_000)
-    val fg = palette.selectionForeground.toComposeColor()
+    val tokens = LocalAppleTokens.current
+    val fg = tokens.accentText
     val label = stringResource(R.string.audio_chip, time)
     Box(Modifier.chipAir(bar.vertical)) {
         val shape = RoundedCornerShape(bar.circle / 2)
         val base = Modifier
             .clip(shape)
-            .background(palette.selectionBackground.toComposeColor())
-            .clickable { open = !open }
+            .background(tokens.accentSoft)
+            .applePressClickable(haptic = true) { open = !open }
             .semantics { contentDescription = label }
         if (bar.vertical) {
             Column(
@@ -155,7 +159,7 @@ internal fun RecordingChip(session: AudioRecording.Session) {
                 if (session.paused) Modifier.border(1.dp, m.error.toComposeColor(), shape)
                 else Modifier.background(m.errorContainer.toComposeColor()),
             )
-            .clickable { open = !open }
+            .applePressClickable(haptic = true) { open = !open }
             .semantics { contentDescription = label }
         val marker: @Composable () -> Unit = {
             if (session.paused) {
@@ -285,48 +289,49 @@ private fun PlayerPanel(session: AudioPlayback.Session, onDismiss: () -> Unit) {
                     Modifier
                         .size(52.dp)
                         .clip(CircleShape)
-                        .background(accent)
-                        .clickable { AudioPlayback.toggle() }
+                        .background(LocalAppleTokens.current.accentFill)
+                        .applePressClickable(haptic = true) { AudioPlayback.toggle() }
                         .semantics { contentDescription = playLabel },
                     contentAlignment = Alignment.Center,
                 ) {
-                    PlayGlyph(session.playing, palette.onAccent.toComposeColor(), 20.dp)
+                    PlayGlyph(session.playing, LocalAppleTokens.current.accentFillInk, 20.dp)
                 }
                 SkipButton(XnotesIcons.skipForward, stringResource(R.string.audio_forward)) { AudioPlayback.skip(10_000) }
             }
-            HorizontalDivider(Modifier.padding(top = 8.dp), color = palette.border.toComposeColor())
+            HorizontalDivider(Modifier.padding(top = 8.dp), color = LocalAppleTokens.current.separator)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 val followLabel = stringResource(R.string.audio_follow)
-                androidx.compose.material3.Switch(
+                AppleSwitch(
                     checked = AudioPlayback.follow,
                     onCheckedChange = { AudioPlayback.follow = it },
                     modifier = Modifier.semantics { contentDescription = followLabel },
                 )
-                Text(followLabel, color = palette.text.toComposeColor(), fontSize = 14.sp, modifier = Modifier.padding(start = 10.dp))
+                Text(followLabel, color = LocalAppleTokens.current.textPrimary, fontSize = 14.sp, modifier = Modifier.padding(start = 10.dp))
                 Spacer(Modifier.weight(1f))
                 val speedLabel = stringResource(R.string.audio_speed)
                 Box(
                     Modifier
-                        .heightIn(min = 32.dp)
+                        .heightIn(min = 34.dp)
                         .widthIn(min = 60.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-                        .clickable { AudioPlayback.cycleSpeed() }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LocalAppleTokens.current.glassInnerTile)
+                        .border(1.dp, LocalAppleTokens.current.glassInnerRim, RoundedCornerShape(10.dp))
+                        .applePressClickable(haptic = true) { AudioPlayback.cycleSpeed() }
                         .semantics { contentDescription = speedLabel }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(speedText(AudioPlayback.speed), color = palette.text.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(speedText(AudioPlayback.speed), color = LocalAppleTokens.current.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Text(
                     stringResource(R.string.audio_close),
-                    color = accent,
+                    color = LocalAppleTokens.current.accentText,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .padding(start = 8.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { onDismiss(); AudioPlayback.close() }
+                        .clip(RoundedCornerShape(14.dp))
+                        .applePressClickable { onDismiss(); AudioPlayback.close() }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                 )
             }

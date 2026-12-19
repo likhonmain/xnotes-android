@@ -1,5 +1,8 @@
 package com.xnotes.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,9 +13,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -65,8 +70,11 @@ import com.xnotes.settings.GroupBy
 import com.xnotes.settings.ThumbShape
 import com.xnotes.settings.TileSize
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.Palette
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
@@ -120,22 +128,23 @@ private fun ChipBody(
     labelled: Boolean,
     onClick: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val fg = (if (on) palette.selectionForeground else palette.text).toComposeColor()
-    val iconTint = (if (on) palette.selectionForeground else palette.textDim).toComposeColor()
+    val tokens = LocalAppleTokens.current
+    val fg = if (on) tokens.accentText else tokens.textPrimary
+    val iconTint = if (on) tokens.accentText else tokens.textSecondary
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier
-            .height(32.dp)
-            .clip(MaterialTheme.shapes.small)
-            .background(if (on) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-            .border(1.dp, if (on) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
-            .clickable(onClick = onClick)
-            .padding(start = if (icon != null) 8.dp else 12.dp, end = if (trailing != null || !labelled) 8.dp else 12.dp),
+            .height(34.dp)
+            .clip(shape)
+            .background(if (on) tokens.accentSoft else tokens.cardBg)
+            .border(if (on) 1.dp else 0.7.dp, if (on) tokens.accent.copy(alpha = 0.55f) else tokens.separator, shape)
+            .applePressClickable(onClick = onClick)
+            .padding(start = if (icon != null) 9.dp else 13.dp, end = if (trailing != null || !labelled) 9.dp else 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) Icon(icon, if (labelled) null else label, tint = iconTint, modifier = Modifier.size(16.dp))
-        if (labelled) Text(label, color = fg, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+        if (labelled) Text(label, color = fg, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
         if (trailing != null) Icon(trailing, null, tint = iconTint, modifier = Modifier.size(14.dp))
     }
 }
@@ -195,27 +204,50 @@ internal fun Modifier.liftPadding(lift: () -> Float, pad: Dp): Modifier = layout
     layout(placeable.width + 2 * p, placeable.height) { placeable.place(p, 0) }
 }
 
-/** The header's segmented control for jumping between layouts. */
+/** The header's Apple segmented control with a single gliding spring thumb for jumping between layouts. */
 @Composable
 internal fun LayoutSwitcher(layouts: List<ExplorerLayout>, current: ExplorerLayout, lift: () -> Float = { 0f }, onPick: (ExplorerLayout) -> Unit) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.medium
-    Row(
-        Modifier.height(40.dp).floatingBacking(lift, shape, palette.surface.toComposeColor(), Color.Transparent)
-            .clip(shape).border(1.dp, palette.border.toComposeColor(), shape),
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(13.dp)
+    val itemW = 40.dp
+    val pad = 3.dp
+    val selectedIdx = layouts.indexOf(current).coerceAtLeast(0)
+    val thumbX by animateDpAsState(
+        targetValue = itemW * selectedIdx,
+        animationSpec = if (tokens.reduceMotion) tween(90) else spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "LayoutSwitcherThumb",
+    )
+    Box(
+        Modifier
+            .height(40.dp)
+            .floatingBacking(lift, shape, tokens.glassStrongTop, tokens.glassSpecularTop)
+            .clip(shape)
+            .background(tokens.segTrack)
+            .padding(pad),
     ) {
-        layouts.forEach { l ->
-            val on = l == current
-            Tooltip(stringResource(l.labelRes)) {
-                Box(
-                    Modifier
-                        .width(42.dp)
-                        .height(40.dp)
-                        .background(if (on) palette.selectionBackground.toComposeColor() else Color.Transparent)
-                        .clickable { onPick(l) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(layoutIcon(l), stringResource(l.labelRes), tint = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(), modifier = Modifier.size(20.dp))
+        Box(
+            Modifier
+                .offset(x = thumbX)
+                .width(itemW)
+                .fillMaxHeight()
+                .shadow(2.dp, RoundedCornerShape(10.dp), ambientColor = Color(0x1E000000), spotColor = Color(0x22000000))
+                .clip(RoundedCornerShape(10.dp))
+                .background(tokens.segThumb),
+        )
+        Row {
+            layouts.forEach { l ->
+                val on = l == current
+                Tooltip(stringResource(l.labelRes)) {
+                    Box(
+                        Modifier
+                            .width(itemW)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(10.dp))
+                            .applePressClickable(pressedScale = 0.92f, haptic = true) { onPick(l) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(layoutIcon(l), stringResource(l.labelRes), tint = if (on) tokens.accentText else tokens.textSecondary, modifier = Modifier.size(19.dp))
+                    }
                 }
             }
         }
@@ -260,17 +292,14 @@ internal fun SelectionBar(
     onSelectAll: (() -> Unit)?,
     actions: @Composable () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.medium
-    val fg = palette.selectionForeground.toComposeColor()
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(16.dp)
+    val fg = tokens.accentText
     Row(
-        // Opaque under its fill, since it stays put while files scroll beneath it, and edged so the
-        // pinned bar reads as a surface rather than a tint over the ones sliding past.
-        Modifier.fillMaxWidth().height(44.dp).shadow(3.dp, shape)
-            .clip(shape).background(palette.bg.toComposeColor())
-            .background(palette.selectionBackground.toComposeColor())
-            .border(1.dp, fg.copy(alpha = 0.25f), shape)
-            .then(BlockPointer).padding(start = 4.dp, end = 6.dp),
+        Modifier.fillMaxWidth().height(46.dp)
+            .liquidGlassSurface(shape = shape, elevation = 12.dp, strong = true)
+            .background(tokens.accentSoft)
+            .then(BlockPointer).padding(start = 6.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ExplorerIcon(XnotesIcons.close, stringResource(R.string.clear_selection), fg, onClick = onClear)
@@ -319,53 +348,52 @@ internal fun SelectionDivider() {
 /** A small label pinned over a thumbnail: the kind of note, or its page count. */
 @Composable
 internal fun TileBadge(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.medium
+    val tokens = LocalAppleTokens.current
+    val shape = CircleShape
     Row(
         modifier
             .height(22.dp)
             .clip(shape)
-            .background(palette.bg.withAlpha(if (palette.isDark) 200 else 235).toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), shape)
+            .background(tokens.glassStrongTop)
+            .border(0.75.dp, tokens.glassSpecularTop, shape)
             .padding(start = 6.dp, end = if (text.isEmpty()) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(icon, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(13.dp))
-        if (text.isNotEmpty()) Text(text, color = palette.text.toComposeColor(), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Icon(icon, null, tint = tokens.textSecondary, modifier = Modifier.size(12.dp))
+        if (text.isNotEmpty()) Text(text, color = tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 /** The select-mode circle on a tile, filled with a check once the tile is picked. */
 @Composable
 internal fun CheckRing(selected: Boolean, modifier: Modifier = Modifier) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     Box(
         modifier
             .size(24.dp)
             .clip(CircleShape)
-            .background(if (selected) palette.accent.toComposeColor() else Color.Black.copy(alpha = 0.3f))
-            .border(2.dp, if (selected) palette.accent.toComposeColor() else Color.White.copy(alpha = 0.85f), CircleShape),
+            .background(if (selected) tokens.accentFill else Color.Black.copy(alpha = 0.30f))
+            .border(2.dp, if (selected) tokens.accentFill else Color.White.copy(alpha = 0.90f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) Icon(XnotesIcons.check, null, tint = palette.onAccent.toComposeColor(), modifier = Modifier.size(14.dp))
+        if (selected) Icon(XnotesIcons.check, null, tint = tokens.accentFillInk, modifier = Modifier.size(14.dp))
     }
 }
 
-/** A square checkbox for list rows in select mode. */
+/** A circular Apple checkbox for list rows in select mode. */
 @Composable
 internal fun RowCheck(selected: Boolean, modifier: Modifier = Modifier) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.extraSmall
+    val tokens = LocalAppleTokens.current
     Box(
         modifier
-            .size(18.dp)
-            .clip(shape)
-            .background(if (selected) palette.accent.toComposeColor() else Color.Transparent)
-            .border(2.dp, if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(), shape),
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(if (selected) tokens.accentFill else Color.Transparent)
+            .border(1.8.dp, if (selected) tokens.accentFill else tokens.textMuted, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) Icon(XnotesIcons.check, null, tint = palette.onAccent.toComposeColor(), modifier = Modifier.size(12.dp))
+        if (selected) Icon(XnotesIcons.check, null, tint = tokens.accentFillInk, modifier = Modifier.size(12.dp))
     }
 }
 

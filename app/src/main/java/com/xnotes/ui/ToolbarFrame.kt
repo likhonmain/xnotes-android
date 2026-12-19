@@ -63,7 +63,11 @@ import androidx.compose.ui.unit.sp
 import com.xnotes.settings.ToolbarLook
 import com.xnotes.settings.ToolbarPosition
 import com.xnotes.settings.ToolbarSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 
 /** The toolbar look from Preferences, provided once above both panes. */
@@ -132,7 +136,11 @@ internal fun ColumnScope.ToolbarAround(
     val stripPx = if (floats && move.strip > 0) move.strip + with(LocalDensity.current) { FLOAT_MARGIN.toPx().toDouble() } else 0.0
     val position = look.position
     val fade by animateFloatAsState(if (reading) 0f else 1f, tween(BAR_FADE_MS, easing = Ease), label = "barFade")
-    val drift by animateFloatAsState(if (reading) 1f else 0f, tween(BAR_DRIFT_MS, easing = Ease), label = "barDrift")
+    val drift by animateFloatAsState(
+        targetValue = if (reading) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 460f),
+        label = "barDrift",
+    )
     // The bar stays only to fade, and takes no touch meanwhile.
     val barUp = !reading || fade > 0f
     val leaving = Modifier.graphicsLayer {
@@ -307,11 +315,11 @@ internal val LocalToolbarMove = staticCompositionLocalOf<ToolbarMove?> { null }
 @Composable
 private fun BoxScope.ToolbarLandingMark(move: ToolbarMove, size: ToolbarSize) {
     val landing = move.landing ?: return
-    val accent = LocalPalette.current.accent.toComposeColor()
+    val accent = LocalAppleTokens.current.accent
     val thickness = barMetrics(size).thickness
     val vertical = landing.position.vertical
     val length = with(LocalDensity.current) { move.hug.toDp() }
-    val shape = if (landing.floating) MaterialTheme.shapes.large else RectangleShape
+    val shape = if (landing.floating) RoundedCornerShape(24.dp) else RectangleShape
     val frame = when {
         !landing.floating && vertical -> Modifier.fillMaxHeight().width(thickness)
         !landing.floating -> Modifier.fillMaxWidth().height(thickness)
@@ -320,15 +328,14 @@ private fun BoxScope.ToolbarLandingMark(move: ToolbarMove, size: ToolbarSize) {
     }
     // A bar docked on another edge stops at the strip docked along the bottom; any other landing has the strip over it.
     val strip = if (landing.floating || landing.position == ToolbarPosition.BOTTOM) 0.dp else with(LocalDensity.current) { move.strip.toDp() }
-    Box(Modifier.align(edgeOf(landing.position)).padding(bottom = strip).then(frame).background(accent.copy(alpha = 0.22f), shape).border(2.dp, accent, shape))
+    Box(Modifier.align(edgeOf(landing.position)).padding(bottom = strip).then(frame).background(accent.copy(alpha = 0.18f), shape).border(1.5.dp, accent, shape))
 }
 
-/** The lifted pill a floating toolbar is drawn as, and the format bar that floats with it. */
+/** The lifted Liquid Glass capsule a floating toolbar is drawn as, plus reading islands and floating format bar. */
 @Composable
 internal fun Modifier.barPill(): Modifier {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.large
-    return shadow(6.dp, shape).clip(shape).background(palette.panel.toComposeColor()).border(1.dp, palette.border.toComposeColor(), shape)
+    val shape = RoundedCornerShape(24.dp)
+    return liquidGlassSurface(shape = shape, elevation = 14.dp, strong = false)
 }
 
 /**
@@ -394,8 +401,15 @@ internal fun ToolbarFrame(
     val bar = barMetrics(look.size).copy(vertical = look.position.vertical)
     val glide = remember { ToolGlide() }
     val palette = LocalPalette.current
-    // Docked, the strip fills its edge; floating, a pill only as long as its tools, up to that edge.
-    val surface = if (!look.floating) Modifier.background(palette.panel.toComposeColor()) else Modifier.barPill()
+    val tokens = LocalAppleTokens.current
+    // Docked, a subtle translucent frosted bar; floating, a glossy Liquid Glass capsule hugging its tools.
+    val surface = if (!look.floating) {
+        Modifier
+            .background(Brush.verticalGradient(listOf(tokens.glassStrongTop, tokens.glassStrongBot)))
+            .border(0.5.dp, tokens.separator, RectangleShape)
+    } else {
+        Modifier.barPill()
+    }
     val stretch = when {
         look.floating -> Modifier
         bar.vertical -> Modifier.fillMaxHeight()

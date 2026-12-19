@@ -48,7 +48,10 @@ import com.xnotes.core.tools.ToolbarSection
 // [FORK:tabs] Self-contained Tabs toolbar icon
 import com.xnotes.custom.tabs.TabIcons
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.toComposeColor
 
 /**
@@ -208,13 +211,16 @@ private fun SectionCard(
     content: @Composable () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(14.dp)
     SectionCardScaffold(
         modifier = Modifier
             .alpha(if (dimmed) 0.35f else 1f)
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
-            .clip(MaterialTheme.shapes.small)
-            .border(1.dp, (if (targeted) palette.accent else palette.border).toComposeColor(), MaterialTheme.shapes.small)
-            .padding(start = 6.dp, top = 2.dp, end = 2.dp, bottom = 6.dp),
+            .clip(shape)
+            .background(tokens.wellBg)
+            .border(if (targeted) 1.5.dp else 0.75.dp, if (targeted) tokens.accent else tokens.separator, shape)
+            .padding(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 8.dp),
         header = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionDragStrip(
@@ -330,38 +336,38 @@ private fun ChipCell(
  *  section drag ghost so a lifted section looks exactly like its card. */
 @Composable
 private fun ChipFace(item: ToolbarItem, visible: Boolean, modifier: Modifier = Modifier) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(10.dp)
     Row(
         modifier
             .alpha(if (!visible) 0.4f else 1f)
-            .clip(MaterialTheme.shapes.small)
-            .background(palette.surface.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .clip(shape)
+            .background(tokens.cardBg)
+            .border(0.75.dp, tokens.separator, shape)
+            .padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(itemIcon(item), null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(stringResource(item.labelRes), color = palette.text.toComposeColor(), fontSize = 12.sp)
+        Icon(itemIcon(item), null, tint = tokens.textSecondary, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(stringResource(item.labelRes), color = tokens.textPrimary, fontSize = 12.sp)
     }
 }
 
 /** The floating chip that tracks the finger during a chip drag (drawn at the pane root). */
 @Composable
 fun ToolbarDragGhost(item: ToolbarItem) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier
-            .alpha(0.9f)
-            .clip(MaterialTheme.shapes.small)
-            .background(palette.surface.toComposeColor())
-            .border(1.dp, palette.accent.toComposeColor(), MaterialTheme.shapes.small)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .liquidGlassSurface(shape = shape, elevation = 12.dp, strong = true)
+            .border(1.5.dp, tokens.accent, shape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(itemIcon(item), null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(stringResource(item.labelRes), color = palette.accent.toComposeColor(), fontSize = 12.sp)
+        Icon(itemIcon(item), null, tint = tokens.accentText, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(stringResource(item.labelRes), color = tokens.accentText, fontSize = 12.sp)
     }
 }
 
@@ -372,26 +378,25 @@ fun ToolbarDragGhost(item: ToolbarItem) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SectionCardGhost(section: ToolbarSection, widthPx: Float) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val width = with(LocalDensity.current) { widthPx.toDp() }
+    val shape = RoundedCornerShape(14.dp)
     Column(
         Modifier
             .width(width)
-            .alpha(0.95f)
-            .clip(MaterialTheme.shapes.small)
-            .background(palette.menuBg.toComposeColor())
-            .border(1.dp, palette.accent.toComposeColor(), MaterialTheme.shapes.small)
-            .padding(start = 6.dp, top = 2.dp, end = 2.dp, bottom = 6.dp),
+            .liquidGlassSurface(shape = shape, elevation = 14.dp, strong = true)
+            .border(1.5.dp, tokens.accent, shape)
+            .padding(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
-                Icon(XnotesIcons.close, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
+                Icon(XnotesIcons.close, null, tint = tokens.textSecondary, modifier = Modifier.size(14.dp))
             }
         }
         if (section.entries.isEmpty()) {
             Text(
-                stringResource(R.string.drop_here), color = palette.textDim.toComposeColor(), fontSize = 11.sp,
+                stringResource(R.string.drop_here), color = tokens.textSecondary, fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             )
         } else {
@@ -407,18 +412,20 @@ fun SectionCardGhost(section: ToolbarSection, widthPx: Float) {
 
 @Composable
 private fun AddSectionChip(onClick: () -> Unit) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier
-            .clip(MaterialTheme.shapes.small)
-            .border(1.dp, palette.accent.toComposeColor(), MaterialTheme.shapes.small)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .clip(shape)
+            .background(tokens.accentSoft)
+            .border(1.dp, tokens.accent.copy(alpha = 0.55f), shape)
+            .applePressClickable(haptic = true, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(XnotesIcons.plus, stringResource(R.string.add_section), tint = palette.accent.toComposeColor(), modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(stringResource(R.string.add_section), color = palette.accent.toComposeColor(), fontSize = 12.sp)
+        Icon(XnotesIcons.plus, stringResource(R.string.add_section), tint = tokens.accentText, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(stringResource(R.string.add_section), color = tokens.accentText, fontSize = 12.5.sp)
     }
 }
 

@@ -51,6 +51,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.core.model.Rgba
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleProminentButton
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
@@ -195,49 +199,40 @@ private fun DetailRow(label: String, value: String) {
 
 @Composable
 private fun PreviewButton(icon: ImageVector, label: String, filled: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.medium
-    val fg = when {
-        !enabled -> palette.textDim.toComposeColor().copy(alpha = 0.5f)
-        filled -> palette.onAccent.toComposeColor()
-        else -> palette.text.toComposeColor()
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .clip(shape)
-            .background(if (filled) palette.accent.toComposeColor() else Color.Transparent)
-            .then(if (filled) Modifier else Modifier.border(1.dp, palette.border.toComposeColor(), shape))
-            .clickable(enabled = enabled, onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(icon, null, tint = if (filled || !enabled) fg else palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = fg, fontSize = 14.5.sp, fontWeight = if (filled) FontWeight.Medium else FontWeight.Normal)
+    if (filled) {
+        AppleProminentButton(
+            text = label,
+            icon = icon,
+            enabled = enabled,
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else {
+        AppleTintedButton(
+            text = label,
+            icon = icon,
+            enabled = enabled,
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
-/** [FilePreview] in a dialog, for "Tapping a file shows a preview". */
+/** [FilePreview] in a swipe-down frosted Liquid Glass sheet, for "Tapping a file shows a preview". */
 @Composable
 internal fun FilePreviewDialog(b: ExplorerBody, e: BrowseEntry, where: String?, actions: PreviewActions, onDismiss: () -> Unit) {
-    val palette = LocalPalette.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val shape = MaterialTheme.shapes.large
-        Box(
-            Modifier
-                .padding(24.dp)
-                .widthIn(max = 720.dp)
-                .heightIn(max = 760.dp)
-                .clip(shape)
-                .background(palette.menuBg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), shape),
-        ) {
+    val kind = b.kind(e)
+    val pages = b.pages(e)
+    val count = if (pages > 0 && kind != EntryKind.CANVAS) " · " + pluralStringResource(R.plurals.pages_count, pages, pages) else ""
+    FrostedModalSheet(
+        title = b.label(e),
+        subtitle = kindLabel(kind) + count,
+        onDismiss = onDismiss,
+        maxWidth = 700.dp,
+        scrollable = false,
+    ) {
+        Box(Modifier.heightIn(max = 640.dp)) {
             FilePreview(b, e, where, actions)
-            Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                ExplorerIcon(XnotesIcons.close, stringResource(R.string.close_preview), palette.textDim.toComposeColor(), onClick = onDismiss)
-            }
         }
     }
 }

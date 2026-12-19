@@ -94,7 +94,14 @@ import com.xnotes.custom.sync.dropbox.DropboxService
 import com.xnotes.custom.sync.gdrive.GoogleDriveService
 import com.xnotes.custom.sync.gdrive.GoogleDriveSignIn
 import com.xnotes.custom.sync.nextcloud.NextcloudService
+import com.xnotes.ui.theme.AppleInsetGroup
+import com.xnotes.ui.theme.AppleProminentButton
+import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -276,39 +283,28 @@ fun SyncPreferencesSection(modifier: Modifier = Modifier) {
     }
 
     if (confirmSignOut && service != null) {
-        AlertDialog(
-            onDismissRequest = { confirmSignOut = false },
-            title = {
-                Text(
-                    stringResource(R.string.sync_sign_out_title, service.displayName),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            },
-            text = {
-                Text(
-                    stringResource(R.string.sync_sign_out_body),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 13.sp,
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmSignOut = false }) {
-                    Text(stringResource(R.string.sync_cancel))
-                }
-            },
-            confirmButton = {
-                Button(
+        FrostedModalSheet(
+            title = stringResource(R.string.sync_sign_out_title, service.displayName),
+            subtitle = stringResource(R.string.sync_sign_out_body),
+            onDismiss = { confirmSignOut = false },
+            maxWidth = 440.dp,
+            scrollable = false,
+        ) { dismissAnimated ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                AppleTintedButton(stringResource(R.string.sync_cancel), onClick = dismissAnimated)
+                AppleProminentButton(
+                    text = stringResource(R.string.sync_sign_out),
+                    destructive = true,
                     onClick = {
                         confirmSignOut = false
                         performSignOut()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.danger.toComposeColor()),
-                ) {
-                    Text(stringResource(R.string.sync_sign_out))
-                }
-            },
-        )
+                )
+            }
+        }
     }
 
     if (showLogDialog) {
@@ -616,21 +612,28 @@ private fun NextcloudSignInForm(
     }
 
     if (confirmHttp) {
-        AlertDialog(
-            onDismissRequest = { confirmHttp = false },
-            title = { Text(stringResource(R.string.sync_https_off_title), fontWeight = FontWeight.SemiBold) },
-            text = { Text(stringResource(R.string.sync_https_off_body), fontSize = 13.sp) },
-            dismissButton = {
-                TextButton(onClick = { httpsOnly = false; confirmHttp = false }) {
-                    Text(stringResource(R.string.sync_allow_http), color = palette.danger.toComposeColor())
-                }
-            },
-            confirmButton = {
-                Button(onClick = { confirmHttp = false }) {
-                    Text(stringResource(R.string.sync_keep_https))
-                }
-            },
-        )
+        FrostedModalSheet(
+            title = stringResource(R.string.sync_https_off_title),
+            subtitle = stringResource(R.string.sync_https_off_body),
+            onDismiss = { confirmHttp = false },
+            maxWidth = 440.dp,
+            scrollable = false,
+        ) { dismissAnimated ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                AppleTintedButton(
+                    text = stringResource(R.string.sync_allow_http),
+                    destructive = true,
+                    onClick = { httpsOnly = false; confirmHttp = false },
+                )
+                AppleProminentButton(
+                    text = stringResource(R.string.sync_keep_https),
+                    onClick = dismissAnimated,
+                )
+            }
+        }
     }
 }
 
@@ -1263,106 +1266,89 @@ private fun ManualSettingsSyncCard(
     }
 
     pendingApply?.let { (remoteMeta, backup) ->
-        AlertDialog(
-            onDismissRequest = { pendingApply = null },
-            title = {
-                Text(
-                    stringResource(R.string.sync_settings_confirm_title),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        stringResource(
-                            R.string.sync_settings_confirm_body,
-                            remoteMeta.deviceName,
-                            SyncTimeFormat.formatDateTime12h(remoteMeta.uploadedAt),
-                        ),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 13.sp,
-                    )
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { keepFingerDraws = !keepFingerDraws },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = keepFingerDraws, onCheckedChange = { keepFingerDraws = it })
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            stringResource(R.string.sync_settings_keep_finger_draws),
-                            color = palette.text.toComposeColor(),
-                            fontSize = 13.sp,
-                        )
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingApply = null }) {
-                    Text(stringResource(R.string.sync_cancel))
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val ed = WindowRegistry.anyLivePrimaryEditor()
-                        pendingApply = null
-                        if (ed != null) {
-                            ed.applySettingsBackup(backup, preserveFingerDraws = keepFingerDraws)
-                            feedback = context.getString(R.string.sync_settings_applied)
-                        }
-                    },
+        val tokens = LocalAppleTokens.current
+        FrostedModalSheet(
+            title = stringResource(R.string.sync_settings_confirm_title),
+            subtitle = stringResource(
+                R.string.sync_settings_confirm_body,
+                remoteMeta.deviceName,
+                SyncTimeFormat.formatDateTime12h(remoteMeta.uploadedAt),
+            ),
+            onDismiss = { pendingApply = null },
+            maxWidth = 460.dp,
+            scrollable = false,
+        ) { dismissAnimated ->
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(tokens.glassInnerTile)
+                        .border(1.dp, tokens.glassInnerRim, RoundedCornerShape(14.dp))
+                        .clickable { keepFingerDraws = !keepFingerDraws }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.sync_settings_apply))
+                    Text(
+                        stringResource(R.string.sync_settings_keep_finger_draws),
+                        color = tokens.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppleSwitch(checked = keepFingerDraws, onCheckedChange = { keepFingerDraws = it })
                 }
-            },
-        )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    AppleTintedButton(stringResource(R.string.sync_cancel), onClick = dismissAnimated)
+                    AppleProminentButton(
+                        text = stringResource(R.string.sync_settings_apply),
+                        onClick = {
+                            val ed = WindowRegistry.anyLivePrimaryEditor()
+                            pendingApply = null
+                            if (ed != null) {
+                                ed.applySettingsBackup(backup, preserveFingerDraws = keepFingerDraws)
+                                feedback = context.getString(R.string.sync_settings_applied)
+                            }
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
-/** Modal dialog for browsing remote cloud folders and creating a new sync folder. */
+/** Frosted Liquid Glass sheet for browsing remote cloud folders and creating a new sync folder. */
 @Composable
 fun RemoteFolderBrowserDialog(
     service: CloudService,
     onDismiss: () -> Unit,
     onSelected: (folderId: String, displayPath: String) -> Unit,
 ) {
-    val palette = LocalPalette.current
     val context = LocalContext.current
     val rootLabel = stringResource(R.string.sync_drive_root)
     var stack by remember { mutableStateOf(listOf(service.rootFolderId(context) to rootLabel)) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(
-            Modifier
-                .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.menuBg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                stringResource(R.string.sync_choose_folder, service.displayName),
-                color = palette.text.toComposeColor(),
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-            )
+    FrostedModalSheet(
+        title = stringResource(R.string.sync_choose_folder, service.displayName),
+        onDismiss = onDismiss,
+        maxWidth = 500.dp,
+        scrollable = false,
+    ) { dismissAnimated ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             RemoteFolderBrowserContent(
                 service = service,
                 stack = stack,
                 onStackChanged = { stack = it },
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.sync_cancel))
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { onSelected(stack.last().first, formatFolderPath(stack, rootLabel)) }) {
-                    Text(stringResource(R.string.sync_use_this_folder))
-                }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                AppleTintedButton(stringResource(R.string.sync_cancel), onClick = dismissAnimated)
+                AppleProminentButton(
+                    text = stringResource(R.string.sync_use_this_folder),
+                    onClick = { onSelected(stack.last().first, formatFolderPath(stack, rootLabel)) },
+                )
             }
         }
     }
@@ -1555,47 +1541,31 @@ fun SyncLogDialog(onDismiss: () -> Unit) {
         else -> palette.textDim.toComposeColor()
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(
-            Modifier
-                .fillMaxWidth(0.92f)
-                .heightIn(min = 260.dp, max = 560.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.menuBg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(SyncIcons.log, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    stringResource(R.string.sync_log),
-                    color = palette.text.toComposeColor(),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    modifier = Modifier.weight(1f),
+    val tokens = LocalAppleTokens.current
+    FrostedModalSheet(
+        title = stringResource(R.string.sync_log),
+        onDismiss = onDismiss,
+        maxWidth = 540.dp,
+        scrollable = false,
+        headerAction = if (runs.isNotEmpty()) {
+            {
+                AppleTintedButton(
+                    text = stringResource(R.string.sync_clear),
+                    destructive = true,
+                    onClick = { SyncLog.clear(context); lines = emptyList() },
                 )
-                if (runs.isNotEmpty()) {
-                    TextButton(onClick = { SyncLog.clear(context); lines = emptyList() }) {
-                        Text(stringResource(R.string.sync_clear), color = palette.danger.toComposeColor(), fontSize = 13.sp)
-                    }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(SyncIcons.close, stringResource(R.string.sync_close), tint = palette.text.toComposeColor())
-                }
             }
-
-            HorizontalDivider(color = palette.border.toComposeColor())
-
+        } else null,
+    ) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 460.dp)) {
             if (lines != null && runs.isEmpty()) {
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.sync_log_empty), color = palette.textDim.toComposeColor(), fontSize = 13.sp)
+                Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.sync_log_empty), color = tokens.textSecondary, fontSize = 13.5.sp)
                 }
             } else {
                 LazyColumn(
-                    Modifier.fillMaxWidth().weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(runs, key = { idx, run -> "$idx:${run.header}" }) { idx, run ->
                         val runKey = "$idx:${run.header}"
@@ -1603,20 +1573,21 @@ fun SyncLogDialog(onDismiss: () -> Unit) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.surface.toComposeColor())
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(tokens.glassInnerTile)
+                                .border(0.8.dp, tokens.glassInnerRim, RoundedCornerShape(14.dp))
                                 .clickable(enabled = run.details.isNotEmpty()) {
                                     expandedHeaders = if (expanded) expandedHeaders - runKey else expandedHeaders + runKey
                                 }
-                                .padding(10.dp),
+                                .padding(12.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         run.header,
-                                        color = palette.text.toComposeColor(),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        color = tokens.textPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
                                         run.result ?: stringResource(R.string.sync_running),
@@ -1625,21 +1596,21 @@ fun SyncLogDialog(onDismiss: () -> Unit) {
                                     )
                                 }
                                 if (run.details.isNotEmpty()) {
-                                    Text("${run.details.size}", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                                    Text("${run.details.size}", color = tokens.textSecondary, fontSize = 11.5.sp)
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
                                         if (expanded) SyncIcons.expandLess else SyncIcons.expandMore,
                                         contentDescription = stringResource(
                                             if (expanded) R.string.sync_hide_details else R.string.sync_show_details,
                                         ),
-                                        tint = palette.textDim.toComposeColor(),
+                                        tint = tokens.textSecondary,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
                             if (expanded) {
                                 Column(
-                                    Modifier.padding(top = 6.dp),
+                                    Modifier.padding(top = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     run.details.forEach { detail ->
@@ -1665,17 +1636,13 @@ private fun formatFolderPath(stack: List<Pair<String, String>>, rootLabel: Strin
 
 @Composable
 private fun SyncCard(content: @Composable () -> Unit) {
-    val palette = LocalPalette.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.panel.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        content()
+    AppleInsetGroup {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            content()
+        }
     }
 }
 
@@ -1685,16 +1652,17 @@ private fun SyncSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 44.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+            .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = palette.text.toComposeColor(), fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(label, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        AppleSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1705,20 +1673,21 @@ private fun SyncCheckboxRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
-        Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f)) {
-            Text(label, color = palette.text.toComposeColor(), fontSize = 13.sp)
-            Text(subtitle, color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+            Text(label, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = tokens.textSecondary, fontSize = 12.sp)
         }
+        AppleSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1729,30 +1698,31 @@ private fun <T> SyncDropdownField(
     selected: T,
     onSelect: (T) -> Unit,
 ) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     var expanded by remember { mutableStateOf(false) }
     val selectedText = options.firstOrNull { it.first == selected }?.second.orEmpty()
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, color = palette.accent.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label.uppercase(), color = tokens.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp)
         Box {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(palette.surface.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
-                    .clickable { expanded = true }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(tokens.cardRaised)
+                    .border(0.75.dp, tokens.separator, RoundedCornerShape(13.dp))
+                    .applePressClickable { expanded = true }
+                    .padding(horizontal = 13.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     selectedText,
-                    color = palette.text.toComposeColor(),
-                    fontSize = 13.sp,
+                    color = tokens.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
-                Icon(SyncIcons.expandMore, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+                Icon(SyncIcons.expandMore, null, tint = tokens.textSecondary, modifier = Modifier.size(18.dp))
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { (value, text) ->
@@ -1760,9 +1730,9 @@ private fun <T> SyncDropdownField(
                         text = {
                             Text(
                                 text,
-                                color = if (value == selected) palette.accent.toComposeColor() else palette.text.toComposeColor(),
+                                color = if (value == selected) tokens.accentText else tokens.textPrimary,
                                 fontWeight = if (value == selected) FontWeight.SemiBold else FontWeight.Normal,
-                                fontSize = 13.sp,
+                                fontSize = 13.5.sp,
                             )
                         },
                         onClick = {
