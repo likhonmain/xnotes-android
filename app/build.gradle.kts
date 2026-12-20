@@ -74,10 +74,9 @@ android {
             // BrokenNote debug uses the canonical com.likhon.brokennote package ID directly.
         }
         release {
-            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
-            // R8 shrinks/optimises release builds (see proguard-rules.pro for the few keeps). R8
-            // output is reproducible (pinned AGP fixes the R8 version + mapping); the one
-            // non-reproducible artefact, the baseline profile, is dropped below (see ArtProfile).
+            // Use release keystore when provided, otherwise sign with the debug keystore so local
+            // R8-optimized release APKs install & upgrade directly over existing installs with zero data loss.
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -108,13 +107,8 @@ kotlin {
     }
 }
 
-// F-Droid runs verified builds: its from-source APK must byte-match the released one. AGP's
-// auto-merged baseline profile (assets/dexopt/baseline.prof, built from the Compose/AndroidX
-// library profiles) is not reproducible across build hosts, so omit it from release builds.
-// Tradeoff: slightly slower first-run startup (no ART pre-warm profile).
-tasks.configureEach {
-    if (name.contains("ArtProfile")) enabled = false
-}
+// Keep ART Baseline Profiles enabled for BrokenNote release builds so Compose/AndroidX hot
+// paths are AOT-compiled on install for 120fps startup and animation fluidity.
 
 dependencies {
     implementation(libs.androidx.core.ktx)

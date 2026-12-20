@@ -23,12 +23,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -171,7 +172,7 @@ fun PreferencesPane(
     // Follow out-of-pane preference changes too (the .scm import round-trips a picker).
     LaunchedEffect(editor.prefsVersion) { prefs = editor.preferences }
 
-    val scrollState = rememberScrollState()
+    val listState = rememberLazyListState()
     // Which bar the toolbar section is arranging. The two are separate layouts, so the drag state
     // below always belongs to whichever is on screen.
     var canvasTab by remember { mutableStateOf(false) }
@@ -255,20 +256,19 @@ fun PreferencesPane(
             )
         }
         Spacer(Modifier.height(10.dp))
-        Column(
+        LazyColumn(
+            state = listState,
             // Ending at the keyboard's edge scrolls a focused field up out from under it.
-            Modifier
+            // Lazy section composition ensures opening Preferences only composes visible cards (120fps open!).
+            modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
-                .verticalScroll(scrollState)
-                .onGloballyPositioned { viewport = it.boundsInRoot() }
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .onGloballyPositioned { viewport = it.boundsInRoot() },
+            contentPadding = PaddingValues(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                Modifier.widthIn(max = 760.dp).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            item(key = "pref_general") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_general))
             AppleInsetGroup {
                 AppleInsetRow(
@@ -343,7 +343,11 @@ fun PreferencesPane(
                 AppleInsetDivider(indented = false)
                 CheckRow(stringResource(R.string.pref_start_fullscreen), editor.fullscreen) { editor.setFullscreenPref(it) }
             }
+            }
+            }
 
+            item(key = "pref_input") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_input))
             AppleInsetGroup {
                 CheckRow(stringResource(R.string.pref_finger_draws), prefs.fingerDraws) { update(prefs.copy(fingerDraws = it)) }
@@ -408,7 +412,11 @@ fun PreferencesPane(
                 AppleInsetDivider(indented = false)
                 CheckRow(stringResource(R.string.pref_volume_keys_turn_pages), prefs.volumeKeysTurnPages) { update(prefs.copy(volumeKeysTurnPages = it)) }
             }
+            }
+            }
 
+            item(key = "pref_new_notes") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_new_notes))
             AppleInsetGroup {
                 InsetBlock {
@@ -438,7 +446,11 @@ fun PreferencesPane(
                     )
                 }
             }
+            }
+            }
 
+            item(key = "pref_page") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_page))
             AppleInsetGroup {
                 InsetBlock {
@@ -501,7 +513,11 @@ fun PreferencesPane(
                     )
                 }
             }
+            }
+            }
 
+            item(key = "pref_home_explorer") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_home_explorer))
             AppleInsetGroup {
                 InsetBlock {
@@ -640,14 +656,22 @@ fun PreferencesPane(
                 AppleInsetDivider(indented = false)
                 CheckRow(stringResource(R.string.pref_show_extensions), prefs.showExtensions) { updateHome(prefs.copy(showExtensions = it)) }
             }
+            }
+            }
 
+            item(key = "pref_pdf_export") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_pdf_export))
             AppleInsetGroup {
                 CheckRow(stringResource(R.string.pref_pdf_heading_bookmarks), prefs.pdfHeadingBookmarks) {
                     updateHome(prefs.copy(pdfHeadingBookmarks = it))
                 }
             }
+            }
+            }
 
+            item(key = "pref_performance") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_performance))
             AppleInsetGroup {
                 InsetBlock {
@@ -684,8 +708,12 @@ fun PreferencesPane(
                     update(prefs.copy(disableFrontBuffering = it))
                 }
             }
+            }
+            }
 
             if (editor.treeSitterAvailable) {
+                item(key = "pref_code_highlighting") {
+                Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
                 AppleSectionHeader(stringResource(R.string.pref_code_highlighting))
                 AppleInsetGroup {
                     val langOptions = editor.scmLanguages().map { it to it }
@@ -717,8 +745,12 @@ fun PreferencesPane(
                         }
                     }
                 }
+                }
+                }
             }
 
+            item(key = "pref_fonts") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_fonts))
             AppleInsetGroup {
                 InsetBlock {
@@ -749,7 +781,11 @@ fun PreferencesPane(
                     }
                 }
             }
+            }
+            }
 
+            item(key = "pref_toolbar") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_toolbar))
             AppleInsetGroup {
                 val look = prefs.toolbarLook
@@ -901,7 +937,11 @@ fun PreferencesPane(
                     )
                 }
             }
+            }
+            }
 
+            item(key = "pref_backup") {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
             AppleSectionHeader(stringResource(R.string.pref_backup))
             AppleInsetGroup {
                 InsetBlock {
@@ -913,6 +953,7 @@ fun PreferencesPane(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            }
             }
         }
     }
@@ -952,7 +993,7 @@ fun PreferencesPane(
                 else -> 0f
             }
             if (delta != 0f) {
-                scrollState.scrollBy(delta)
+                listState.scrollBy(delta)
                 if (dragItem != null) retarget() else retargetSection()
             }
             delay(16L)

@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -590,39 +591,40 @@ internal fun Swatch(
             )
             .padding(3.5.dp)
             .clip(CircleShape)
-            .drawBehind {
-                val r = size.minDimension / 2f
-                drawCircle(
-                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                        colors = listOf(
-                            androidx.compose.ui.graphics.Color(
-                                (color.red + 0.14f).coerceAtMost(1f),
-                                (color.green + 0.14f).coerceAtMost(1f),
-                                (color.blue + 0.14f).coerceAtMost(1f),
-                                color.alpha,
-                            ),
-                            color,
-                            androidx.compose.ui.graphics.Color(
-                                (color.red * 0.78f).coerceIn(0f, 1f),
-                                (color.green * 0.78f).coerceIn(0f, 1f),
-                                (color.blue * 0.78f).coerceIn(0f, 1f),
-                                color.alpha,
-                            ),
+            .drawWithCache {
+                val r = (size.minDimension / 2f).coerceAtLeast(1f)
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val gelBrush = androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(
+                        androidx.compose.ui.graphics.Color(
+                            (color.red + 0.14f).coerceAtMost(1f),
+                            (color.green + 0.14f).coerceAtMost(1f),
+                            (color.blue + 0.14f).coerceAtMost(1f),
+                            color.alpha,
                         ),
-                        center = Offset(center.x - r * 0.28f, center.y - r * 0.28f),
-                        radius = r * 1.38f,
+                        color,
+                        androidx.compose.ui.graphics.Color(
+                            (color.red * 0.78f).coerceIn(0f, 1f),
+                            (color.green * 0.78f).coerceIn(0f, 1f),
+                            (color.blue * 0.78f).coerceIn(0f, 1f),
+                            color.alpha,
+                        ),
                     ),
-                    radius = r,
+                    center = Offset(cx - r * 0.28f, cy - r * 0.28f),
+                    radius = (r * 1.38f).coerceAtLeast(1f),
                 )
-                drawCircle(
-                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                        colors = listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.56f), androidx.compose.ui.graphics.Color.Transparent),
-                        center = Offset(center.x - r * 0.30f, center.y - r * 0.32f),
-                        radius = r * 0.62f,
-                    ),
-                    radius = r * 0.62f,
-                    center = Offset(center.x - r * 0.20f, center.y - r * 0.22f),
+                val specRadius = (r * 0.62f).coerceAtLeast(1f)
+                val specCenter = Offset(cx - r * 0.20f, cy - r * 0.22f)
+                val specBrush = androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.56f), androidx.compose.ui.graphics.Color.Transparent),
+                    center = Offset(cx - r * 0.30f, cy - r * 0.32f),
+                    radius = specRadius,
                 )
+                onDrawBehind {
+                    drawCircle(brush = gelBrush, radius = r)
+                    drawCircle(brush = specBrush, radius = specRadius, center = specCenter)
+                }
             }
             .border(1.dp, discBorder, CircleShape)
             .clickable(interactionSource = swatchInteraction, indication = null, onClick = onClick),

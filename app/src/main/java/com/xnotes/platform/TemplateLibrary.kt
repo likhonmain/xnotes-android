@@ -99,20 +99,42 @@ object TemplateLibrary {
     private val eval = TemplateEval(AndroidGlyphOutliner())
     val layouts = TemplateLayoutCache(eval)
 
+    @Volatile
+    private var bundledLoaded = false
+
     fun init(context: Context) {
         val app = context.applicationContext
         legacyDir = File(app.filesDir, "templates")
-        cacheDir = File(app.cacheDir, "template-library").apply { mkdirs() }
+        cacheDir = File(app.cacheDir, "template-library")
         assets = app.assets
         apkStamp = File(app.applicationInfo.sourceDir).lastModified()
-        bundled = loadBundled(app.assets)
-        readImports(null)
+    }
+
+    /** Load bundled & legacy templates off the main thread during startup; safe to call repeatedly. */
+    fun ensureLoaded() {
+        if (bundledLoaded) return
+        synchronized(lock) {
+            if (bundledLoaded) return
+            cacheDir?.mkdirs()
+            val am = assets
+            if (am != null) {
+                bundled = loadBundled(am)
+            }
+            readImports(store)
+            bundledLoaded = true
+        }
     }
 
     /** Every template to offer, built-ins first, then the bundled examples, then imports. */
-    fun all(): List<Entry> = bundled + imported.values.sortedBy { it.template.name.lowercase() }
+    fun all(): List<Entry> {
+        ensureLoaded()
+        return bundled + imported.values.sortedBy { it.template.name.lowercase() }
+    }
 
-    fun entry(key: String): Entry? = bundled.firstOrNull { it.key == key } ?: imported[key]
+    fun entry(key: String): Entry? {
+        ensureLoaded()
+        return bundled.firstOrNull { it.key == key } ?: imported[key]
+    }
 
     /** The key of a plain template that is not built in: a hash of its text. */
     fun keyOf(text: String): String = hex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
@@ -167,6 +189,7 @@ object TemplateLibrary {
 
     /** Read the bundled packages once, then the store's and the legacy folder's templates as the imports. IO; call off the main thread. */
     fun reload(newStore: Store?) {
+        ensureLoaded()
         loadBundledPackages()
         readImports(newStore)
     }

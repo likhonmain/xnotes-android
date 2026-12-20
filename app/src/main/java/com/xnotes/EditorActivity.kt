@@ -63,6 +63,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,6 +120,7 @@ import com.xnotes.ui.theme.LocalLiquidGlassBackdrop
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.ModalBackdropBlurHost
 import com.xnotes.ui.theme.XnotesTheme
+import com.xnotes.ui.theme.liquidGlassCanvasBackdropBaker
 import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.rememberLiquidGlassBackdropState
 import com.xnotes.ui.theme.toComposeColor
@@ -205,10 +207,9 @@ class EditorActivity : ComponentActivity() {
 
         com.xnotes.platform.FontCatalog.init(this)
         com.xnotes.platform.TemplateLibrary.init(this)
+        com.xnotes.platform.AppIcons.preload(this)
         com.xnotes.ui.AudioPlayback.init(this)
         com.xnotes.ui.AudioRecording.init(this)
-        // [FORK:floating] Sweep orphaned floating-viewer temp folders on cold-start first window only
-        if (isFirstWindow) com.xnotes.custom.floating.FloatingDocumentSession.sweepStaleTempDirs(this)
         // [FORK:sync] Prime Cloud Sync coordinator, multi-window open-doc guard, and remote-pull UI refresh
         com.xnotes.custom.sync.SyncCoordinator.init(this)
         com.xnotes.custom.sync.SyncCoordinator.setOpenDocumentChecker { uri ->
@@ -218,6 +219,14 @@ class EditorActivity : ComponentActivity() {
         }
         com.xnotes.custom.sync.SyncCoordinator.setOnRemoteChangesPulled {
             com.xnotes.custom.multiwindow.WindowRegistry.anyLivePrimaryEditor()?.onRemoteSyncPulled()
+        }
+        // Offload startup disk scans (templates, custom fonts, stale floating temp sweep) off the main thread.
+        val appCtx = applicationContext
+        val sweepFloating = isFirstWindow
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.xnotes.platform.TemplateLibrary.ensureLoaded()
+            com.xnotes.platform.FontCatalog.preloadCustom()
+            if (sweepFloating) com.xnotes.custom.floating.FloatingDocumentSession.sweepStaleTempDirs(appCtx)
         }
         setTheme(com.xnotes.R.style.Theme_BrokenNote) // leave the launch theme behind
         applyFullscreen(!deviceHasDisplayCutout(this)) // provisional; reconciled once the editor loads prefs
@@ -263,9 +272,12 @@ class EditorActivity : ComponentActivity() {
                 // fresh extra windows open cleanly on Home (or directly into pendingOpenUri).
                 val shouldRestore = rebuiltActivity || (windowSlot == 0 && isFirstWindow && pendingOpenUri == null)
                 ed.restoreSession(restoreSaved = shouldRestore)
-                com.xnotes.platform.PdfExports.resume() // PDFs the last run left with pages behind, or half copied
                 ready = true
-                ed.prewarmBackstage() // warm recents/explorer caches so the first backstage open is instant
+                // Defer non-blocking PDF resume & backstage prewarm right after first frame renders.
+                ed.prewarmBackstage()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.xnotes.platform.PdfExports.resume()
+                }
             }
             XnotesTheme(ed.palette, ed.cornerStyle) {
                 CompositionLocalProvider(com.xnotes.ui.LocalToolbarLook provides ed.toolbarLook) {
@@ -2651,26 +2663,14 @@ private fun EditorPane(
                     )
                 }
                 ToolbarAround(bar, onCover = editor::setToolbarCover, onPlace = app::placeToolbar, strip = strip, reading = editor.readOnly, islands = islands) { floatingBar ->
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (editor.sidebarVisible) {
-                            com.xnotes.ui.SidePanel(
-                                editor,
-                                onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
-                                onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
-                                onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
-                                onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
-                                onInsertPdfAt = { insertAt -> actions.onInsertPdfAt(editor, insertAt) },
-                                onInsertImagePagesAt = { insertAt -> actions.onInsertImagePagesAt(editor, insertAt) },
-                                onImportTemplate = actions.onImportTemplate,
-                                onTemplateFromImage = actions.onTemplateFromImage,
-                            )
-                        }
+                    // Full-bleed canvas stays constant width while the floating Liquid Glass SidePanel
+                    // glides smoothly over its left edge at 120fps (zero CanvasView resize/cache flush!).
+                    Box(modifier = Modifier.fillMaxSize()) {
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
+                                .fillMaxSize()
                                 .clipToBounds()
-                                .onGloballyPositioned { paneBackdrop.updateSourcePosition(it.positionInRoot()) }
+                                .liquidGlassCanvasBackdropBaker(paneBackdrop)
                                 .endsPageSelection(editor),
                         ) {
                             AndroidView(
@@ -2697,13 +2697,15 @@ private fun EditorPane(
                             } else {
                                 0.dp
                             }
-                            com.xnotes.custom.ui.FloatingPageIndicator(
-                                editor = editor,
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(com.xnotes.ui.LocalToolbarCover.current)
-                                    .padding(start = 12.dp, bottom = 12.dp + floatingStripClearance),
-                            )
+                            if (!editor.sidebarVisible) {
+                                com.xnotes.custom.ui.FloatingPageIndicator(
+                                    editor = editor,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(com.xnotes.ui.LocalToolbarCover.current)
+                                        .padding(start = 12.dp, bottom = 12.dp + floatingStripClearance),
+                                )
+                            }
                             // [FORK:ui] Right-side draggable page navigation slider (works in editing, read-only, and split panes)
                             com.xnotes.custom.ui.VerticalPageSlider(
                                 visible = !editor.canvasOpen && editor.pageSliderVisible,
@@ -2756,6 +2758,65 @@ private fun EditorPane(
                             com.xnotes.ui.FlowTableMenu(editor)
                             com.xnotes.ui.TableChrome(editor)
                             ZoomLockHint(editor)
+                        }
+                        // Floating GPU-animated Liquid Glass SidePanel sliding over the left edge
+                        val tokensPane = LocalAppleTokens.current
+                        val sideProgress = remember { androidx.compose.animation.core.Animatable(if (editor.sidebarVisible) 1f else 0f) }
+                        val sideWidthPx = with(LocalDensity.current) { 244.dp.toPx() }
+                        LaunchedEffect(editor.sidebarVisible) {
+                            val target = if (editor.sidebarVisible) 1f else 0f
+                            if (tokensPane.reduceMotion) {
+                                sideProgress.snapTo(target)
+                            } else {
+                                sideProgress.animateTo(target, AppleMotion.fluid())
+                            }
+                        }
+                        val sideVisible by remember(editor) {
+                            derivedStateOf { editor.sidebarVisible || sideProgress.value > 0.002f }
+                        }
+                        if (sideVisible) {
+                            var sideSettledPos by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxHeight()
+                                    .padding(top = com.xnotes.ui.LocalToolbarCover.current.calculateTopPadding() + 4.dp, bottom = 8.dp)
+                                    .onGloballyPositioned { coords ->
+                                        val p = coords.positionInRoot()
+                                        if (kotlin.math.abs(p.x - sideSettledPos.x) > 0.5f || kotlin.math.abs(p.y - sideSettledPos.y) > 0.5f) {
+                                            sideSettledPos = p
+                                        }
+                                    },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .graphicsLayer {
+                                            val p = sideProgress.value.coerceIn(0f, 1f)
+                                            translationX = -sideWidthPx * (1f - p)
+                                            alpha = (p * 1.4f).coerceIn(0f, 1f)
+                                        },
+                                ) {
+                                    com.xnotes.ui.SidePanel(
+                                        editor,
+                                        onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
+                                        onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
+                                        onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
+                                        onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
+                                        onInsertPdfAt = { insertAt -> actions.onInsertPdfAt(editor, insertAt) },
+                                        onInsertImagePagesAt = { insertAt -> actions.onInsertImagePagesAt(editor, insertAt) },
+                                        onImportTemplate = actions.onImportTemplate,
+                                        onTemplateFromImage = actions.onTemplateFromImage,
+                                        backdropPositionProvider = {
+                                            val p = sideProgress.value.coerceIn(0f, 1f)
+                                            androidx.compose.ui.geometry.Offset(
+                                                sideSettledPos.x - sideWidthPx * (1f - p),
+                                                sideSettledPos.y,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }

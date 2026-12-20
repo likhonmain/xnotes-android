@@ -4,7 +4,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.graphics.Brush
 import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.LocalInsideLiquidGlassSurface
 import com.xnotes.ui.theme.appleDirectionalTransition
+import com.xnotes.ui.theme.liquidGlassSurface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -126,6 +128,7 @@ fun SidePanel(
     onInsertImagePagesAt: (insertIndex: Int) -> Unit = {},
     onImportTemplate: () -> Unit = {},
     onTemplateFromImage: (com.xnotes.core.template.TemplateKind) -> Unit = {},
+    backdropPositionProvider: (() -> Offset)? = null,
 ) {
     val palette = LocalPalette.current
     val tab = editor.sidePanelTab
@@ -147,34 +150,42 @@ fun SidePanel(
         )
     }
     val tokens = LocalAppleTokens.current
+    val panelShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
     Column(
         Modifier
-            .width(232.dp)
+            .width(236.dp)
             .fillMaxHeight()
-            .background(Brush.verticalGradient(listOf(tokens.glassStrongTop, tokens.glassStrongBot)))
-            .border(0.6.dp, tokens.separator),
+            .liquidGlassSurface(
+                shape = panelShape,
+                elevation = 12.dp,
+                strong = true,
+                blurRadius = 20.dp,
+                positionInRootProvider = backdropPositionProvider,
+            ),
     ) {
-        PanelTabs(editor)
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            AnimatedContent(
-                targetState = tab,
-                transitionSpec = {
-                    appleDirectionalTransition(
-                        forward = targetState.ordinal > initialState.ordinal,
-                        reduceMotion = tokens.reduceMotion,
-                    )
-                },
-                label = "SidePanelTabTransition",
-            ) { currentTab ->
-                when (currentTab) {
-                    SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertPdfAt, onInsertImagePagesAt) { pickingCover = true }
-                    SidePanelTab.CONTENTS -> ContentsTab(editor)
-                    SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
-                    SidePanelTab.SEARCH -> SearchTab(editor)
+        CompositionLocalProvider(LocalInsideLiquidGlassSurface provides true) {
+            PanelTabs(editor)
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        appleDirectionalTransition(
+                            forward = targetState.ordinal > initialState.ordinal,
+                            reduceMotion = tokens.reduceMotion,
+                        )
+                    },
+                    label = "SidePanelTabTransition",
+                ) { currentTab ->
+                    when (currentTab) {
+                        SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertPdfAt, onInsertImagePagesAt) { pickingCover = true }
+                        SidePanelTab.CONTENTS -> ContentsTab(editor)
+                        SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
+                        SidePanelTab.SEARCH -> SearchTab(editor)
+                    }
                 }
-            }
-            if (tab == SidePanelTab.PAGES && editor.inPageSelectionMode) {
-                PageSelectionBar(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, Modifier.align(Alignment.BottomCenter))
+                if (tab == SidePanelTab.PAGES && editor.inPageSelectionMode) {
+                    PageSelectionBar(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, Modifier.align(Alignment.BottomCenter))
+                }
             }
         }
     }
@@ -266,7 +277,11 @@ private fun PagesTab(
     // Gating every row on this flag means a scrub renders nothing until it settles, then the
     // resting window renders once. drop(1) ignores snapshotFlow's initial emission so first-open
     // paints immediately. Keyed on listState only — not contentVersion — so edits don't reset it.
-    val settled by produceState(initialValue = true, listState) {
+    // Start un-settled for 160ms on open so the 120fps slide-in finishes cleanly without competing
+    // with uncached PDF thumbnail renders; cached thumbnails still paint immediately on Frame 0!
+    val settled by produceState(initialValue = false, listState) {
+        delay(160)
+        value = true
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .drop(1)
             .collectLatest {
@@ -636,10 +651,12 @@ private fun PageThumb(
                             Icon(XnotesIcons.more, stringResource(R.string.page_options), tint = palette.text.toComposeColor(), modifier = Modifier.size(16.dp))
                         }
                     }
-                    PageContextMenu(
-                        editor, index, page.cover, page.pdfPage != null, menuOpen, { menuOpen = false }, { sizing = true }, { extracting = it },
-                        onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertImagePagesAt, onPickCover,
-                    )
+                    if (menuOpen) {
+                        PageContextMenu(
+                            editor, index, page.cover, page.pdfPage != null, true, { menuOpen = false }, { sizing = true }, { extracting = it },
+                            onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertImagePagesAt, onPickCover,
+                        )
+                    }
                 }
             }
         }

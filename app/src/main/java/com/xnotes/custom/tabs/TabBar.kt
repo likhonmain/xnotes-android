@@ -585,7 +585,7 @@ fun TabBar(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterStart)
-                                        .zIndex(0.5f)
+                                        .zIndex(0f)
                                         .graphicsLayer { translationX = activePillX.value }
                                         .width(with(density) { activePillW.value.toDp() })
                                         .height(TAB_PILL_HEIGHT)
@@ -631,6 +631,7 @@ fun TabBar(
                             Row(
                                 modifier = Modifier
                                     .fillMaxHeight()
+                                    .zIndex(1f)
                                     .padding(start = STRIP_START_PAD, end = STRIP_END_PAD),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(TAB_GAP),
@@ -1777,25 +1778,29 @@ private fun pairTitle(left: OpenTab, right: OpenTab, fallback: String): String =
 private fun tabTint(color: Rgba, palette: Palette): Color =
     (if (palette.isDark) color else ColorMath.darkenForLight(color)).toComposeColor()
 
-/** Soft horizontal edge fades whenever tabs scroll past the viewport boundaries. */
+/** Soft horizontal edge fades whenever tabs scroll past the viewport boundaries (zero offscreen FBO when all tabs fit). */
 private fun Modifier.fadeEdges(scroll: ScrollState): Modifier =
-    graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
-        drawContent()
-        val fade = TAB_FADE_WIDTH.toPx()
-        if (scroll.value > 0) {
-            drawRect(
-                brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), endX = fade),
-                size = Size(fade, size.height),
-                blendMode = BlendMode.DstIn,
-            )
-        }
-        if (scroll.value < scroll.maxValue) {
-            val start = (size.width - fade).coerceAtLeast(0f)
-            drawRect(
-                brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = start),
-                topLeft = Offset(start, 0f),
-                size = Size(fade, size.height),
-                blendMode = BlendMode.DstIn,
-            )
+    if (scroll.maxValue <= 0) {
+        this
+    } else {
+        graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+            drawContent()
+            val fade = TAB_FADE_WIDTH.toPx()
+            if (scroll.value > 0) {
+                drawRect(
+                    brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), endX = fade),
+                    size = Size(fade, size.height),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+            if (scroll.value < scroll.maxValue) {
+                val start = (size.width - fade).coerceAtLeast(0f)
+                drawRect(
+                    brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = start),
+                    topLeft = Offset(start, 0f),
+                    size = Size(fade, size.height),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
         }
     }

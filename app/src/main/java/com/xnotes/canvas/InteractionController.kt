@@ -309,18 +309,26 @@ class InteractionController(
     private val toolConfigs: MutableMap<Tool, ToolConfig> =
         Tool.entries.associateWith { ToolDefaults.configFor(it) }.toMutableMap()
 
-    /** Callback fired when high-speed stylus ink, erase, or pinch-zoom starts/ends so GPU backdrop blur pauses cleanly. */
+    /** Callback fired when high-speed stylus ink, erase, pinch-zoom, pan, or fling starts/ends so GPU backdrop blur pauses cleanly. */
     var onBackdropFreezeChanged: ((Boolean) -> Unit)? = null
     private var backdropFrozen = false
+
+    private fun updateBackdropFreeze() {
+        val freeze = flinging ||
+            mode == PointerMode.DRAW ||
+            mode == PointerMode.PINCH ||
+            mode == PointerMode.ERASE ||
+            mode == PointerMode.PAN
+        if (freeze != backdropFrozen) {
+            backdropFrozen = freeze
+            onBackdropFreezeChanged?.invoke(freeze)
+        }
+    }
 
     private var mode = PointerMode.IDLE
         set(value) {
             field = value
-            val freeze = value == PointerMode.DRAW || value == PointerMode.PINCH || value == PointerMode.ERASE
-            if (freeze != backdropFrozen) {
-                backdropFrozen = freeze
-                onBackdropFreezeChanged?.invoke(freeze)
-            }
+            updateBackdropFreeze()
         }
 
     // DRAW
@@ -387,9 +395,14 @@ class InteractionController(
     // the controller's selection/edit logic stays constructible — and unit-testable — off-device.
     private val choreographer by lazy { Choreographer.getInstance() }
     private var flinging = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateBackdropFreeze()
+        }
     val isFlinging: Boolean get() = flinging
     private var flingVel = Pt.ZERO // scroll-space velocity, viewport px/s
-    private var lastFlingMs = 0L
+    private var lastFlingNanos = 0L
     private val flingFrame = Choreographer.FrameCallback { frameTimeNanos -> stepFling(frameTimeNanos) }
 
     // Animate the incoming spread from the side after a paginated swipe.
@@ -5036,7 +5049,7 @@ class InteractionController(
         if (fingerVel.length() < FLING_MIN_START) return
         flingVel = Pt(-fingerVel.x, -fingerVel.y) // scroll moves opposite the finger
         flinging = true
-        lastFlingMs = System.nanoTime() / 1_000_000L
+        lastFlingNanos = System.nanoTime()
         choreographer.postFrameCallback(flingFrame)
     }
 
@@ -5046,9 +5059,9 @@ class InteractionController(
 
     private fun stepFling(frameTimeNanos: Long) {
         if (!flinging) return
-        val now = frameTimeNanos / 1_000_000L
-        val dt = ((now - lastFlingMs).coerceIn(1L, 40L)) / 1000.0
-        lastFlingMs = now
+        // True nanosecond dt eliminates +/-12% frame-delta quantization wobble on 120Hz/165Hz panels.
+        val dt = ((frameTimeNanos - lastFlingNanos).coerceIn(1_000_000L, 40_000_000L)) / 1_000_000_000.0
+        lastFlingNanos = frameTimeNanos
         val beforeX = state.scrollX
         val beforeY = state.scrollY
         state.scrollBy(flingVel.x * dt, flingVel.y * dt)

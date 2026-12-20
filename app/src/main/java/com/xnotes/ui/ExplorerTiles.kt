@@ -316,7 +316,10 @@ private fun EntryMenuButton(b: ExplorerBody, e: BrowseEntry, tint: Color, size: 
                 Icon(XnotesIcons.more, stringResource(R.string.more_for, b.label(e)), tint = tint, modifier = Modifier.size(17.dp))
             }
         }
-        EntryMenuFor(b, e, open) { open = false }
+        // Only compose EntryMenuFor (and SyncCoordinator / DropdownMenu checks) when the user actually opens it.
+        if (open) {
+            EntryMenuFor(b, e, expanded = true) { open = false }
+        }
     }
 }
 
@@ -382,14 +385,18 @@ internal fun GridFileTile(b: ExplorerBody, e: BrowseEntry) {
     val thumbShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
+    val pressScale = animateFloatAsState(
         targetValue = if (pressed && !tokens.reduceMotion) 0.972f else 1f,
         animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
         label = "GridTilePress",
     )
     Column(
         Modifier
-            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .graphicsLayer {
+                val s = pressScale.value
+                scaleX = s
+                scaleY = s
+            }
             .alpha(if (b.host.isCut(e)) 0.4f else 1f)
             .shadow(if (tokens.isDark) 0.dp else 2.5.dp, cardShape, ambientColor = Color(0x100A0F1A), spotColor = Color(0x140A0F1A))
             .clip(cardShape)

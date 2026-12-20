@@ -55,12 +55,13 @@ fun XnotesTheme(palette: Palette, corners: CornerStyle = CornerStyle.ROUNDED, co
     val shapes = remember(corners) { uiShapes(corners) }
     val reduceMotion = rememberReduceMotion()
     val appleTokens = remember(palette, reduceMotion) { AppleGlassTokens.from(palette, reduceMotion) }
+    val colorScheme = remember(palette) { palette.composeColorScheme() }
     CompositionLocalProvider(
         LocalPalette provides palette,
         LocalAppleTokens provides appleTokens,
     ) {
         MaterialTheme(
-            colorScheme = palette.composeColorScheme(),
+            colorScheme = colorScheme,
             shapes = shapes,
             typography = BrokenNoteTypography,
             content = content,

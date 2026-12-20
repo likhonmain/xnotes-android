@@ -704,18 +704,20 @@ internal fun DropdownMenu(
     val ended = expanded && Eyedropper.ended != opened
     LaunchedEffect(ended) { if (ended) onDismissRequest() }
 
+    val show = expanded && Eyedropper.target == null && !ended
+    if (!show) return
+
     var anchorRect by remember { mutableStateOf(ComposeRect.Zero) }
-    // Always capture the parent anchor Box's exact root bounds so opening springs right from the trigger.
+    // Mount the 0dp anchor probe ONLY while expanded so closed menus inside LazyGrid/LazyColumn
+    // tiles add zero layout nodes and trigger zero recompositions during 120fps scrolling!
     Box(
         Modifier
             .size(0.dp)
             .onGloballyPositioned { coords ->
-                anchorRect = coords.parentLayoutCoordinates?.boundsInRoot() ?: coords.boundsInRoot()
+                val rect = coords.parentLayoutCoordinates?.boundsInRoot() ?: coords.boundsInRoot()
+                if (rect != anchorRect) anchorRect = rect
             },
     )
-
-    val show = expanded && Eyedropper.target == null && !ended
-    if (!show) return
 
     if (overlayHost != null) {
         // Wait for the anchor's first layout pass so the spring animation launches from the exact trigger rect.
@@ -741,7 +743,11 @@ internal fun DropdownMenu(
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 8.dp),
                 ) {
-                    CompositionLocalProvider(LocalMenuOffset provides DpOffset.Zero, LocalTipSide provides TipSide.BELOW) {
+                    CompositionLocalProvider(
+                        LocalMenuOffset provides DpOffset.Zero,
+                        LocalTipSide provides TipSide.BELOW,
+                        com.xnotes.ui.theme.LocalInsideLiquidGlassSurface provides true,
+                    ) {
                         content()
                     }
                 }

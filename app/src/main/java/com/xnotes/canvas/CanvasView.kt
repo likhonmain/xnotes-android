@@ -396,6 +396,10 @@ class CanvasView @JvmOverloads constructor(
         removeCallbacks(backdropNotifyRunnable)
         backdropNotifyPosted = false
         backdropBridge?.registerCanvasNode(null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            backdropNode?.discardDisplayList()
+        }
+        backdropNode = null
         cacheExecutor?.shutdown()
         mainHandler.removeCallbacks(debugTick)
         mainHandler.removeCallbacks(sharpDebounce)

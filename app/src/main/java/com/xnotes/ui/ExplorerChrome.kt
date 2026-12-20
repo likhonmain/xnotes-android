@@ -135,11 +135,24 @@ private fun ChipBody(
     val fg = if (on) tokens.accentText else tokens.textPrimary
     val iconTint = if (on) tokens.accentText else tokens.textSecondary
     val shape = CircleShape
+    // Explorer chips scroll with the list over the ambient backdrop (never floating over thumbnails),
+    // so frosted translucent specular glass gives crisp Liquid Glass look with zero offscreen blur cost.
+    val chipFill = remember(tokens, on) {
+        if (on) {
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(tokens.accentSoft.copy(alpha = (tokens.accentSoft.alpha * 1.15f).coerceAtMost(1f)), tokens.accentSoft),
+            )
+        } else {
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(tokens.glassStrongTop, tokens.glassStrongBot))
+        }
+    }
     Row(
         modifier
             .height(36.dp)
-            .liquidGlassSurface(shape = shape, elevation = 6.dp, strong = false, blurRadius = 14.dp)
-            .then(if (on) Modifier.background(tokens.accentSoft).border(1.dp, tokens.accent.copy(alpha = 0.45f), shape) else Modifier)
+            .clip(shape)
+            .background(chipFill)
+            .border(1.dp, if (on) tokens.accent.copy(alpha = 0.45f) else tokens.glassSpecularTop, shape)
+            .border(0.5.dp, tokens.glassOuterRing, shape)
             .stylusHoverGlass(shape)
             .applePressClickable(onClick = onClick)
             .padding(start = if (icon != null) 11.dp else 14.dp, end = if (trailing != null || !labelled) 10.dp else 14.dp),
@@ -228,7 +241,7 @@ internal fun LayoutSwitcher(layouts: List<ExplorerLayout>, current: ExplorerLayo
     ) {
         Box(
             Modifier
-                .offset(x = thumbX)
+                .offset { androidx.compose.ui.unit.IntOffset(thumbX.roundToPx(), 0) }
                 .width(itemW)
                 .fillMaxHeight()
                 .shadow(3.dp, CircleShape, ambientColor = Color(0x180F172A), spotColor = Color(0x220F172A))

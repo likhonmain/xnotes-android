@@ -78,8 +78,18 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -270,11 +280,11 @@ data class AppleGlassTokens(
                     indigo = Color(0xFF5856D6),
                     coral = Color(0xFFF9572A),
                     // Authentic translucent Liquid Glass fills (0.62 - 0.74 alpha so blurred PDF/UI refracts clearly!)
-                    glassWashTop = Color(0xBDFFFFFF),   // ~0.74 luminous white top
-                    glassWashMid = Color(0xA0F7FAFF),   // ~0.63 airy mid
-                    glassWashBot = Color(0xB0F4F8FF),   // ~0.69 lower sheen
-                    glassStrongTop = Color(0xC8FFFFFF), // ~0.78 legible over dense PDF text while visibly refracting
-                    glassStrongBot = Color(0xB2F6FAFF), // ~0.70 bottom
+                    glassWashTop = Color(0xB5FFFFFF),   // ~0.71 luminous white top
+                    glassWashMid = Color(0x99F7FAFF),   // ~0.60 airy mid
+                    glassWashBot = Color(0xA8F4F8FF),   // ~0.66 lower sheen
+                    glassStrongTop = Color(0xB8FFFFFF), // ~0.72 rich legible frost visibly refracting blurred PDF/UI
+                    glassStrongBot = Color(0xA6F6FAFF), // ~0.65 bottom
                     glassSheenTop = Color(0x52FFFFFF),
                     glassSpecularTop = Color(0xDCFFFFFF), // 0.86 crisp top-left specular border
                     glassSpecularBot = Color(0x42FFFFFF), // 0.26 subtle bottom-right rim
@@ -378,82 +388,52 @@ object AppleSquircleGradients {
 /**
  * Airy cool pearl / pale ice-blue atmospheric background for Backstage Light mode (Screens 01-04)
  * and deep midnight obsidian (or pure black OLED) for Dark modes, giving floating Liquid Glass
- * surfaces subtle luminous tones to refract. Drawn purely in drawBehind with zero recomposition.
+ * surfaces subtle luminous tones to refract. All gradient Brushes are cached in `drawWithCache`
+ * so zero allocations happen during 120fps scrolling or animations.
  */
 fun Modifier.appleAmbientBackground(): Modifier = composed {
     val t = LocalAppleTokens.current
-    this.drawBehind {
+    this.drawWithCache {
         if (!t.isDark) {
-            // Luminous cool pearl gradient base
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFFF0F4FC),
-                        Color(0xFFF6F8FC),
-                        Color(0xFFEEF3FA),
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                ),
+            val baseBrush = Brush.linearGradient(
+                colors = listOf(Color(0xFFF0F4FC), Color(0xFFF6F8FC), Color(0xFFEEF3FA)),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
             )
-            // Soft icy-sky atmospheric bloom top-left (refracts beautifully through floating sidebar)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x389EC5FF), Color(0x009EC5FF)),
-                    center = Offset(size.width * 0.14f, size.height * 0.16f),
-                    radius = size.maxDimension * 0.56f,
-                ),
-                radius = size.maxDimension * 0.56f,
-                center = Offset(size.width * 0.14f, size.height * 0.16f),
-            )
-            // Delicate cool-lavender / pearl highlight bottom-right (behind floating + Create cobalt pill)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x2CC4B5FD), Color(0x00C4B5FD)),
-                    center = Offset(size.width * 0.88f, size.height * 0.84f),
-                    radius = size.maxDimension * 0.52f,
-                ),
-                radius = size.maxDimension * 0.52f,
-                center = Offset(size.width * 0.88f, size.height * 0.84f),
-            )
-            // Subtle crisp cyan hint top-right
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x22BAE6FD), Color(0x00BAE6FD)),
-                    center = Offset(size.width * 0.82f, size.height * 0.12f),
-                    radius = size.maxDimension * 0.42f,
-                ),
-                radius = size.maxDimension * 0.42f,
-                center = Offset(size.width * 0.82f, size.height * 0.12f),
-            )
+            val c1 = Offset(size.width * 0.14f, size.height * 0.16f)
+            val r1 = (size.maxDimension * 0.56f).coerceAtLeast(1f)
+            val bloom1 = Brush.radialGradient(listOf(Color(0x389EC5FF), Color(0x009EC5FF)), center = c1, radius = r1)
+            val c2 = Offset(size.width * 0.88f, size.height * 0.84f)
+            val r2 = (size.maxDimension * 0.52f).coerceAtLeast(1f)
+            val bloom2 = Brush.radialGradient(listOf(Color(0x2CC4B5FD), Color(0x00C4B5FD)), center = c2, radius = r2)
+            val c3 = Offset(size.width * 0.82f, size.height * 0.12f)
+            val r3 = (size.maxDimension * 0.42f).coerceAtLeast(1f)
+            val bloom3 = Brush.radialGradient(listOf(Color(0x22BAE6FD), Color(0x00BAE6FD)), center = c3, radius = r3)
+            onDrawBehind {
+                drawRect(brush = baseBrush)
+                drawCircle(brush = bloom1, radius = r1, center = c1)
+                drawCircle(brush = bloom2, radius = r2, center = c2)
+                drawCircle(brush = bloom3, radius = r3, center = c3)
+            }
         } else if (t.isOled) {
-            drawRect(Color.Black)
+            onDrawBehind { drawRect(Color.Black) }
         } else {
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF0A0D14), Color(0xFF0E121B), Color(0xFF0B0E16)),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                ),
+            val baseBrush = Brush.linearGradient(
+                colors = listOf(Color(0xFF0A0D14), Color(0xFF0E121B), Color(0xFF0B0E16)),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x222563EB), Color(0x002563EB)),
-                    center = Offset(size.width * 0.16f, size.height * 0.18f),
-                    radius = size.maxDimension * 0.50f,
-                ),
-                radius = size.maxDimension * 0.50f,
-                center = Offset(size.width * 0.16f, size.height * 0.18f),
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x1A6366F1), Color(0x006366F1)),
-                    center = Offset(size.width * 0.86f, size.height * 0.82f),
-                    radius = size.maxDimension * 0.46f,
-                ),
-                radius = size.maxDimension * 0.46f,
-                center = Offset(size.width * 0.86f, size.height * 0.82f),
-            )
+            val c1 = Offset(size.width * 0.16f, size.height * 0.18f)
+            val r1 = (size.maxDimension * 0.50f).coerceAtLeast(1f)
+            val bloom1 = Brush.radialGradient(listOf(Color(0x222563EB), Color(0x002563EB)), center = c1, radius = r1)
+            val c2 = Offset(size.width * 0.86f, size.height * 0.82f)
+            val r2 = (size.maxDimension * 0.46f).coerceAtLeast(1f)
+            val bloom2 = Brush.radialGradient(listOf(Color(0x1A6366F1), Color(0x006366F1)), center = c2, radius = r2)
+            onDrawBehind {
+                drawRect(brush = baseBrush)
+                drawCircle(brush = bloom1, radius = r1, center = c1)
+                drawCircle(brush = bloom2, radius = r2, center = c2)
+            }
         }
     }
 }
@@ -463,68 +443,96 @@ fun Modifier.appleAmbientBackground(): Modifier = composed {
 // ============================================================================
 
 /**
- * Responsive S-Pen / stylus & pointer proximity hover feedback (`ACTION_HOVER_MOVE` /
- * `PointerEventType.Enter` & `Exit`). Displays a subtle luminous frosted glass halo pill right
- * under the stylus tip before tap with zero layout thrash.
+ * Zero-overhead S-Pen / stylus & pointer proximity hover feedback implemented as a direct
+ * [ModifierNodeElement] (`PointerInputModifierNode` + `DrawModifierNode`):
+ * - Spawns ZERO coroutines, ZERO `remember` slots, and ZERO `animateFloatAsState` nodes when idle.
+ * - Immediately paints a luminous frosted hover halo under stylus/mouse proximity and invalidates
+ *   only the hovered node on Enter/Exit.
  */
 fun Modifier.stylusHoverGlass(
     shape: Shape = CircleShape,
     enabled: Boolean = true,
-): Modifier = composed {
+): Modifier = if (!enabled) this else composed {
     val t = LocalAppleTokens.current
-    var hovered by remember { mutableStateOf(false) }
-    val hoverAlpha by animateFloatAsState(
-        targetValue = if (hovered && enabled) 1f else 0f,
-        animationSpec = if (t.reduceMotion) tween(60) else tween(130, easing = FastOutSlowInEasing),
-        label = "StylusHoverAlpha",
-    )
-    this
-        .pointerInput(enabled) {
-            if (!enabled) return@pointerInput
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val isHoverPointer = event.changes.any {
-                        it.type == PointerType.Stylus || it.type == PointerType.Eraser || it.type == PointerType.Mouse
-                    }
-                    when (event.type) {
-                        PointerEventType.Enter, PointerEventType.Move -> {
-                            if (isHoverPointer) hovered = true
-                        }
-                        PointerEventType.Exit, PointerEventType.Press -> {
-                            hovered = false
-                        }
-                        else -> Unit
-                    }
-                }
-            }
-        }
-        .drawWithContent {
-            if (hoverAlpha > 0.01f) {
-                val outline = shape.createOutline(size, layoutDirection, this)
-                val fill = t.glassHoverFill.copy(alpha = t.glassHoverFill.alpha * hoverAlpha)
-                val rim = t.glassHoverRim.copy(alpha = t.glassHoverRim.alpha * hoverAlpha)
-                when (outline) {
-                    is androidx.compose.ui.graphics.Outline.Rectangle -> {
-                        drawRect(fill)
-                        drawRect(rim, style = Stroke(1.dp.toPx()))
-                    }
-                    is androidx.compose.ui.graphics.Outline.Rounded -> {
-                        val cr = outline.roundRect.topLeftCornerRadius
-                        drawRoundRect(fill, cornerRadius = cr)
-                        drawRoundRect(rim, cornerRadius = cr, style = Stroke(1.dp.toPx()))
-                    }
-                    is androidx.compose.ui.graphics.Outline.Generic -> {
-                        drawPath(outline.path, fill)
-                        drawPath(outline.path, rim, style = Stroke(1.dp.toPx()))
-                    }
-                }
-            }
-            drawContent()
-        }
+    this.then(StylusHoverGlassElement(shape = shape, fill = t.glassHoverFill, rim = t.glassHoverRim))
 }
 
-/** Tactile Apple spring press bounce in the draw/graphics phase (0.96f scale, zero relayout jank) + subtle specular shimmer. */
+private data class StylusHoverGlassElement(
+    val shape: Shape,
+    val fill: Color,
+    val rim: Color,
+) : ModifierNodeElement<StylusHoverGlassNode>() {
+    override fun create() = StylusHoverGlassNode(shape, fill, rim)
+    override fun update(node: StylusHoverGlassNode) {
+        node.shape = shape
+        node.fill = fill
+        node.rim = rim
+        if (node.hovered) node.invalidateDraw()
+    }
+    override fun InspectorInfo.inspectableProperties() {
+        name = "stylusHoverGlass"
+    }
+}
+
+private class StylusHoverGlassNode(
+    var shape: Shape,
+    var fill: Color,
+    var rim: Color,
+) : Modifier.Node(), PointerInputModifierNode, DrawModifierNode {
+    var hovered: Boolean = false
+
+    override fun onPointerEvent(
+        pointerEvent: androidx.compose.ui.input.pointer.PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (pass != PointerEventPass.Initial) return
+        val next = when (pointerEvent.type) {
+            PointerEventType.Enter, PointerEventType.Move -> {
+                val isHoverPointer = pointerEvent.changes.any {
+                    it.type == PointerType.Stylus || it.type == PointerType.Eraser || it.type == PointerType.Mouse
+                }
+                if (isHoverPointer) true else hovered
+            }
+            PointerEventType.Exit, PointerEventType.Press -> false
+            else -> hovered
+        }
+        if (next != hovered) {
+            hovered = next
+            invalidateDraw()
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        if (hovered) {
+            hovered = false
+            invalidateDraw()
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (hovered) {
+            when (val outline = shape.createOutline(size, layoutDirection, this)) {
+                is androidx.compose.ui.graphics.Outline.Rectangle -> {
+                    drawRect(fill)
+                    drawRect(rim, style = Stroke(1.dp.toPx()))
+                }
+                is androidx.compose.ui.graphics.Outline.Rounded -> {
+                    val cr = outline.roundRect.topLeftCornerRadius
+                    drawRoundRect(fill, cornerRadius = cr)
+                    drawRoundRect(rim, cornerRadius = cr, style = Stroke(1.dp.toPx()))
+                }
+                is androidx.compose.ui.graphics.Outline.Generic -> {
+                    drawPath(outline.path, fill)
+                    drawPath(outline.path, rim, style = Stroke(1.dp.toPx()))
+                }
+            }
+        }
+        drawContent()
+    }
+}
+
+/** Tactile Apple spring press bounce in the draw/graphics phase (0.96f scale, zero relayout jank). */
 fun Modifier.applePressClickable(
     enabled: Boolean = true,
     pressedScale: Float = 0.96f,
@@ -536,34 +544,22 @@ fun Modifier.applePressClickable(
     val haptics = LocalHapticFeedback.current
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = if (pressed && enabled && !tokens.reduceMotion) pressedScale else 1f,
         animationSpec = AppleMotion.press(),
         label = "ApplePressScale",
     )
-    val shimmer by animateFloatAsState(
-        targetValue = if (pressed && enabled && !tokens.reduceMotion) 1f else 0f,
-        animationSpec = tween(110),
-        label = "ApplePressShimmer",
-    )
+    val pressTint = if (tokens.isDark) Color(0x16FFFFFF) else Color(0x22FFFFFF)
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = scale.value
+            scaleX = s
+            scaleY = s
         }
         .drawWithContent {
             drawContent()
-            if (shimmer > 0.01f) {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = (if (tokens.isDark) 0.14f else 0.24f) * shimmer),
-                            Color.Transparent,
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    ),
-                )
+            if (pressed && enabled) {
+                drawRect(pressTint)
             }
         }
         .clickable(
@@ -584,8 +580,8 @@ fun Modifier.applePressClickable(
 
 /**
  * Authentic Apple iPadOS Liquid Glass surface with:
- * 1. Hardware GPU Gaussian backdrop blur (`14-24dp`) + `1.20x` saturation refraction (API 31+).
- * 2. Luminous translucent glass wash (`0.62-0.74` Light / `0.58-0.70` Dark) with brighter top sheen.
+ * 1. 0.25x-downsampled hardware GPU Gaussian backdrop blur (`14-24dp`) + `1.20x` saturation (API 31+).
+ * 2. Luminous translucent glass wash (`0.62-0.74` Light / `0.58-0.70` Dark) with cached top sheen.
  * 3. Crisp `1px` diagonal specular border (`rgba(255,255,255,0.86)` top-left -> `0.26` bottom-right).
  * 4. Soft diffused ambient shadow (`rgba(15,23,42,0.08)` + `0.04`).
  */
@@ -596,19 +592,26 @@ fun Modifier.liquidGlassSurface(
     blurRadius: Dp = if (strong) 20.dp else 16.dp,
     saturation: Float = 1.20f,
     explicitBackdrop: LiquidGlassBackdropState? = null,
+    positionInRootProvider: (() -> Offset)? = null,
 ): Modifier = composed {
     val t = LocalAppleTokens.current
-    val wash = if (strong) {
-        Brush.verticalGradient(listOf(t.glassStrongTop, t.glassStrongBot))
-    } else {
-        Brush.verticalGradient(listOf(t.glassWashTop, t.glassWashMid, t.glassWashBot))
+    val wash = remember(t, strong) {
+        if (strong) {
+            Brush.verticalGradient(listOf(t.glassStrongTop, t.glassStrongBot))
+        } else {
+            Brush.verticalGradient(listOf(t.glassWashTop, t.glassWashMid, t.glassWashBot))
+        }
     }
-    val sheenTop = t.glassSheenTop
-    val specRim = Brush.linearGradient(
-        colors = listOf(t.glassSpecularTop, t.glassSpecularBot),
-        start = Offset.Zero,
-        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-    )
+    val sheenBrush = remember(t.glassSheenTop) {
+        Brush.verticalGradient(0f to t.glassSheenTop, 0.34f to Color.Transparent)
+    }
+    val specRim = remember(t.glassSpecularTop, t.glassSpecularBot) {
+        Brush.linearGradient(
+            colors = listOf(t.glassSpecularTop, t.glassSpecularBot),
+            start = Offset.Zero,
+            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+        )
+    }
     val shadowSpot = if (t.isDark) Color(0x66000000) else Color(0x160F172A)
     val shadowAmbient = if (t.isDark) Color(0x42000000) else Color(0x0E0F172A)
     this
@@ -619,17 +622,13 @@ fun Modifier.liquidGlassSurface(
             saturation = saturation,
             fallbackBackdropColor = t.ambientFallback,
             explicitBackdrop = explicitBackdrop,
+            positionInRootProvider = positionInRootProvider,
         )
         .clip(shape)
         .background(wash)
         .drawWithContent {
             drawContent()
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0f to sheenTop,
-                    0.34f to Color.Transparent,
-                ),
-            )
+            drawRect(brush = sheenBrush)
         }
         .border(1.dp, specRim, shape)
         .border(0.5.dp, t.glassOuterRing, shape)
@@ -653,8 +652,11 @@ fun LiquidGlassBox(
             blurRadius = blurRadius,
         ),
         contentAlignment = contentAlignment,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalInsideLiquidGlassSurface provides true) {
+            content()
+        }
+    }
 }
 
 /** Floating secondary Liquid Glass pill (`Reset to defaults`, `Import settings...`, filter pills). */
@@ -760,6 +762,19 @@ fun LiquidGlassCobaltPill(
     val bloom = if (destructive) t.red else t.accentFill
     val fg = if (destructive) Color.White else t.accentFillInk
     val alphaMul = if (enabled) 0.92f else 0.42f
+    val fillBrush = remember(gradTop, gradBot, alphaMul) {
+        Brush.verticalGradient(listOf(gradTop.copy(alpha = alphaMul), gradBot.copy(alpha = alphaMul)))
+    }
+    val sheenBrush = remember(enabled) {
+        Brush.verticalGradient(0f to Color.White.copy(alpha = if (enabled) 0.32f else 0.08f), 0.48f to Color.Transparent)
+    }
+    val rimBrush = remember {
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.68f), Color.White.copy(alpha = 0.16f)),
+            start = Offset.Zero,
+            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+        )
+    }
 
     Row(
         modifier = modifier
@@ -777,29 +792,12 @@ fun LiquidGlassCobaltPill(
                 fallbackBackdropColor = gradBot,
             )
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(gradTop.copy(alpha = alphaMul), gradBot.copy(alpha = alphaMul)),
-                ),
-            )
+            .background(fillBrush)
             .drawWithContent {
                 drawContent()
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = if (enabled) 0.32f else 0.08f),
-                        0.48f to Color.Transparent,
-                    ),
-                )
+                drawRect(brush = sheenBrush)
             }
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.68f), Color.White.copy(alpha = 0.16f)),
-                    start = Offset.Zero,
-                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-                ),
-                shape = shape,
-            )
+            .border(width = 1.dp, brush = rimBrush, shape = shape)
             .stylusHoverGlass(shape = shape, enabled = enabled)
             .applePressClickable(enabled = enabled, pressedScale = 0.96f, haptic = true, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 10.dp),
@@ -869,94 +867,70 @@ fun LiquidGlassColorOrb(
                 if (label != null) contentDescription = label
             }
             .stylusHoverGlass(shape = CircleShape, enabled = enabled)
-            .drawBehind {
-                if (ringAlpha > 0.01f) {
-                    // Ambient glowing cobalt halo ring
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                activeRing.copy(alpha = 0.38f * ringAlpha),
-                                activeRing.copy(alpha = 0.0f),
-                            ),
-                            center = center,
-                            radius = this.size.minDimension * 0.68f,
-                        ),
-                        radius = this.size.minDimension * 0.68f,
-                    )
-                    drawCircle(
-                        color = activeRing.copy(alpha = ringAlpha),
-                        radius = this.size.minDimension / 2f - 1.dp.toPx(),
-                        style = Stroke(width = 2.dp.toPx()),
-                    )
+            .drawWithCache {
+                val haloRadius = (this.size.minDimension * 0.68f).coerceAtLeast(1f)
+                val ringRadius = (this.size.minDimension / 2f - 1.dp.toPx()).coerceAtLeast(1f)
+                val stroke = Stroke(width = 2.dp.toPx())
+                val haloBrush = Brush.radialGradient(
+                    colors = listOf(activeRing.copy(alpha = 0.38f), activeRing.copy(alpha = 0.0f)),
+                    center = Offset(this.size.width / 2f, this.size.height / 2f),
+                    radius = haloRadius,
+                )
+                onDrawBehind {
+                    if (ringAlpha > 0.01f) {
+                        drawCircle(brush = haloBrush, radius = haloRadius, alpha = ringAlpha)
+                        drawCircle(color = activeRing.copy(alpha = ringAlpha), radius = ringRadius, style = stroke)
+                    }
                 }
             }
             .clickable(interactionSource = src, indication = null, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .padding(3.5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val r = this.size.minDimension / 2f
-            // Soft bottom drop tint under orb
-            drawCircle(
-                color = color.copy(alpha = 0.24f),
-                radius = r,
-                center = Offset(center.x, center.y + 1.2.dp.toPx()),
-            )
-            // Base rich gel fill with subtle 3D spherical shading
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(
-                            red = (color.red + 0.14f).coerceAtMost(1f),
-                            green = (color.green + 0.14f).coerceAtMost(1f),
-                            blue = (color.blue + 0.14f).coerceAtMost(1f),
-                            alpha = color.alpha,
-                        ),
-                        color,
-                        Color(
-                            red = (color.red * 0.78f).coerceIn(0f, 1f),
-                            green = (color.green * 0.78f).coerceIn(0f, 1f),
-                            blue = (color.blue * 0.78f).coerceIn(0f, 1f),
-                            alpha = color.alpha,
-                        ),
-                    ),
-                    center = Offset(center.x - r * 0.28f, center.y - r * 0.28f),
-                    radius = r * 1.38f,
-                ),
-                radius = r,
-            )
-            // Crisp glossy glass specular dome crescent at top-left
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isVeryLight) 0.75f else 0.56f),
-                        Color.White.copy(alpha = 0.0f),
-                    ),
-                    center = Offset(center.x - r * 0.32f, center.y - r * 0.34f),
-                    radius = r * 0.62f,
-                ),
-                radius = r * 0.62f,
-                center = Offset(center.x - r * 0.22f, center.y - r * 0.24f),
-            )
-            // Subtle glass rim border so white orbs on light glass and black orbs on dark glass stay crisp
-            val rimColor = when {
-                isVeryLight -> Color(0x300F172A)
-                isVeryDark && t.isDark -> Color(0x48FFFFFF)
-                else -> Color.White.copy(alpha = 0.35f)
-            }
-            drawCircle(
-                color = rimColor,
-                radius = r - 0.5.dp.toPx(),
-                style = Stroke(width = 1.dp.toPx()),
-            )
-            if (selected) {
-                drawCircle(
-                    color = centerDotColor,
-                    radius = 2.4.dp.toPx(),
-                    center = center,
-                )
-            }
+        val rimColor = when {
+            isVeryLight -> Color(0x300F172A)
+            isVeryDark && t.isDark -> Color(0x48FFFFFF)
+            else -> Color.White.copy(alpha = 0.35f)
         }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val r = (this.size.minDimension / 2f).coerceAtLeast(1f)
+                    val cx = this.size.width / 2f
+                    val cy = this.size.height / 2f
+                    val dropCenter = Offset(cx, cy + 1.2.dp.toPx())
+                    val dropColor = color.copy(alpha = 0.24f)
+                    val gelBrush = Brush.radialGradient(
+                        colors = listOf(
+                            Color((color.red + 0.14f).coerceAtMost(1f), (color.green + 0.14f).coerceAtMost(1f), (color.blue + 0.14f).coerceAtMost(1f), color.alpha),
+                            color,
+                            Color((color.red * 0.78f).coerceIn(0f, 1f), (color.green * 0.78f).coerceIn(0f, 1f), (color.blue * 0.78f).coerceIn(0f, 1f), color.alpha),
+                        ),
+                        center = Offset(cx - r * 0.28f, cy - r * 0.28f),
+                        radius = (r * 1.38f).coerceAtLeast(1f),
+                    )
+                    val specCenter = Offset(cx - r * 0.22f, cy - r * 0.24f)
+                    val specRadius = (r * 0.62f).coerceAtLeast(1f)
+                    val specBrush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = if (isVeryLight) 0.75f else 0.56f), Color.White.copy(alpha = 0.0f)),
+                        center = Offset(cx - r * 0.32f, cy - r * 0.34f),
+                        radius = specRadius,
+                    )
+                    val rimStroke = Stroke(width = 1.dp.toPx())
+                    val rimRadius = (r - 0.5.dp.toPx()).coerceAtLeast(0.5f)
+                    val dotRadius = 2.4.dp.toPx()
+                    onDrawBehind {
+                        drawCircle(color = dropColor, radius = r, center = dropCenter)
+                        drawCircle(brush = gelBrush, radius = r)
+                        drawCircle(brush = specBrush, radius = specRadius, center = specCenter)
+                        drawCircle(color = rimColor, radius = rimRadius, style = rimStroke)
+                        if (selected) {
+                            drawCircle(color = centerDotColor, radius = dotRadius, center = center)
+                        }
+                    }
+                },
+        )
     }
 }
 
@@ -1143,11 +1117,11 @@ fun LiquidGlassPopoverCard(
             enterAnim.animateTo(1f, AppleMotion.snappy())
         }
     }
-    val p = enterAnim.value
     Column(
         modifier = modifier
             .graphicsLayer {
                 if (animateEntrance && !t.reduceMotion) {
+                    val p = enterAnim.value
                     val s = lerp(0.90f, 1f, p)
                     scaleX = s
                     scaleY = s
@@ -1160,8 +1134,11 @@ fun LiquidGlassPopoverCard(
                 strong = true,
                 blurRadius = blurRadius,
             ),
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalInsideLiquidGlassSurface provides true) {
+            content()
+        }
+    }
 }
 
 // ============================================================================
@@ -1291,12 +1268,14 @@ fun FrostedModalSheet(
         }
     }
 
-    val dismissFade = (1f - (dragOffsetY.value / (sheetHeightPx * 1.10f).coerceAtLeast(1f))).coerceIn(0f, 1f)
-    val liveProgress = (entranceProgress.value * dismissFade).coerceIn(0f, 1f)
-
-    // Sync smooth 0 -> 20dp GPU root blur in real-time lockstep with entrance spring and finger drag!
-    SideEffect {
-        modalBlur?.setFraction(blurToken, liveProgress)
+    // Sync smooth 0 -> 18dp GPU root blur without recomposing the sheet tree every animation frame!
+    LaunchedEffect(modalBlur, blurToken) {
+        snapshotFlow {
+            val dismissFade = (1f - (dragOffsetY.value / (sheetHeightPx * 1.10f).coerceAtLeast(1f))).coerceIn(0f, 1f)
+            (entranceProgress.value * dismissFade).coerceIn(0f, 1f)
+        }.collect { p ->
+            modalBlur?.setFraction(blurToken, p)
+        }
     }
 
     Dialog(
@@ -1309,7 +1288,7 @@ fun FrostedModalSheet(
         ),
     ) {
         val view = LocalView.current
-        SideEffect {
+        DisposableEffect(view, centered, t.sheetScrimDim) {
             val dialogWindow = (view.parent as? DialogWindowProvider)?.window
             if (dialogWindow != null) {
                 WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
@@ -1322,16 +1301,9 @@ fun FrostedModalSheet(
                 dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
                 @Suppress("DEPRECATION")
                 dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                dialogWindow.setDimAmount(t.sheetScrimDim * liveProgress)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    runCatching {
-                        dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        dialogWindow.attributes = dialogWindow.attributes.apply {
-                            blurBehindRadius = (28 * liveProgress).roundToInt().coerceAtLeast(0)
-                        }
-                    }
-                }
+                dialogWindow.setDimAmount(t.sheetScrimDim)
             }
+            onDispose { }
         }
 
         val composeNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1342,10 +1314,7 @@ fun FrostedModalSheet(
         }
         val safeNavBottom = maxOf(composeNavBottom, fallbackNavBottom, 24.dp)
         val effectiveBottomPad = maxOf(safeNavBottom, composeImeBottom) + 12.dp
-
-        val enterSlidePx = if (centered) 0f else with(density) { 88.dp.toPx() } * (1f - entranceProgress.value)
-        val enterScale = if (centered && !t.reduceMotion) lerp(0.92f, 1f, entranceProgress.value) else 1f
-        val sheetAlpha = liveProgress
+        val maxEnterSlidePx = remember(density, centered) { if (centered) 0f else with(density) { 88.dp.toPx() } }
 
         LiquidGlassOverlayHost {
             Box(
@@ -1370,11 +1339,15 @@ fun FrostedModalSheet(
                         .widthIn(max = maxWidth)
                         .fillMaxWidth()
                         .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
-                        .offset { IntOffset(0, (enterSlidePx + dragOffsetY.value).roundToInt()) }
                         .graphicsLayer {
-                            scaleX = enterScale
-                            scaleY = enterScale
-                            alpha = sheetAlpha
+                            val ep = entranceProgress.value
+                            val dragY = dragOffsetY.value
+                            val dismissFade = (1f - (dragY / (sheetHeightPx * 1.10f).coerceAtLeast(1f))).coerceIn(0f, 1f)
+                            translationY = maxEnterSlidePx * (1f - ep) + dragY
+                            val s = if (centered && !t.reduceMotion) lerp(0.92f, 1f, ep) else 1f
+                            scaleX = s
+                            scaleY = s
+                            alpha = (ep * dismissFade).coerceIn(0f, 1f)
                         }
                         .let { if (dismissable) it.nestedScroll(nestedConnection) else it }
                         .liquidGlassSurface(shape = sheetShape, elevation = 24.dp, strong = true, blurRadius = 24.dp)
@@ -1384,6 +1357,7 @@ fun FrostedModalSheet(
                             onClick = {},
                         ),
                 ) {
+                    CompositionLocalProvider(LocalInsideLiquidGlassSurface provides true) {
                     // Interactive Grabber + Full Header Drag Zone (1:1 screen-space velocity tracking)
                     Column(
                         modifier = Modifier
@@ -1499,6 +1473,7 @@ fun FrostedModalSheet(
                     }
                     Column(modifier = bodyMod) {
                         content { dismissAnimated() }
+                    }
                     }
                 }
             }
@@ -1762,7 +1737,7 @@ fun AppleSwitch(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset)
+                .offset { IntOffset(thumbOffset.roundToPx(), 0) }
                 .size(width = thumbWidth, height = 24.dp)
                 .shadow(4.dp, CircleShape, ambientColor = Color(0x280F172A), spotColor = Color(0x360F172A))
                 .clip(CircleShape)
@@ -1815,7 +1790,7 @@ fun <T> AppleSegmentedControl(
         )
         Box(
             modifier = Modifier
-                .offset(x = thumbX)
+                .offset { IntOffset(thumbX.roundToPx(), 0) }
                 .width(segW)
                 .fillMaxHeight()
                 .shadow(
@@ -1882,11 +1857,21 @@ fun AppleInsetGroup(
 ) {
     val t = LocalAppleTokens.current
     val shape = RoundedCornerShape(22.dp)
-    val rim = Brush.linearGradient(
-        listOf(t.glassSpecularTop, t.glassSpecularBot),
-        start = Offset.Zero,
-        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-    )
+    val rim = remember(t.glassSpecularTop, t.glassSpecularBot) {
+        Brush.linearGradient(
+            listOf(t.glassSpecularTop, t.glassSpecularBot),
+            start = Offset.Zero,
+            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+        )
+    }
+    val cardFill = remember(t.cardBg) {
+        Brush.verticalGradient(
+            listOf(
+                t.cardBg,
+                t.cardBg.copy(alpha = (t.cardBg.alpha * 0.92f).coerceIn(0f, 1f)),
+            ),
+        )
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1897,14 +1882,7 @@ fun AppleInsetGroup(
                 spotColor = if (t.isDark) Color(0x52000000) else Color(0x140F172A),
             )
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        t.cardBg,
-                        t.cardBg.copy(alpha = (t.cardBg.alpha * 0.92f).coerceIn(0f, 1f)),
-                    ),
-                ),
-            )
+            .background(cardFill)
             .border(1.dp, rim, shape)
             .border(0.5.dp, t.glassOuterRing, shape),
         content = content,

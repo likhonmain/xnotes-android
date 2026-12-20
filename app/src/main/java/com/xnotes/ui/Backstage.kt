@@ -22,19 +22,22 @@ import com.xnotes.ui.theme.AppleMotion
 import com.xnotes.ui.theme.AppleSquircleBadge
 import com.xnotes.ui.theme.AppleSquircleGradients
 import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LiquidGlassBackdropSourceBox
 import com.xnotes.ui.theme.LiquidGlassCircleButton
 import com.xnotes.ui.theme.LiquidGlassCobaltPill
 import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.LocalInsideLiquidGlassSurface
 import com.xnotes.ui.theme.LocalLiquidGlassBackdrop
 import com.xnotes.ui.theme.PastelBentoTile
 import com.xnotes.ui.theme.PastelBentoTone
 import com.xnotes.ui.theme.appleAmbientBackground
 import com.xnotes.ui.theme.appleDirectionalTransition
 import com.xnotes.ui.theme.applePressClickable
-import com.xnotes.ui.theme.liquidGlassBackdropSource
 import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.rememberLiquidGlassBackdropState
 import com.xnotes.ui.theme.stylusHoverGlass
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.util.lerp as floatLerp
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -86,6 +89,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -118,6 +122,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
@@ -130,6 +135,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -386,84 +392,182 @@ private fun BackstageContent(
         }
     }
 
-    val backstageBackdrop = rememberLiquidGlassBackdropState()
-    CompositionLocalProvider(LocalLiquidGlassBackdrop provides backstageBackdrop) {
+    val tokens = LocalAppleTokens.current
+    val density = LocalDensity.current
     if (compact) {
+        val backstageBackdrop = rememberLiquidGlassBackdropState().apply { snapshotOnly = true }
+        val drawerProgress = remember { Animatable(0f) }
+        val drawerWidthPx = with(density) { DRAWER_WIDTH.toPx() }
+        // Keep the compact drawer composed once first opened (or after 350ms idle post-launch) so
+        // every drawer open is a 0ms-inflation pure GPU translationX slide at 120fps!
+        var drawerWarm by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(350)
+            drawerWarm = true
+        }
+        LaunchedEffect(drawerOpen) {
+            if (drawerOpen) {
+                drawerWarm = true
+                backstageBackdrop.snapshotOnly = true
+                backstageBackdrop.invalidateSnapshot()
+                if (tokens.reduceMotion) {
+                    drawerProgress.snapTo(1f)
+                } else {
+                    drawerProgress.animateTo(1f, AppleMotion.fluid())
+                }
+            } else {
+                if (!animateClose || tokens.reduceMotion) {
+                    drawerProgress.snapTo(0f)
+                } else {
+                    drawerProgress.animateTo(0f, tween(SIDEBAR_ANIM_MS, easing = FastOutSlowInEasing))
+                }
+            }
+        }
+        val drawerOpenState = rememberUpdatedState(drawerOpen)
+        val drawerVisible by remember { derivedStateOf { drawerOpenState.value || drawerProgress.value > 0.002f } }
         Box(Modifier.fillMaxSize()) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .appleAmbientBackground()
-                    .liquidGlassBackdropSource(backstageBackdrop),
+            // Cycle-proof source box: LocalLiquidGlassBackdrop is ALWAYS null inside BackstageMain.
+            // Bakes ONE shared 0.25x blurred GPU texture when the drawer opens -> 0 re-bakes during slide!
+            LiquidGlassBackdropSourceBox(
+                state = backstageBackdrop,
+                modifier = Modifier.fillMaxSize().appleAmbientBackground(),
+                enabled = drawerVisible,
             ) {
                 BackstageMain(
-                    Modifier.fillMaxSize(), editor, view, compact, drawerOpen, { animateClose = true; drawerOpen = true }, { selectView(BackstageView.HOME) },
+                    Modifier.fillMaxSize(), editor, view, compact, drawerOpen,
+                    { animateClose = true; backstageBackdrop.invalidateSnapshot(); drawerOpen = true },
+                    { selectView(BackstageView.HOME) },
                     calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
                 )
             }
-            AnimatedVisibility(
-                visible = drawerOpen,
-                enter = fadeIn(animationSpec = tween(SIDEBAR_ANIM_MS)),
-                exit = if (animateClose) fadeOut(animationSpec = tween(SIDEBAR_ANIM_MS)) else ExitTransition.None,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                Box(Modifier.fillMaxSize().background(palette.materialColors.scrim.withAlpha(76).toComposeColor()).clickable { dismissDrawer() })
-            }
-            AnimatedVisibility(
-                visible = drawerOpen,
-                enter = slideInHorizontally(animationSpec = AppleMotion.fluid(), initialOffsetX = { -it }),
-                exit = if (animateClose) slideOutHorizontally(animationSpec = tween(SIDEBAR_ANIM_MS), targetOffsetX = { -it }) else ExitTransition.None,
-            ) {
-                val shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
-                BackstageSidebar(
-                    Modifier.width(DRAWER_WIDTH).liquidGlassSurface(shape = shape, elevation = 20.dp, strong = true, blurRadius = 22.dp).padding(vertical = SHEET_MARGIN),
-                    nav, dismissDrawer,
+            if (drawerVisible) {
+                // Scrim animated strictly in draw/GPU phase (zero recomposition per frame)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = drawerProgress.value.coerceIn(0f, 1f) }
+                        .background(palette.materialColors.scrim.withAlpha(76).toComposeColor())
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = dismissDrawer,
+                        ),
                 )
+            }
+            if (drawerWarm) {
+                val shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+                var drawerSettledPos by remember { mutableStateOf(Offset.Zero) }
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides backstageBackdrop) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .width(DRAWER_WIDTH)
+                            .onGloballyPositioned { coords ->
+                                val p = coords.positionInRoot()
+                                if (kotlin.math.abs(p.x - drawerSettledPos.x) > 0.5f || kotlin.math.abs(p.y - drawerSettledPos.y) > 0.5f) {
+                                    drawerSettledPos = p
+                                }
+                            },
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (!drawerVisible) Modifier.clearAndSetSemantics { } else Modifier,
+                                )
+                                .graphicsLayer {
+                                    val p = drawerProgress.value.coerceIn(0f, 1f)
+                                    translationX = -drawerWidthPx * (1f - p) - (if (p <= 0.002f) 48f else 0f)
+                                    alpha = if (p <= 0.002f) 0f else 1f
+                                }
+                                .then(
+                                    if (drawerVisible) {
+                                        Modifier.liquidGlassSurface(
+                                            shape = shape,
+                                            elevation = 12.dp,
+                                            strong = true,
+                                            blurRadius = 20.dp,
+                                            positionInRootProvider = {
+                                                val p = drawerProgress.value.coerceIn(0f, 1f)
+                                                val tx = -drawerWidthPx * (1f - p) - (if (p <= 0.002f) 48f else 0f)
+                                                Offset(drawerSettledPos.x + tx, drawerSettledPos.y)
+                                            },
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(vertical = SHEET_MARGIN),
+                        ) {
+                            CompositionLocalProvider(LocalInsideLiquidGlassSurface provides true) {
+                                BackstageSidebar(Modifier.fillMaxSize(), nav, dismissDrawer)
+                            }
+                        }
+                    }
+                }
             }
         }
     } else {
-        val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, AppleMotion.fluid(), label = "sidebarWidth")
-        Box(Modifier.fillMaxSize()) {
-            // Layer 1 + airy pearl atmospheric mesh recorded once into GPU GraphicsLayer so the
-            // floating Liquid Glass sidebar, header pills, + Create pill, and popovers refract live content.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .appleAmbientBackground()
-                    .liquidGlassBackdropSource(backstageBackdrop),
-            ) {
+        // Wide / Tablet 120fps Zero-Relayout Sidebar:
+        // BackstageMain never re-measures per animation frame! During expand it stays at RAIL_WIDTH
+        // and glides smoothly via GPU translationX, then snaps cleanly once settled; during collapse
+        // it immediately uses RAIL_WIDTH (1 layout pass) and glides back via GPU translationX.
+        val expandFrac = remember { Animatable(if (railed) 0f else 1f) }
+        LaunchedEffect(railed) {
+            val target = if (railed) 0f else 1f
+            if (tokens.reduceMotion) {
+                expandFrac.snapTo(target)
+            } else {
+                expandFrac.animateTo(target, AppleMotion.fluid())
+            }
+        }
+        val railPx = with(density) { RAIL_WIDTH.toPx() }
+        val sidePx = with(density) { SIDEBAR_WIDTH.toPx() }
+        val railedState = rememberUpdatedState(railed)
+        val settledExpanded by remember { derivedStateOf { !railedState.value && expandFrac.value >= 0.995f } }
+        val layoutInset = if (settledExpanded) SIDEBAR_WIDTH else RAIL_WIDTH
+        val layoutInsetPx = if (settledExpanded) sidePx else railPx
+
+        CompositionLocalProvider(LocalLiquidGlassBackdrop provides null) {
+            Box(Modifier.fillMaxSize().appleAmbientBackground()) {
                 BackstageMain(
-                    Modifier.fillMaxSize().layout { measurable, constraints ->
-                        val inset = (if (railed) RAIL_WIDTH else width.value).roundToPx().coerceIn(0, constraints.maxWidth)
-                        val w = constraints.maxWidth - inset
-                        val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
-                        layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
-                    },
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = layoutInset)
+                        .graphicsLayer {
+                            val curInset = floatLerp(railPx, sidePx, expandFrac.value.coerceIn(0f, 1f))
+                            translationX = curInset - layoutInsetPx
+                        },
                     editor, view, compact, true, { setRailed(false) }, { selectView(BackstageView.HOME) },
                     calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
                 )
-            }
-            // Floating Liquid Glass Sidebar / Rail (Screen 01 & 02)
-            Layout(
-                content = {
-                    BackstageRail(Modifier.width(RAIL_WIDTH - SHEET_MARGIN), nav) { setRailed(false) }
-                    BackstageSidebar(Modifier.width(SIDEBAR_WIDTH - SHEET_MARGIN), nav) { setRailed(true) }
-                },
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .layout { measurable, constraints ->
-                        val w = width.value.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
-                        val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
-                        layout(w, placeable.height) { placeable.place(0, 0) }
-                    }
-                    .padding(start = SHEET_MARGIN, top = SHEET_MARGIN, bottom = SHEET_MARGIN)
-                    .liquidGlassSurface(shape = RoundedCornerShape(28.dp), elevation = 16.dp, strong = false, blurRadius = 20.dp),
-            ) { measurables, constraints ->
-                val shown = measurables[if (railed) 0 else 1].measure(Constraints(maxHeight = constraints.maxHeight, minHeight = constraints.maxHeight))
-                layout(constraints.maxWidth, constraints.maxHeight) { shown.place(0, 0) }
+                // Floating Liquid Glass Sidebar / Rail (Screens 01 & 02)
+                Layout(
+                    content = {
+                        CompositionLocalProvider(LocalInsideLiquidGlassSurface provides true) {
+                            BackstageRail(Modifier.width(RAIL_WIDTH - SHEET_MARGIN), nav) { setRailed(false) }
+                        }
+                        CompositionLocalProvider(LocalInsideLiquidGlassSurface provides true) {
+                            BackstageSidebar(Modifier.width(SIDEBAR_WIDTH - SHEET_MARGIN), nav) { setRailed(true) }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .layout { measurable, constraints ->
+                            val curW = floatLerp(railPx, sidePx, expandFrac.value.coerceIn(0f, 1f))
+                                .roundToInt()
+                                .coerceIn(constraints.minWidth, constraints.maxWidth)
+                            val placeable = measurable.measure(constraints.copy(minWidth = curW, maxWidth = curW))
+                            layout(curW, placeable.height) { placeable.place(0, 0) }
+                        }
+                        .padding(start = SHEET_MARGIN, top = SHEET_MARGIN, bottom = SHEET_MARGIN)
+                        .liquidGlassSurface(shape = RoundedCornerShape(28.dp), elevation = 16.dp, strong = false, blurRadius = 18.dp),
+                ) { measurables, constraints ->
+                    val shown = measurables[if (railed) 0 else 1].measure(Constraints(maxHeight = constraints.maxHeight, minHeight = constraints.maxHeight))
+                    layout(constraints.maxWidth, constraints.maxHeight) { shown.place(0, 0) }
+                }
             }
         }
-    }
     }
 }
 
@@ -568,7 +672,7 @@ private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, onCollapse: ()
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = ROW_INSET)
-                    .offset { IntOffset(0, pillY.value.roundToInt()) }
+                    .graphicsLayer { translationY = pillY.value }
                     .height(with(density) { pillH.value.toDp() })
                     .shadow(
                         elevation = 6.dp,
@@ -1854,12 +1958,13 @@ private fun ExplorerSection(
     val pinnedNow = rememberUpdatedState(pinned)
     val explorerBackdrop = rememberLiquidGlassBackdropState()
     Box(Modifier.fillMaxSize()) {
-        Box(
-            // Record the scrolled file list into its own GPU GraphicsLayer so the floating header
-            // buttons, SelectionBar, and + Create pill visibly refract scrolled thumbnails at 120fps.
-            Modifier
+        // Cycle-proof source box: LocalLiquidGlassBackdrop is ALWAYS null inside the file list,
+        // and 0.25x downsampled GPU capture lets the floating header & + Create pill refract thumbnails at 120fps.
+        LiquidGlassBackdropSourceBox(
+            state = explorerBackdrop,
+            enabled = arranged?.isNotEmpty() == true,
+            modifier = Modifier
                 .fillMaxSize()
-                .liquidGlassBackdropSource(explorerBackdrop)
                 .imePadding()
                 .onPlaced { boxCoords = it }
                 // Pinching the tiles steps their size, a step each time the fingers spread or close far enough.

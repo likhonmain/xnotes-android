@@ -18,14 +18,39 @@ enum class AppIcon(val alias: String, @param:DrawableRes val icon: Int, @param:S
     GLASS_DARK("com.xnotes.IconGlassDark", R.mipmap.ic_launcher_glass_dark, R.string.icon_glass_dark),
 }
 
-/** Manages which BrokenNote launcher icon alias is enabled. */
+/**
+ * Manages which BrokenNote launcher icon alias is enabled.
+ * Caches the active icon in memory and preloads off the main thread so opening the sidebar,
+ * drawer, or Preferences never stalls on synchronous `PackageManager` Binder IPC.
+ */
 object AppIcons {
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "brokennote-icons").apply { isDaemon = true }
+    }
 
-    fun current(context: Context): AppIcon =
-        AppIcon.entries.firstOrNull { isOn(context, it.alias) } ?: AppIcon.COBALT_PEN
+    @Volatile
+    private var cached: AppIcon? = null
+
+    /** Warm the in-memory icon cache off the UI thread during app startup. */
+    fun preload(context: Context) {
+        if (cached != null) return
+        val app = context.applicationContext
+        worker.execute {
+            if (cached == null) {
+                cached = resolve(app)
+            }
+        }
+    }
+
+    fun current(context: Context): AppIcon {
+        cached?.let { return it }
+        // Fast non-blocking fallback while background preload finishes on very first frame.
+        preload(context)
+        return cached ?: AppIcon.COBALT_PEN
+    }
 
     fun apply(context: Context, icon: AppIcon) {
+        cached = icon
         val app = context.applicationContext
         worker.execute {
             set(app, icon.alias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
@@ -33,6 +58,9 @@ object AppIcons {
                 .forEach { set(app, it, PackageManager.COMPONENT_ENABLED_STATE_DISABLED) }
         }
     }
+
+    private fun resolve(context: Context): AppIcon =
+        AppIcon.entries.firstOrNull { isOn(context, it.alias) } ?: AppIcon.COBALT_PEN
 
     private fun isOn(context: Context, alias: String): Boolean =
         when (runCatching { context.packageManager.getComponentEnabledSetting(ComponentName(context, alias)) }.getOrNull()) {

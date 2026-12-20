@@ -3947,7 +3947,7 @@ class Editor(
 
     fun toggleFullscreen() = setFullscreenPref(!fullscreen)
 
-    /** Apply edited preferences live and persist (used by the Preferences dialog). */
+    /** Apply edited preferences live and persist asynchronously (used by the Preferences pane). */
     fun applyPreferences(p: Preferences) {
         val marginChanged = p.sideMargin != settings.prefs.sideMargin
         val pageColorChanged = p.pageColor != settings.prefs.pageColor
@@ -3957,20 +3957,24 @@ class Editor(
             // [FORK:tabs] Sync tab bar visibility preference across panes
             editor.tabBarVisible = p.tabBarVisible
             editor.applyPagePrefsToState(p)
-            editor.republishFlow(invalidate = true)
-            editor.state.invalidateAllCaches()
-            if (pageColorChanged) {
-                if (editor.evictPdfPageThumbnails()) editor.pdfThumbTick++
+            if (editor.noteOpen) {
+                editor.republishFlow(invalidate = true)
+                editor.state.invalidateAllCaches()
+                if (pageColorChanged) {
+                    if (editor.evictPdfPageThumbnails()) editor.pdfThumbTick++
+                    editor.currentUri?.let { editor.invalidateThumb(it) }
+                }
+                if (marginChanged) {
+                    if (editor.state.fitHeightActive) editor.state.fitHeight() else editor.state.fitWidth()
+                }
+                editor.refreshView()
+                editor.view.requestRender()
+            } else if (pageColorChanged) {
                 editor.currentUri?.let { editor.invalidateThumb(it) }
             }
-            if (marginChanged) {
-                if (editor.state.fitHeightActive) editor.state.fitHeight() else editor.state.fitWidth()
-            }
-            editor.refreshView()
             editor.prefsVersion++
-            editor.view.requestRender()
         }
-        settingsRepo.save(settings)
+        saveSettingsSoon()
     }
 
     /** Apply preferences only the home screen reads, without the canvas refresh [applyPreferences] does. */
@@ -3997,7 +4001,7 @@ class Editor(
         // [FORK:tabs] Propagate toolbar layout changes (including Tabs toggle) to split sibling
         sibling?.toolbarLayout = layout
         settings = settings.copy(toolbarLayout = layout)
-        settingsRepo.save(settings)
+        saveSettingsSoon()
     }
 
     /** The same, for the infinite canvas's bar. */
@@ -4010,7 +4014,7 @@ class Editor(
             it.infiniteOrNull?.toolbarLayout = layout
         }
         settings = settings.copy(canvasToolbarLayout = layout)
-        settingsRepo.save(settings)
+        saveSettingsSoon()
     }
 
     /** Set how many colour swatches the toolbar shows (1-15) and persist. */
@@ -4020,7 +4024,7 @@ class Editor(
         infiniteOrNull?.toolbarColorCount = c
         if (activeColorIndex >= c) pickColor(c - 1)
         settings = settings.copy(toolbarColorCount = c)
-        settingsRepo.save(settings)
+        saveSettingsSoon()
     }
 
     /**
@@ -6021,7 +6025,11 @@ class Editor(
     /** Persist [settings] a moment after the tap that changed them; changes in between share the one write. */
     private fun saveSettingsSoon() {
         settingsSaveJob?.cancel()
-        settingsSaveJob = autosaveScope.launch { delay(SETTINGS_SAVE_DELAY_MS); settingsRepo.save(settings) }
+        settingsSaveJob = autosaveScope.launch {
+            delay(SETTINGS_SAVE_DELAY_MS)
+            val snap = settings
+            withContext(Dispatchers.IO) { settingsRepo.save(snap) }
+        }
     }
 
     /** Notes and canvases opened on this device, newest first. */

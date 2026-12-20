@@ -72,14 +72,27 @@ object FontCatalog {
     private val custom = ConcurrentHashMap<String, CustomFont>()
     private val cache = ConcurrentHashMap<String, Resolved>()
 
+    @Volatile
+    private var customLoaded = false
+
     fun init(context: Context) {
         assets = context.applicationContext.assets
         customDir = File(context.applicationContext.filesDir, "fonts")
-        reloadCustom()
+    }
+
+    /** Scan user-imported fonts off the main thread; safe to call repeatedly. */
+    fun preloadCustom() {
+        if (customLoaded) return
+        synchronized(this) {
+            if (customLoaded) return
+            reloadCustom()
+            customLoaded = true
+        }
     }
 
     /** The pickable fonts, generic tokens first, then bundled, then imported. */
     fun choices(): List<Choice> = buildList {
+        preloadCustom()
         add(Choice(FontFace.SANS, "Sans", mono = false))
         add(Choice(FontFace.SERIF, "Serif", mono = false))
         add(Choice(FontFace.MONO, "Mono", mono = true))
@@ -89,10 +102,15 @@ object FontCatalog {
     }
 
     /** The files of the user's imported fonts, for a settings export to carry. */
-    fun customFontFiles(): List<File> = custom.values.map { it.file }.filter { it.isFile }
+    fun customFontFiles(): List<File> {
+        preloadCustom()
+        return custom.values.map { it.file }.filter { it.isFile }
+    }
 
-    fun customFonts(): List<Choice> =
-        custom.values.sortedBy { it.face.id.lowercase() }.map { Choice(it.face, it.face.id, it.mono) }
+    fun customFonts(): List<Choice> {
+        preloadCustom()
+        return custom.values.sortedBy { it.face.id.lowercase() }.map { Choice(it.face, it.face.id, it.mono) }
+    }
 
     fun label(face: FontFace): String = when (face) {
         FontFace.SANS -> "Sans"
@@ -111,12 +129,15 @@ object FontCatalog {
             when {
                 family != null && am != null ->
                     runCatching { loadBundled(family, bold, italic, am) }.getOrElse { fallback() }
-                else -> custom[face.id]?.let { c ->
-                    // Single-file families: the framework synthesizes bold/italic.
-                    runCatching {
-                        Resolved(Typeface.create(Typeface.createFromFile(c.file), style(bold, italic)), false, false)
-                    }.getOrElse { fallback() }
-                } ?: fallback()
+                else -> {
+                    preloadCustom()
+                    custom[face.id]?.let { c ->
+                        // Single-file families: the framework synthesizes bold/italic.
+                        runCatching {
+                            Resolved(Typeface.create(Typeface.createFromFile(c.file), style(bold, italic)), false, false)
+                        }.getOrElse { fallback() }
+                    } ?: fallback()
+                }
             }
         }
     }
