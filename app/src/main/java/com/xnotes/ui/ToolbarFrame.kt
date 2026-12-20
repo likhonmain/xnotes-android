@@ -104,6 +104,9 @@ private val FLOAT_MARGIN = 8.dp
 /** What a floating bar covers of the canvas, for overlays that must stay out from under it. */
 internal val LocalToolbarCover = compositionLocalOf { PaddingValues(0.dp) }
 
+/** Extra top clearance reserved for the detached floating Liquid Glass TabBar pill when visible. */
+val LocalTopTabInset = compositionLocalOf { 0.dp }
+
 /**
  * Lays a pane out with its [bar] along the edge it was last put on and [content] in the rest. A
  * floating bar is handed to [content] to lay over its canvas instead, and [onCover] learns how many
@@ -124,6 +127,7 @@ internal fun ColumnScope.ToolbarAround(
     content: @Composable (floatingBar: @Composable BoxScope.() -> Unit) -> Unit,
 ) {
     val look = LocalToolbarLook.current
+    val topTabInset = LocalTopTabInset.current
     val move = remember { ToolbarMove() }
     move.onPlace = onPlace
     // The canvas keeps its view and the panels their state while the bar changes edge around them.
@@ -131,6 +135,7 @@ internal fun ColumnScope.ToolbarAround(
     val body = remember { movableContentOf<@Composable BoxScope.() -> Unit> { floatingBar -> latest(floatingBar) } }
     val depth = barMetrics(look.size).thickness + FLOAT_MARGIN
     val floats = look.floating && !reading
+    val topTabPx = with(LocalDensity.current) { topTabInset.toPx().toDouble() }
     val px = if (floats) with(LocalDensity.current) { depth.toPx().toDouble() } else 0.0
     // A floating strip covers the bottom too, over a bar floating there.
     val stripPx = if (floats && move.strip > 0) move.strip + with(LocalDensity.current) { FLOAT_MARGIN.toPx().toDouble() } else 0.0
@@ -138,7 +143,7 @@ internal fun ColumnScope.ToolbarAround(
     val fade by animateFloatAsState(if (reading) 0f else 1f, tween(BAR_FADE_MS, easing = Ease), label = "barFade")
     val drift by animateFloatAsState(
         targetValue = if (reading) 1f else 0f,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 460f),
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 430f),
         label = "barDrift",
     )
     // The bar stays only to fade, and takes no touch meanwhile.
@@ -154,11 +159,11 @@ internal fun ColumnScope.ToolbarAround(
         }
     }
     // Overlays keep clear of the islands along the top as they do of a floating bar.
-    val readingCover = PaddingValues(top = ISLAND_MARGIN + barMetrics(look.size).thickness)
+    val readingCover = PaddingValues(top = topTabInset + ISLAND_MARGIN + barMetrics(look.size).thickness)
     SideEffect {
         onCover(
             if (position == ToolbarPosition.LEFT) px else 0.0,
-            if (position == ToolbarPosition.TOP) px else 0.0,
+            topTabPx + if (position == ToolbarPosition.TOP) px else 0.0,
             if (position == ToolbarPosition.RIGHT) px else 0.0,
             (if (position == ToolbarPosition.BOTTOM) px else 0.0) + stripPx,
         )
@@ -177,11 +182,15 @@ internal fun ColumnScope.ToolbarAround(
                 }
                 // Left and right are the screen's, as the canvas insets are, whatever the language.
                 val across = Arrangement.Absolute.Left
-                CompositionLocalProvider(LocalToolbarCover provides if (reading) readingCover else PaddingValues(0.dp)) {
+                CompositionLocalProvider(LocalToolbarCover provides if (reading) readingCover else PaddingValues(top = topTabInset)) {
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when (position) {
-                                ToolbarPosition.TOP -> Column(Modifier.fillMaxSize()) { dockedBar(); Box(Modifier.weight(1f).fillMaxWidth()) { body(docked) } }
+                                ToolbarPosition.TOP -> Column(Modifier.fillMaxSize()) {
+                                    if (topTabInset > 0.dp) androidx.compose.foundation.layout.Spacer(Modifier.height(topTabInset))
+                                    dockedBar()
+                                    Box(Modifier.weight(1f).fillMaxWidth()) { body(docked) }
+                                }
                                 ToolbarPosition.BOTTOM -> body(docked)
                                 ToolbarPosition.LEFT -> Row(Modifier.fillMaxSize(), across) { dockedBar(); Box(Modifier.weight(1f).fillMaxHeight()) { body(docked) } }
                                 ToolbarPosition.RIGHT -> Row(Modifier.fillMaxSize(), across) { Box(Modifier.weight(1f).fillMaxHeight()) { body(docked) }; dockedBar() }
@@ -194,15 +203,25 @@ internal fun ColumnScope.ToolbarAround(
                 }
             } else {
                 val cover = when (position) {
-                    ToolbarPosition.TOP -> PaddingValues(top = depth)
-                    ToolbarPosition.BOTTOM -> PaddingValues(bottom = depth)
-                    ToolbarPosition.LEFT -> PaddingValues.Absolute(left = depth)
-                    ToolbarPosition.RIGHT -> PaddingValues.Absolute(right = depth)
+                    ToolbarPosition.TOP -> PaddingValues(top = topTabInset + depth)
+                    ToolbarPosition.BOTTOM -> PaddingValues(top = topTabInset, bottom = depth)
+                    ToolbarPosition.LEFT -> PaddingValues.Absolute(left = depth, top = topTabInset)
+                    ToolbarPosition.RIGHT -> PaddingValues.Absolute(right = depth, top = topTabInset)
                 }
                 CompositionLocalProvider(LocalToolbarCover provides if (reading) readingCover else cover) {
                     Box(Modifier.fillMaxSize()) {
                         body {
-                            if (barUp) Box(Modifier.align(edgeOf(position)).padding(FLOAT_MARGIN).then(leaving)) {
+                            if (barUp) Box(
+                                Modifier
+                                    .align(edgeOf(position))
+                                    .padding(
+                                        top = if (position == ToolbarPosition.TOP) topTabInset + FLOAT_MARGIN else FLOAT_MARGIN,
+                                        bottom = FLOAT_MARGIN,
+                                        start = FLOAT_MARGIN,
+                                        end = FLOAT_MARGIN,
+                                    )
+                                    .then(leaving),
+                            ) {
                                 bar()
                                 if (reading) TouchSink()
                             }
@@ -334,8 +353,8 @@ private fun BoxScope.ToolbarLandingMark(move: ToolbarMove, size: ToolbarSize) {
 /** The lifted Liquid Glass capsule a floating toolbar is drawn as, plus reading islands and floating format bar. */
 @Composable
 internal fun Modifier.barPill(): Modifier {
-    val shape = RoundedCornerShape(24.dp)
-    return liquidGlassSurface(shape = shape, elevation = 14.dp, strong = false)
+    val shape = androidx.compose.foundation.shape.CircleShape
+    return liquidGlassSurface(shape = shape, elevation = 14.dp, strong = false, blurRadius = 18.dp)
 }
 
 /**

@@ -77,8 +77,10 @@ import com.xnotes.platform.ImageDecoder
 import com.xnotes.ui.icons.XnotesIcons
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.xnotes.ui.theme.AppleMotion
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.PI
 import kotlin.math.abs
@@ -427,16 +429,27 @@ internal fun Modifier.toolGlide(glide: ToolGlide, armed: Any?): Modifier {
     // Where the circle sits across the bar, kept from the last tool so a fade out stays put.
     val across = remember { floatArrayOf(0f) }
     if (target != null) across[0] = if (bar.vertical) target.x else target.y
-    val fill = LocalAppleTokens.current.accentSoft
+    val tokens = LocalAppleTokens.current
+    val fill = tokens.accentSoft
+    val rim = tokens.accent.copy(alpha = if (tokens.isDark) 0.48f else 0.30f)
     return onPlaced { glide.row = it }.drawBehind {
         if (motion.visible == 0f) return@drawBehind
         val s = motion.stretch
         val start = motion.start(2 * r)
+        val topLeft = if (bar.vertical) Offset(across[0] - r, start) else Offset(start, across[0] - r)
+        val rectSize = if (bar.vertical) Size(2 * r, 2 * r + s) else Size(2 * r + s, 2 * r)
         drawRoundRect(
             fill.copy(alpha = fill.alpha * motion.visible),
-            topLeft = if (bar.vertical) Offset(across[0] - r, start) else Offset(start, across[0] - r),
-            size = if (bar.vertical) Size(2 * r, 2 * r + s) else Size(2 * r + s, 2 * r),
+            topLeft = topLeft,
+            size = rectSize,
             cornerRadius = CornerRadius(r),
+        )
+        drawRoundRect(
+            rim.copy(alpha = rim.alpha * motion.visible),
+            topLeft = topLeft,
+            size = rectSize,
+            cornerRadius = CornerRadius(r),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
         )
     }
 }
@@ -486,21 +499,24 @@ internal fun ToolbarIcon(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val press by animateFloatAsState(
-        targetValue = if (pressed && !tokens.reduceMotion) 0.88f else if (active && !tokens.reduceMotion) 1.05f else 1f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 540f),
+        targetValue = if (pressed && !tokens.reduceMotion) 0.90f else if (active && !tokens.reduceMotion) 1.05f else 1f,
+        animationSpec = AppleMotion.press(),
         label = "toolPress",
     )
     Tooltip(contentDescription, hint = hint, shortcut = shortcut) {
         Box(
-            Modifier.size(bar.button).clickable(interaction, indication = null, enabled = enabled, role = Role.Button) {
-                runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                onClick()
-            },
+            Modifier
+                .size(bar.button)
+                .clickable(interaction, indication = null, enabled = enabled, role = Role.Button) {
+                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    onClick()
+                },
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier
                     .size(bar.circle)
+                    .stylusHoverGlass(CircleShape, enabled = enabled)
                     .then(
                         if (glide == null || glideKey == null) Modifier
                         else Modifier.onGloballyPositioned { c ->
@@ -542,29 +558,31 @@ internal fun Swatch(
 ) {
     val bar = LocalBar.current
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val surface = if (LocalToolbarLook.current.floating) palette.menuBg else palette.panel
     val swatchRgba = ink ?: Rgba.fromArgb(color.toArgb())
-    val ringColor = SwatchContrast.selectionRingColor(swatchRgba, surface).toComposeColor()
+    val ringColor = tokens.accent
     val discBorder = SwatchContrast.discBorderColor(swatchRgba, surface).toComposeColor()
-    val glowAlpha = SwatchContrast.outerGlowAlpha(surface)
     val centerDot = SwatchContrast.centerIndicatorColor(swatchRgba).toComposeColor()
     val swatchInteraction = remember { MutableInteractionSource() }
     val swatchPressed by swatchInteraction.collectIsPressedAsState()
     val swatchScale by animateFloatAsState(
-        targetValue = if (swatchPressed) 0.86f else if (active) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 540f),
+        targetValue = if (swatchPressed) 0.88f else if (active) 1.08f else 1f,
+        animationSpec = AppleMotion.press(),
         label = "swatchScale",
     )
+    // Glossy 3D spherical gel color orb with radial dome specular highlight + glowing cobalt selection ring (Screen 07)
     Box(
         modifier = Modifier
             .then(if (bar.vertical) Modifier.padding(vertical = 3.dp) else Modifier.padding(horizontal = 3.dp))
             .size(bar.swatch)
             .graphicsLayer { scaleX = swatchScale; scaleY = swatchScale }
+            .stylusHoverGlass(CircleShape)
             .then(if (drag != null && ink != null) Modifier.colorDragSource(drag, ink, bar.vertical) else Modifier)
             .then(
                 if (active) {
                     Modifier
-                        .swatchOuterGlow(ringColor, glowAlpha)
+                        .swatchOuterGlow(ringColor, 0.42f, spread = 4.dp)
                         .border(2.dp, ringColor, CircleShape)
                 } else {
                     Modifier
@@ -572,7 +590,40 @@ internal fun Swatch(
             )
             .padding(3.5.dp)
             .clip(CircleShape)
-            .background(color)
+            .drawBehind {
+                val r = size.minDimension / 2f
+                drawCircle(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(
+                            androidx.compose.ui.graphics.Color(
+                                (color.red + 0.14f).coerceAtMost(1f),
+                                (color.green + 0.14f).coerceAtMost(1f),
+                                (color.blue + 0.14f).coerceAtMost(1f),
+                                color.alpha,
+                            ),
+                            color,
+                            androidx.compose.ui.graphics.Color(
+                                (color.red * 0.78f).coerceIn(0f, 1f),
+                                (color.green * 0.78f).coerceIn(0f, 1f),
+                                (color.blue * 0.78f).coerceIn(0f, 1f),
+                                color.alpha,
+                            ),
+                        ),
+                        center = Offset(center.x - r * 0.28f, center.y - r * 0.28f),
+                        radius = r * 1.38f,
+                    ),
+                    radius = r,
+                )
+                drawCircle(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.56f), androidx.compose.ui.graphics.Color.Transparent),
+                        center = Offset(center.x - r * 0.30f, center.y - r * 0.32f),
+                        radius = r * 0.62f,
+                    ),
+                    radius = r * 0.62f,
+                    center = Offset(center.x - r * 0.20f, center.y - r * 0.22f),
+                )
+            }
             .border(1.dp, discBorder, CircleShape)
             .clickable(interactionSource = swatchInteraction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,

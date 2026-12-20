@@ -1131,6 +1131,29 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         publishOverlay()
     }
 
+    override fun cancelRestylePreview() {
+        val touched = mutableListOf<CanvasItem>()
+        restyleBaseline?.let { baseline ->
+            for ((item, before) in baseline) {
+                before.applyTo(item)
+                touched.add(item)
+            }
+            restyleBaseline = null
+        }
+        shapeExtrasBaseline?.let { baseline ->
+            for ((shape, before) in baseline) {
+                before.applyTo(shape)
+                touched.add(shape)
+            }
+            shapeExtrasBaseline = null
+        }
+        if (touched.isNotEmpty()) {
+            document.itemsChanged(touched)
+            refresh()
+            publishOverlay()
+        }
+    }
+
     override val holdShapeDefaultActive: Boolean get() = holdShapeStyle.enabled
 
     override val holdShapeFollowsPenColor: Boolean get() = holdShapeStyle.followPenColor

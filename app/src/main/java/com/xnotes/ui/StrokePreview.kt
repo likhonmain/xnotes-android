@@ -54,14 +54,16 @@ internal fun StrokePreview(tool: Tool, config: ToolConfig, host: ToolPopupHost, 
     val paper = remember { host.hostPaperColor }
     val zoom = remember { host.hostZoom }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    val shape = MaterialTheme.shapes.small
+    val tokens = com.xnotes.ui.theme.LocalAppleTokens.current
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
     Box(
         modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(60.dp)
             .clip(shape)
-            .background(paper.toComposeColor())
-            .border(1.dp, LocalPalette.current.border.toComposeColor(), shape)
+            .background(paper.toComposeColor().copy(alpha = 0.88f))
+            .border(1.dp, tokens.glassSpecularTop, shape)
+            .border(0.5.dp, tokens.glassOuterRing, shape)
             .onSizeChanged { size = it },
     ) {
         if (size.width > 0 && size.height > 0) {

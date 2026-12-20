@@ -105,10 +105,14 @@ import com.xnotes.ui.theme.AppleSegmentedControl
 import com.xnotes.ui.theme.AppleSquircleGradients
 import com.xnotes.ui.theme.AppleSwitch
 import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.LiquidGlassColorOrb
+import com.xnotes.ui.theme.LiquidGlassPill
+import com.xnotes.ui.theme.LiquidGlassSlider
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.nested
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.delay
 
@@ -245,7 +249,7 @@ fun PreferencesPane(
                 letterSpacing = (-0.5).sp,
             )
             Spacer(Modifier.weight(1f))
-            AppleTintedButton(
+            LiquidGlassPill(
                 text = stringResource(R.string.reset_to_defaults),
                 onClick = { update(Preferences()) },
             )
@@ -471,7 +475,7 @@ fun PreferencesPane(
                 AppleInsetDivider(indented = false)
                 InsetBlock {
                     FieldLabel(stringResource(R.string.pref_side_margin_px, prefs.sideMargin.toInt()))
-                    Slider(
+                    LiquidGlassSlider(
                         value = prefs.sideMargin.toFloat(),
                         onValueChange = { update(prefs.copy(sideMargin = it.toDouble())) },
                         valueRange = 0f..64f,
@@ -655,7 +659,7 @@ fun PreferencesPane(
                         if (cacheStop == 0) stringResource(R.string.pref_cache_memory_auto, (editor.automaticCacheBudget() shr 20).toInt())
                         else stringResource(R.string.pref_cache_memory_mb, cacheMin + (cacheStop - 1) * cacheStep),
                     )
-                    Slider(
+                    LiquidGlassSlider(
                         value = cacheStop.toFloat(),
                         onValueChange = {
                             val stop = Math.round(it)
@@ -663,7 +667,6 @@ fun PreferencesPane(
                         },
                         valueRange = 0f..cacheStops.toFloat(),
                         steps = (cacheStops - 1).coerceAtLeast(0),
-                        colors = NoTicks,
                         modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth(),
                     )
                     Text(
@@ -800,7 +803,7 @@ fun PreferencesPane(
                 AppleInsetDivider(indented = false)
                 InsetBlock {
                     FieldLabel(stringResource(R.string.pref_toolbar_colours_n, editor.toolbarColorCount))
-                    Slider(
+                    LiquidGlassSlider(
                         value = editor.toolbarColorCount.toFloat(),
                         onValueChange = { editor.applyToolbarColorCount(Math.round(it)) },
                         valueRange = 1f..InkPalette.MAX_SWATCHES.toFloat(),
@@ -1030,32 +1033,33 @@ private fun CustomMaterialControls(prefs: Preferences, update: (Preferences) -> 
     Text(stringResource(description), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
     val percent = Math.round(prefs.materialContrast * 100).toInt()
     FieldLabel(stringResource(R.string.material_contrast, if (percent > 0) "+$percent%" else "$percent%"))
-    Slider(
+    LiquidGlassSlider(
         value = prefs.materialContrast.toFloat(),
         onValueChange = { update(prefs.copy(materialContrast = Math.round(it * 10) / 10.0)) },
         valueRange = -1f..1f,
         steps = 19,
-        modifier = Modifier.width(280.dp),
+        modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth(),
     )
 }
 
 @Composable
 private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     val tokens = LocalAppleTokens.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = CircleShape
     Box(
         Modifier
             .clip(shape)
-            .background(if (selected) tokens.accentSoft else tokens.cardRaised)
-            .border(if (selected) 1.2.dp else 0.75.dp, if (selected) tokens.accent else tokens.separator, shape)
+            .background(if (selected) tokens.accentSoft else tokens.glassInnerTile)
+            .border(if (selected) 1.2.dp else 0.85.dp, if (selected) tokens.accent.copy(alpha = 0.72f) else tokens.glassInnerRim, shape)
             .semantics { this.selected = selected }
+            .stylusHoverGlass(shape)
             .applePressClickable(haptic = true, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
         Text(
             label,
             color = if (selected) tokens.accentText else tokens.textPrimary,
-            fontSize = 13.5.sp,
+            fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
@@ -1065,43 +1069,17 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 internal fun ColorDot(color: Color, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val swatchRgba = Rgba.fromArgb(color.toArgb())
-    val label = Rgba.toHex(swatchRgba)
-    // [FORK:ui] Contrast-adaptive disc hairline, selection ring, outer halo, and active dot
-    val surface = Rgba.fromArgb(panelColors().card.toArgb())
-    val discBorder = SwatchContrast.discBorderColor(swatchRgba, surface).toComposeColor()
-    val ringColor = SwatchContrast.selectionRingColor(palette.accent, surface).toComposeColor()
-    val glowAlpha = SwatchContrast.outerGlowAlpha(surface)
-    val centerDot = SwatchContrast.centerIndicatorColor(swatchRgba).toComposeColor()
-    Box(
-        Modifier
-            .size(30.dp)
-            .alpha(if (enabled) 1f else 0.4f)
-            .semantics {
-                this.selected = selected
-                contentDescription = label
-            }
-            .then(
-                if (selected) {
-                    Modifier
-                        .swatchOuterGlow(ringColor, glowAlpha, spread = 4.dp)
-                        .border(2.dp, ringColor, CircleShape)
-                } else {
-                    Modifier
-                },
-            )
-            .padding(4.dp)
-            .clip(CircleShape)
-            .background(color)
-            .border(1.dp, discBorder, CircleShape)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            Box(Modifier.size(4.5.dp).clip(CircleShape).background(centerDot))
-        }
-    }
+    LiquidGlassColorOrb(
+        color = color,
+        selected = selected,
+        onClick = onClick,
+        size = 34.dp,
+        enabled = enabled,
+        ringColor = tokens.accent,
+        label = Rgba.toHex(swatchRgba),
+    )
 }
 
 /** A spectrum wheel signals that this dot opens the full picker. */

@@ -70,11 +70,14 @@ import com.xnotes.settings.GroupBy
 import com.xnotes.settings.ThumbShape
 import com.xnotes.settings.TileSize
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AppleMotion
+import com.xnotes.ui.theme.LiquidGlassSlider
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.Palette
 import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.liquidGlassSurface
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
@@ -131,19 +134,19 @@ private fun ChipBody(
     val tokens = LocalAppleTokens.current
     val fg = if (on) tokens.accentText else tokens.textPrimary
     val iconTint = if (on) tokens.accentText else tokens.textSecondary
-    val shape = RoundedCornerShape(12.dp)
+    val shape = CircleShape
     Row(
         modifier
-            .height(34.dp)
-            .clip(shape)
-            .background(if (on) tokens.accentSoft else tokens.cardBg)
-            .border(if (on) 1.dp else 0.7.dp, if (on) tokens.accent.copy(alpha = 0.55f) else tokens.separator, shape)
+            .height(36.dp)
+            .liquidGlassSurface(shape = shape, elevation = 6.dp, strong = false, blurRadius = 14.dp)
+            .then(if (on) Modifier.background(tokens.accentSoft).border(1.dp, tokens.accent.copy(alpha = 0.45f), shape) else Modifier)
+            .stylusHoverGlass(shape)
             .applePressClickable(onClick = onClick)
-            .padding(start = if (icon != null) 9.dp else 13.dp, end = if (trailing != null || !labelled) 9.dp else 13.dp),
+            .padding(start = if (icon != null) 11.dp else 14.dp, end = if (trailing != null || !labelled) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        if (icon != null) Icon(icon, if (labelled) null else label, tint = iconTint, modifier = Modifier.size(16.dp))
+        if (icon != null) Icon(icon, if (labelled) null else label, tint = iconTint, modifier = Modifier.size(15.dp))
         if (labelled) Text(label, color = fg, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
         if (trailing != null) Icon(trailing, null, tint = iconTint, modifier = Modifier.size(14.dp))
     }
@@ -208,21 +211,19 @@ internal fun Modifier.liftPadding(lift: () -> Float, pad: Dp): Modifier = layout
 @Composable
 internal fun LayoutSwitcher(layouts: List<ExplorerLayout>, current: ExplorerLayout, lift: () -> Float = { 0f }, onPick: (ExplorerLayout) -> Unit) {
     val tokens = LocalAppleTokens.current
-    val shape = RoundedCornerShape(13.dp)
+    val shape = CircleShape
     val itemW = 40.dp
     val pad = 3.dp
     val selectedIdx = layouts.indexOf(current).coerceAtLeast(0)
     val thumbX by animateDpAsState(
         targetValue = itemW * selectedIdx,
-        animationSpec = if (tokens.reduceMotion) tween(90) else spring(dampingRatio = 0.78f, stiffness = 460f),
+        animationSpec = if (tokens.reduceMotion) tween(90) else AppleMotion.pillMorph(),
         label = "LayoutSwitcherThumb",
     )
     Box(
         Modifier
-            .height(40.dp)
-            .floatingBacking(lift, shape, tokens.glassStrongTop, tokens.glassSpecularTop)
-            .clip(shape)
-            .background(tokens.segTrack)
+            .height(38.dp)
+            .liquidGlassSurface(shape = shape, elevation = 8.dp, strong = false, blurRadius = 14.dp)
             .padding(pad),
     ) {
         Box(
@@ -230,9 +231,10 @@ internal fun LayoutSwitcher(layouts: List<ExplorerLayout>, current: ExplorerLayo
                 .offset(x = thumbX)
                 .width(itemW)
                 .fillMaxHeight()
-                .shadow(2.dp, RoundedCornerShape(10.dp), ambientColor = Color(0x1E000000), spotColor = Color(0x22000000))
-                .clip(RoundedCornerShape(10.dp))
-                .background(tokens.segThumb),
+                .shadow(3.dp, CircleShape, ambientColor = Color(0x180F172A), spotColor = Color(0x220F172A))
+                .clip(CircleShape)
+                .background(tokens.segThumb)
+                .border(0.8.dp, tokens.glassSpecularTop, CircleShape),
         )
         Row {
             layouts.forEach { l ->
@@ -242,11 +244,12 @@ internal fun LayoutSwitcher(layouts: List<ExplorerLayout>, current: ExplorerLayo
                         Modifier
                             .width(itemW)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(CircleShape)
+                            .stylusHoverGlass(CircleShape)
                             .applePressClickable(pressedScale = 0.92f, haptic = true) { onPick(l) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(layoutIcon(l), stringResource(l.labelRes), tint = if (on) tokens.accentText else tokens.textSecondary, modifier = Modifier.size(19.dp))
+                        Icon(layoutIcon(l), stringResource(l.labelRes), tint = if (on) tokens.accentText else tokens.textSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -441,7 +444,7 @@ internal fun ViewOptionsMenu(
                 add {
                     MenuRow(stringResource(R.string.opt_tile_size)) {
                         val sizes = TileSize.entries
-                        Slider(
+                        LiquidGlassSlider(
                             value = view.tileSize.ordinal.toFloat(),
                             onValueChange = { v ->
                                 val size = sizes[v.roundToInt().coerceIn(0, sizes.lastIndex)]
@@ -449,8 +452,7 @@ internal fun ViewOptionsMenu(
                             },
                             valueRange = 0f..sizes.lastIndex.toFloat(),
                             steps = sizes.size - 2,
-                            colors = NoTicks,
-                            modifier = Modifier.width(PICKER_WIDTH).height(32.dp),
+                            modifier = Modifier.width(PICKER_WIDTH),
                         )
                     }
                 }

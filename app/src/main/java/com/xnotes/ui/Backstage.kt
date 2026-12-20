@@ -18,15 +18,23 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
 import com.xnotes.platform.AppIcons
+import com.xnotes.ui.theme.AppleMotion
 import com.xnotes.ui.theme.AppleSquircleBadge
 import com.xnotes.ui.theme.AppleSquircleGradients
 import com.xnotes.ui.theme.FrostedModalSheet
+import com.xnotes.ui.theme.LiquidGlassCircleButton
+import com.xnotes.ui.theme.LiquidGlassCobaltPill
 import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.LocalLiquidGlassBackdrop
 import com.xnotes.ui.theme.PastelBentoTile
 import com.xnotes.ui.theme.PastelBentoTone
+import com.xnotes.ui.theme.appleAmbientBackground
 import com.xnotes.ui.theme.appleDirectionalTransition
 import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassBackdropSource
 import com.xnotes.ui.theme.liquidGlassSurface
+import com.xnotes.ui.theme.rememberLiquidGlassBackdropState
+import com.xnotes.ui.theme.stylusHoverGlass
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -76,10 +84,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -106,6 +116,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -267,7 +278,7 @@ private val PANE_GUTTER = 16.dp
 private val DRAWER_WIDTH = 296.dp
 
 /** The sidebar's sheet floats this far off the screen's edges, as the floating toolbar does. */
-private val SHEET_MARGIN = 8.dp
+private val SHEET_MARGIN = 12.dp
 
 /** Sidebar rows sit this far inside the sheet, their corners curving about the sheet's. */
 private val ROW_INSET = 8.dp
@@ -375,51 +386,64 @@ private fun BackstageContent(
         }
     }
 
+    val backstageBackdrop = rememberLiquidGlassBackdropState()
+    CompositionLocalProvider(LocalLiquidGlassBackdrop provides backstageBackdrop) {
     if (compact) {
-        Box(Modifier.fillMaxSize().background(palette.bg.toComposeColor())) {
-            BackstageMain(
-                Modifier.fillMaxSize(), editor, view, compact, drawerOpen, { animateClose = true; drawerOpen = true }, { selectView(BackstageView.HOME) },
-                calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
-            )
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .appleAmbientBackground()
+                    .liquidGlassBackdropSource(backstageBackdrop),
+            ) {
+                BackstageMain(
+                    Modifier.fillMaxSize(), editor, view, compact, drawerOpen, { animateClose = true; drawerOpen = true }, { selectView(BackstageView.HOME) },
+                    calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
+                )
+            }
             AnimatedVisibility(
                 visible = drawerOpen,
                 enter = fadeIn(animationSpec = tween(SIDEBAR_ANIM_MS)),
                 exit = if (animateClose) fadeOut(animationSpec = tween(SIDEBAR_ANIM_MS)) else ExitTransition.None,
                 modifier = Modifier.fillMaxSize(),
             ) {
-                Box(Modifier.fillMaxSize().background(palette.materialColors.scrim.withAlpha(82).toComposeColor()).clickable { dismissDrawer() })
+                Box(Modifier.fillMaxSize().background(palette.materialColors.scrim.withAlpha(76).toComposeColor()).clickable { dismissDrawer() })
             }
             AnimatedVisibility(
                 visible = drawerOpen,
-                enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f), initialOffsetX = { -it }),
+                enter = slideInHorizontally(animationSpec = AppleMotion.fluid(), initialOffsetX = { -it }),
                 exit = if (animateClose) slideOutHorizontally(animationSpec = tween(SIDEBAR_ANIM_MS), targetOffsetX = { -it }) else ExitTransition.None,
             ) {
-                // Flush with the screen's edge, glossy Liquid Glass drawer rounded on its open side.
                 val shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
                 BackstageSidebar(
-                    Modifier.width(DRAWER_WIDTH).liquidGlassSurface(shape = shape, elevation = 20.dp, strong = true).padding(vertical = SHEET_MARGIN),
+                    Modifier.width(DRAWER_WIDTH).liquidGlassSurface(shape = shape, elevation = 20.dp, strong = true, blurRadius = 22.dp).padding(vertical = SHEET_MARGIN),
                     nav, dismissDrawer,
                 )
             }
         }
     } else {
-        // Expanding pushes the explorer along with the panel; collapsing hands it the room at once and the panel
-        // folds away over it, as the old sidebar did, since resizing the grid on every frame is what a fold costs.
-        // The width is read only in layout, so neither direction recomposes anything.
-        val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, spring(dampingRatio = 0.86f, stiffness = 450f), label = "sidebarWidth")
-        Box(Modifier.fillMaxSize().background(palette.bg.toComposeColor())) {
-            // A navigation surface is always on screen here, so the panes never need their own menu button.
-            BackstageMain(
-                Modifier.fillMaxSize().layout { measurable, constraints ->
-                    val inset = (if (railed) RAIL_WIDTH else width.value).roundToPx().coerceIn(0, constraints.maxWidth)
-                    val w = constraints.maxWidth - inset
-                    val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
-                    layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
-                },
-                editor, view, compact, true, { setRailed(false) }, { selectView(BackstageView.HOME) },
-                calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
-            )
-            // Both stay composed so a fold never pays to build one; only the current one is measured and placed.
+        val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, AppleMotion.fluid(), label = "sidebarWidth")
+        Box(Modifier.fillMaxSize()) {
+            // Layer 1 + airy pearl atmospheric mesh recorded once into GPU GraphicsLayer so the
+            // floating Liquid Glass sidebar, header pills, + Create pill, and popovers refract live content.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .appleAmbientBackground()
+                    .liquidGlassBackdropSource(backstageBackdrop),
+            ) {
+                BackstageMain(
+                    Modifier.fillMaxSize().layout { measurable, constraints ->
+                        val inset = (if (railed) RAIL_WIDTH else width.value).roundToPx().coerceIn(0, constraints.maxWidth)
+                        val w = constraints.maxWidth - inset
+                        val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                        layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
+                    },
+                    editor, view, compact, true, { setRailed(false) }, { selectView(BackstageView.HOME) },
+                    calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
+                )
+            }
+            // Floating Liquid Glass Sidebar / Rail (Screen 01 & 02)
             Layout(
                 content = {
                     BackstageRail(Modifier.width(RAIL_WIDTH - SHEET_MARGIN), nav) { setRailed(false) }
@@ -433,12 +457,13 @@ private fun BackstageContent(
                         layout(w, placeable.height) { placeable.place(0, 0) }
                     }
                     .padding(start = SHEET_MARGIN, top = SHEET_MARGIN, bottom = SHEET_MARGIN)
-                    .floatingBar(),
+                    .liquidGlassSurface(shape = RoundedCornerShape(28.dp), elevation = 16.dp, strong = false, blurRadius = 20.dp),
             ) { measurables, constraints ->
                 val shown = measurables[if (railed) 0 else 1].measure(Constraints(maxHeight = constraints.maxHeight, minHeight = constraints.maxHeight))
                 layout(constraints.maxWidth, constraints.maxHeight) { shown.place(0, 0) }
             }
         }
+    }
     }
 }
 
@@ -480,73 +505,169 @@ private class SidebarNav(
     val onOpenSyncSettings: () -> Unit = {},
 )
 
-/** The full sidebar, drawn on the surface its caller gives it: a floating sheet on wide screens, a slide-over drawer on phones. */
+/** The full sidebar, drawn on the surface its caller gives it, with a spring-morphing Liquid Glass active pill. */
 @Composable
 private fun BackstageSidebar(modifier: Modifier, nav: SidebarNav, onCollapse: () -> Unit) {
-    val palette = LocalPalette.current
     val tokens = LocalAppleTokens.current
     val ctx = LocalContext.current
+    val density = LocalDensity.current
     val appIcon = remember(ctx) { AppIcons.current(ctx) }
-    Column(modifier.fillMaxHeight().padding(vertical = 8.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AppIconImage(appIcon, 28.dp, stringResource(R.string.app_name))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = stringResource(R.string.app_name),
-                color = tokens.textPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-                letterSpacing = (-0.3).sp,
+
+    val activeKey: String? = when {
+        nav.homeSelected -> "home"
+        nav.recent == true -> "recent"
+        nav.activeColor != null -> "color:${nav.activeColor}"
+        nav.activePin >= 0 -> "pin:${nav.activePin}"
+        nav.view == BackstageView.SYNC -> "sync"
+        nav.view == BackstageView.TRASH -> "trash"
+        nav.view == BackstageView.PREFERENCES -> "preferences"
+        nav.view == BackstageView.ABOUT -> "about"
+        else -> null
+    }
+    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val rowMetrics = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+    val pillY = remember { Animatable(0f) }
+    val pillH = remember { Animatable(0f) }
+    var pillInitialized by remember { mutableStateOf(false) }
+    val activeMetrics = activeKey?.let { rowMetrics[it] }
+
+    LaunchedEffect(activeKey, activeMetrics) {
+        val m = activeMetrics ?: return@LaunchedEffect
+        if (!pillInitialized || tokens.reduceMotion) {
+            pillY.snapTo(m.first)
+            pillH.snapTo(m.second)
+            pillInitialized = true
+        } else {
+            launch { pillY.animateTo(m.first, AppleMotion.pillMorph()) }
+            launch { pillH.animateTo(m.second, AppleMotion.pillMorph()) }
+        }
+    }
+
+    fun Modifier.trackNav(key: String): Modifier = onGloballyPositioned { c ->
+        val root = containerCoords?.takeIf { it.isAttached } ?: return@onGloballyPositioned
+        if (!c.isAttached) return@onGloballyPositioned
+        val y = root.localPositionOf(c, Offset.Zero).y
+        val h = c.size.height.toFloat()
+        val prev = rowMetrics[key]
+        if (prev == null || kotlin.math.abs(prev.first - y) > 0.5f || kotlin.math.abs(prev.second - h) > 0.5f) {
+            rowMetrics[key] = y to h
+        }
+    }
+
+    val pillDrawn = pillInitialized && activeKey != null && pillH.value > 1f
+
+    Box(
+        modifier
+            .fillMaxHeight()
+            .onGloballyPositioned { containerCoords = it },
+    ) {
+        // Spring-gliding Liquid Glass highlight pill behind the active sidebar destination (Screen 01 & 02)
+        if (pillDrawn) {
+            val pillShape = RoundedCornerShape(14.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ROW_INSET)
+                    .offset { IntOffset(0, pillY.value.roundToInt()) }
+                    .height(with(density) { pillH.value.toDp() })
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = pillShape,
+                        ambientColor = tokens.accent.copy(alpha = 0.14f),
+                        spotColor = tokens.accent.copy(alpha = 0.18f),
+                    )
+                    .clip(pillShape)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            if (tokens.isDark) {
+                                listOf(Color(0x364D9BFF), Color(0x240A84FF))
+                            } else {
+                                listOf(Color(0xDCFFFFFF), Color(0xBAE8F2FF))
+                            },
+                        ),
+                    )
+                    .border(1.dp, tokens.glassSpecularTop, pillShape)
+                    .border(0.6.dp, tokens.accent.copy(alpha = if (tokens.isDark) 0.42f else 0.24f), pillShape),
             )
-            Spacer(Modifier.weight(1f))
-            Tooltip(stringResource(R.string.collapse_sidebar)) {
-                IconButton(onClick = onCollapse) {
-                    Icon(XnotesIcons.prev, stringResource(R.string.collapse_sidebar), tint = tokens.textSecondary, modifier = Modifier.size(20.dp))
-                }
-            }
         }
-        Spacer(Modifier.height(4.dp))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Command(XnotesIcons.home, stringResource(R.string.home), selected = nav.homeSelected) { nav.onHome() }
-            nav.recent?.let { on -> Command(XnotesIcons.clock, stringResource(R.string.recent), selected = on) { nav.onRecent() } }
-            if (nav.colors.isNotEmpty()) {
-                SidebarLabel(stringResource(R.string.toolbar_colours))
-                nav.colors.forEach { (color, name) ->
-                    key(color) {
-                        ColorCommand(
-                            color, name, selected = color == nav.activeColor,
-                            onClick = { nav.onOpenColor(color) }, onRename = { nav.onRenameColor(color) }, onForget = { nav.onForgetColor(color) },
-                        )
+
+        Column(Modifier.fillMaxSize().padding(vertical = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Keep BrokenNote icon and placement in its exact original top-left position (Screen 5 rule).
+                AppIconImage(appIcon, 30.dp, stringResource(R.string.app_name))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.app_name),
+                    color = tokens.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    letterSpacing = (-0.35).sp,
+                )
+                Spacer(Modifier.weight(1f))
+                Tooltip(stringResource(R.string.collapse_sidebar)) {
+                    IconButton(onClick = onCollapse) {
+                        Icon(XnotesIcons.prev, stringResource(R.string.collapse_sidebar), tint = tokens.textSecondary, modifier = Modifier.size(19.dp))
                     }
                 }
             }
-            if (nav.pins.isNotEmpty()) {
-                SidebarLabel(stringResource(R.string.pinned))
-                nav.pins.forEachIndexed { i, pin ->
-                    key(pin.uri) {
-                        PinnedCommand(pin.name, selected = i == nav.activePin, onClick = { nav.onOpenPin(pin) }, onUnpin = { nav.onUnpin(pin) })
+            Spacer(Modifier.height(6.dp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Command(XnotesIcons.home, stringResource(R.string.home), selected = nav.homeSelected, useMorphPill = pillDrawn, modifier = Modifier.trackNav("home")) { nav.onHome() }
+                nav.recent?.let { on ->
+                    Command(XnotesIcons.clock, stringResource(R.string.recent), selected = on, useMorphPill = pillDrawn, modifier = Modifier.trackNav("recent")) { nav.onRecent() }
+                }
+                if (nav.colors.isNotEmpty()) {
+                    SidebarLabel(stringResource(R.string.toolbar_colours))
+                    nav.colors.forEach { (color, name) ->
+                        key(color) {
+                            ColorCommand(
+                                color, name, selected = color == nav.activeColor, useMorphPill = pillDrawn,
+                                modifier = Modifier.trackNav("color:$color"),
+                                onClick = { nav.onOpenColor(color) }, onRename = { nav.onRenameColor(color) }, onForget = { nav.onForgetColor(color) },
+                            )
+                        }
+                    }
+                }
+                if (nav.pins.isNotEmpty()) {
+                    SidebarLabel(stringResource(R.string.pinned))
+                    nav.pins.forEachIndexed { i, pin ->
+                        key(pin.uri) {
+                            PinnedCommand(
+                                pin.name, selected = i == nav.activePin, useMorphPill = pillDrawn,
+                                modifier = Modifier.trackNav("pin:$i"),
+                                onClick = { nav.onOpenPin(pin) }, onUnpin = { nav.onUnpin(pin) },
+                            )
+                        }
                     }
                 }
             }
-        }
-        // [FORK:sync] Compact cloud sync status, 1-tap Sync Now & dedicated Cloud Sync section entry
-        com.xnotes.custom.sync.ui.SyncStatusRow(
-            selected = nav.view == BackstageView.SYNC,
-            onOpenSyncSettings = nav.onOpenSyncSettings,
-        )
-        RailDivider()
-        // [FORK:multiwindow] Open another independent XNotes MD window
-        Command(XnotesIcons.split, stringResource(R.string.new_window), selected = false) { nav.onNewWindow() }
-        if (nav.trashCount >= 0) {
-            Command(XnotesIcons.trash, stringResource(R.string.trash), selected = nav.view == BackstageView.TRASH, count = nav.trashCount.takeIf { it > 0 }?.toString()) {
-                nav.onSelectView(BackstageView.TRASH)
+            Box(Modifier.trackNav("sync")) {
+                com.xnotes.custom.sync.ui.SyncStatusRow(
+                    selected = nav.view == BackstageView.SYNC,
+                    useMorphPill = pillDrawn,
+                    onOpenSyncSettings = nav.onOpenSyncSettings,
+                )
             }
+            RailDivider()
+            Command(XnotesIcons.split, stringResource(R.string.new_window), selected = false, useMorphPill = pillDrawn) { nav.onNewWindow() }
+            if (nav.trashCount >= 0) {
+                Command(
+                    XnotesIcons.trash,
+                    stringResource(R.string.trash),
+                    selected = nav.view == BackstageView.TRASH,
+                    count = nav.trashCount.takeIf { it > 0 }?.toString(),
+                    useMorphPill = pillDrawn,
+                    modifier = Modifier.trackNav("trash"),
+                ) {
+                    nav.onSelectView(BackstageView.TRASH)
+                }
+            }
+            Command(XnotesIcons.sliders, stringResource(R.string.preferences), selected = nav.view == BackstageView.PREFERENCES, useMorphPill = pillDrawn, modifier = Modifier.trackNav("preferences")) { nav.onSelectView(BackstageView.PREFERENCES) }
+            Command(XnotesIcons.info, stringResource(R.string.about), selected = nav.view == BackstageView.ABOUT, useMorphPill = pillDrawn, modifier = Modifier.trackNav("about")) { nav.onSelectView(BackstageView.ABOUT) }
         }
-        Command(XnotesIcons.sliders, stringResource(R.string.preferences), selected = nav.view == BackstageView.PREFERENCES) { nav.onSelectView(BackstageView.PREFERENCES) }
-        Command(XnotesIcons.info, stringResource(R.string.about), selected = nav.view == BackstageView.ABOUT) { nav.onSelectView(BackstageView.ABOUT) }
     }
 }
 
@@ -716,27 +837,36 @@ private fun SyncBackstagePane(
 
 // --- left rail ---
 
-/** A sidebar row's pill, inset in the sheet on the usual 48dp pitch and filled when [selected]; the caller adds its click and content padding. */
+/** A sidebar row's pill, inset in the sheet; skips static fill when the gliding glass morph pill is drawn behind it. */
 @Composable
-private fun Modifier.sidebarRow(selected: Boolean): Modifier {
+private fun Modifier.sidebarRow(selected: Boolean, useMorphPill: Boolean = false): Modifier {
     val tokens = LocalAppleTokens.current
     val shape = RoundedCornerShape(14.dp)
     return fillMaxWidth()
         .padding(horizontal = ROW_INSET, vertical = 2.dp)
         .height(44.dp)
         .clip(shape)
-        .then(if (selected) Modifier.background(tokens.accentSoft) else Modifier)
+        .then(if (selected && !useMorphPill) Modifier.background(tokens.accentSoft) else Modifier)
+        .stylusHoverGlass(shape)
 }
 
 /** Content padding inside a sidebar row's pill, wider on the text side (see the menus' rows). */
 private val SIDEBAR_ROW_PADDING = PaddingValues(start = 12.dp, end = 16.dp)
 
 @Composable
-private fun Command(icon: ImageVector, label: String, selected: Boolean = false, count: String? = null, onClick: () -> Unit) {
+private fun Command(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean = false,
+    count: String? = null,
+    useMorphPill: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val tokens = LocalAppleTokens.current
     Row(
-        Modifier
-            .sidebarRow(selected)
+        modifier
+            .sidebarRow(selected, useMorphPill)
             .applePressClickable(pressedScale = 0.97f, haptic = true, onClick = onClick)
             .padding(SIDEBAR_ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
@@ -814,13 +944,22 @@ private fun SidebarLabel(text: String) {
 /** A named colour in the sidebar: shows everything carrying it; long-press to rename or forget the name. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColorCommand(color: Rgba, name: String, selected: Boolean, onClick: () -> Unit, onRename: () -> Unit, onForget: () -> Unit) {
+private fun ColorCommand(
+    color: Rgba,
+    name: String,
+    selected: Boolean,
+    useMorphPill: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onForget: () -> Unit,
+) {
     val palette = LocalPalette.current
     var menuOpen by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier) {
         Row(
             Modifier
-                .sidebarRow(selected)
+                .sidebarRow(selected, useMorphPill)
                 .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
                 .padding(SIDEBAR_ROW_PADDING),
             verticalAlignment = Alignment.CenterVertically,
@@ -866,13 +1005,20 @@ internal fun ColorNameDialog(editor: Editor, color: Rgba, onDone: () -> Unit) {
 /** A pinned folder in the sidebar; long-press offers to unpin it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PinnedCommand(label: String, selected: Boolean, onClick: () -> Unit, onUnpin: () -> Unit) {
+private fun PinnedCommand(
+    label: String,
+    selected: Boolean,
+    useMorphPill: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onUnpin: () -> Unit,
+) {
     val palette = LocalPalette.current
     var menuOpen by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier) {
         Row(
             Modifier
-                .sidebarRow(selected)
+                .sidebarRow(selected, useMorphPill)
                 .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
                 .padding(SIDEBAR_ROW_PADDING),
             verticalAlignment = Alignment.CenterVertically,
@@ -992,7 +1138,7 @@ private fun HomePane(
     }
 }
 
-/** The explorer's quick-create button opening a Frosted Pastel Bento Create sheet; stretches into Export PDF during selection. */
+/** The explorer's floating translucent Cobalt Liquid Glass `+ Create` capsule pill (Screens 01 & 02). */
 @Composable
 private fun CreateButton(
     exporting: Boolean,
@@ -1001,42 +1147,17 @@ private fun CreateButton(
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = LocalAppleTokens.current
     var sheetOpen by remember { mutableStateOf(false) }
     val createLabel = stringResource(R.string.create_new)
     val exportLabel = stringResource(R.string.export_pdf_action)
     Box(modifier) {
         Tooltip(if (exporting) exportLabel else createLabel) {
-            Row(
-                modifier = Modifier
-                    .height(54.dp)
-                    .shadow(14.dp, CircleShape, ambientColor = tokens.accentFill.copy(alpha = 0.28f), spotColor = tokens.accentFill.copy(alpha = 0.36f))
-                    .clip(CircleShape)
-                    .background(tokens.accentFill)
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                    .applePressClickable(haptic = true, role = Role.Button) {
-                        if (exporting) onExport() else sheetOpen = true
-                    }
-                    .padding(horizontal = if (exporting) 20.dp else 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Crossfade(exporting, label = "createButtonIcon") { e ->
-                    Icon(
-                        if (e) XnotesIcons.pdfFile else XnotesIcons.plus,
-                        if (e) exportLabel else createLabel,
-                        tint = tokens.accentFillInk,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Text(
-                    text = if (exporting) exportLabel else stringResource(R.string.create),
-                    color = tokens.accentFillInk,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
+            LiquidGlassCobaltPill(
+                text = if (exporting) exportLabel else stringResource(R.string.create),
+                icon = if (exporting) XnotesIcons.pdfFile else XnotesIcons.plus,
+                height = 54.dp,
+                onClick = { if (exporting) onExport() else sheetOpen = true },
+            )
         }
     }
 
@@ -1731,10 +1852,15 @@ private fun ExplorerSection(
     val pinchable = layout == ExplorerLayout.GRID || layout == ExplorerLayout.GALLERY || layout == ExplorerLayout.TIMELINE
     val filesNow = rememberUpdatedState(arranged.orEmpty())
     val pinnedNow = rememberUpdatedState(pinned)
+    val explorerBackdrop = rememberLiquidGlassBackdropState()
     Box(Modifier.fillMaxSize()) {
         Box(
-            // The keyboard slides over the files; ending the body at its edge lets the last ones scroll clear of it.
-            Modifier.fillMaxSize().imePadding()
+            // Record the scrolled file list into its own GPU GraphicsLayer so the floating header
+            // buttons, SelectionBar, and + Create pill visibly refract scrolled thumbnails at 120fps.
+            Modifier
+                .fillMaxSize()
+                .liquidGlassBackdropSource(explorerBackdrop)
+                .imePadding()
                 .onPlaced { boxCoords = it }
                 // Pinching the tiles steps their size, a step each time the fingers spread or close far enough.
                 .then(if (!pinchable) Modifier else Modifier.pointerInput(layout) {
@@ -1860,6 +1986,18 @@ private fun ExplorerSection(
                 )
             })
             val gridTop: (LazyGridScope.() -> Unit)? = shelfBlock?.let { c -> { item(key = "shelves", span = { GridItemSpan(maxLineSpan) }, contentType = "shelves") { c() } } }
+            // Smooth horizontal Apple parallax slide/fade navigation when drilling into or back out of folders (Screen 02)
+            val folderNavKey = stack.size to (stack.lastOrNull()?.first ?: "")
+            AnimatedContent(
+                targetState = folderNavKey,
+                transitionSpec = {
+                    appleDirectionalTransition(
+                        forward = targetState.first >= initialState.first,
+                        reduceMotion = appleTokens.reduceMotion,
+                    )
+                },
+                label = "FolderNavigationSlide",
+            ) { _ ->
             when {
                 empty != null && !shelves -> Column(Modifier.fillMaxSize()) {
                     Spacer(Modifier.height(EXPLORER_HEADER))
@@ -1907,6 +2045,7 @@ private fun ExplorerSection(
                     )
                 }
             }
+            }
             // Floating stack of the dragged notes, the primary card centred on the finger and lifted.
             val pos = dragPos
             val bc = boxCoords
@@ -1919,7 +2058,8 @@ private fun ExplorerSection(
                 DragPreview(editor, dragItems, sz, Modifier.offset { IntOffset(dx.roundToInt(), dy.roundToInt()) })
             }
         }
-        // The header floats over the files; its controls take on their own backing once files slide under them.
+        // The header & + Create pill float over the recorded file list so scrolled thumbnails refract behind them.
+        CompositionLocalProvider(LocalLiquidGlassBackdrop provides explorerBackdrop) {
         Column(Modifier.fillMaxWidth()) {
             // Header: where we are, then search, the layout switcher, View options and ⋮.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -1962,15 +2102,33 @@ private fun ExplorerSection(
                                 Text(stringResource(R.string.in_every_folder), color = palette.textDim.toComposeColor(), fontSize = 14.sp, maxLines = 1)
                                 ExplorerIcon(XnotesIcons.close, stringResource(R.string.clear_colour_filter), palette.textDim.toComposeColor()) { colorFilter = null; selection.clear() }
                             } else Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    XnotesIcons.home, stringResource(R.string.top_folder),
-                                    tint = (if (stack.isEmpty()) palette.accent else palette.textDim).toComposeColor(),
-                                    modifier = Modifier.size(18.dp).clip(MaterialTheme.shapes.extraSmall).clickable { stack.clear(); clearUp() },
-                                )
-                                Spacer(Modifier.width(8.dp))
+                                // Screen 02: Glass circular back-chevron button when inside a subfolder
+                                if (stack.isNotEmpty()) {
+                                    LiquidGlassCircleButton(
+                                        icon = XnotesIcons.prev,
+                                        contentDescription = stringResource(R.string.back),
+                                        size = 36.dp,
+                                        iconSize = 18.dp,
+                                        elevation = 6.dp,
+                                        onClick = {
+                                            if (stack.isNotEmpty()) {
+                                                stack.removeAt(stack.lastIndex)
+                                                clearUp()
+                                            }
+                                        },
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                } else {
+                                    Icon(
+                                        XnotesIcons.home, stringResource(R.string.top_folder),
+                                        tint = appleTokens.accent,
+                                        modifier = Modifier.size(20.dp).clip(CircleShape).clickable { stack.clear(); clearUp() },
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
                                 Crumb(rootName ?: stringResource(R.string.folder), current = stack.isEmpty()) { stack.clear(); clearUp() }
                                 stack.forEachIndexed { i, (_, name) ->
-                                    Text("/", color = palette.textDim.toComposeColor(), fontSize = 15.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                                    Text("/", color = appleTokens.textMuted, fontSize = 18.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(horizontal = 6.dp))
                                     Crumb(name, current = i == stack.lastIndex) {
                                         while (stack.size > i + 1) stack.removeAt(stack.lastIndex)
                                         clearUp()
@@ -1985,10 +2143,16 @@ private fun ExplorerSection(
                         Spacer(Modifier.width(8.dp))
                         LayoutSwitcher(switcherLayouts, layout, liftNow) { setView(view.copy(layout = it)); columnsPick = null }
                     }
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     var optionsOpen by remember { mutableStateOf(false) }
-                    Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
-                        ExplorerIcon(XnotesIcons.sliders, stringResource(R.string.view_options)) { optionsOpen = true }
+                    Box {
+                        LiquidGlassCircleButton(
+                            icon = XnotesIcons.sliders,
+                            contentDescription = stringResource(R.string.view_options),
+                            size = 38.dp,
+                            iconSize = 18.dp,
+                            onClick = { optionsOpen = true },
+                        )
                         if (optionsOpen) {
                             ViewOptionsMenu(
                                 view = view.copy(layout = layout),
@@ -2002,10 +2166,16 @@ private fun ExplorerSection(
                             )
                         }
                     }
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     var moreOpen by remember { mutableStateOf(false) }
-                    Box(Modifier.floatingBacking(liftNow, CircleShape, floatFill, floatEdge)) {
-                        ExplorerIcon(XnotesIcons.more, stringResource(R.string.more)) { moreOpen = true }
+                    Box {
+                        LiquidGlassCircleButton(
+                            icon = XnotesIcons.more,
+                            contentDescription = stringResource(R.string.more),
+                            size = 38.dp,
+                            iconSize = 18.dp,
+                            onClick = { moreOpen = true },
+                        )
                         DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
                             NewItemMenuItems({ moreOpen = false }, onCreateMode, calls.importPdf)
                             MenuDivider()
@@ -2132,6 +2302,7 @@ private fun ExplorerSection(
             },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
         )
+        }
     }
 
     // A multi-file pick gets no name prompt: it imports straight into the folder on screen, one file
@@ -2451,13 +2622,19 @@ internal fun ExplorerSearchField(query: String, onQueryChange: (String) -> Unit,
 
 @Composable
 internal fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     Text(
         text,
-        color = (if (current) palette.text else palette.textDim).toComposeColor(),
-        fontSize = 14.sp,
+        color = if (current) tokens.textPrimary else tokens.textSecondary,
+        fontSize = if (current) 21.sp else 18.sp,
+        fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+        letterSpacing = (-0.4).sp,
         maxLines = 1,
-        modifier = Modifier.clip(MaterialTheme.shapes.extraSmall).clickable(onClick = onClick).padding(horizontal = 2.dp, vertical = 2.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .stylusHoverGlass(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
     )
 }
 

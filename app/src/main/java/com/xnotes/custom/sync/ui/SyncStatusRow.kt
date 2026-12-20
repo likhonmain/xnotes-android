@@ -53,6 +53,7 @@ import com.xnotes.ui.theme.FrostedModalSheet
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 
 /**
@@ -62,6 +63,7 @@ import com.xnotes.ui.theme.toComposeColor
 @Composable
 fun SyncStatusRow(
     selected: Boolean = false,
+    useMorphPill: Boolean = false,
     onOpenSyncSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -88,7 +90,8 @@ fun SyncStatusRow(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .then(if (selected) Modifier.background(tokens.accentSoft) else Modifier)
+                .then(if (selected && !useMorphPill) Modifier.background(tokens.accentSoft) else Modifier)
+                .stylusHoverGlass(RoundedCornerShape(14.dp))
                 .applePressClickable(pressedScale = 0.97f, haptic = true) { onOpenSyncSettings() }
                 .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,

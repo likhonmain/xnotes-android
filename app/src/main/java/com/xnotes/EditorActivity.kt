@@ -78,6 +78,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -110,10 +111,16 @@ import com.xnotes.ui.ToolbarAround
 import com.xnotes.ui.icons.XnotesIcons
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import com.xnotes.ui.theme.AppleMotion
+import com.xnotes.ui.theme.LiquidGlassBackdropState
+import com.xnotes.ui.theme.LiquidGlassOverlayHost
 import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.LocalLiquidGlassBackdrop
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.ModalBackdropBlurHost
 import com.xnotes.ui.theme.XnotesTheme
 import com.xnotes.ui.theme.liquidGlassSurface
+import com.xnotes.ui.theme.rememberLiquidGlassBackdropState
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -262,22 +269,26 @@ class EditorActivity : ComponentActivity() {
             }
             XnotesTheme(ed.palette, ed.cornerStyle) {
                 CompositionLocalProvider(com.xnotes.ui.LocalToolbarLook provides ed.toolbarLook) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        if (ready) {
-                            EditorScreen(
-                                ed,
-                                fullscreen = ed.fullscreen,
-                                onToggleFullscreen = ed::toggleFullscreen,
-                                importUri = pendingImport,
-                                onImportConsumed = { pendingImport = null },
-                                initialOpenUri = pendingOpenUri,
-                                onInitialOpenConsumed = { pendingOpenUri = null },
-                                onNewWindow = { openAnotherWindow(null) },
-                                onOpenInNewWindow = { uri -> openAnotherWindow(uri) },
-                            )
-                            SideEffect { launched = true }
+                    ModalBackdropBlurHost {
+                        LiquidGlassOverlayHost {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                if (ready) {
+                                    EditorScreen(
+                                        ed,
+                                        fullscreen = ed.fullscreen,
+                                        onToggleFullscreen = ed::toggleFullscreen,
+                                        importUri = pendingImport,
+                                        onImportConsumed = { pendingImport = null },
+                                        initialOpenUri = pendingOpenUri,
+                                        onInitialOpenConsumed = { pendingOpenUri = null },
+                                        onNewWindow = { openAnotherWindow(null) },
+                                        onOpenInNewWindow = { uri -> openAnotherWindow(uri) },
+                                    )
+                                    SideEffect { launched = true }
+                                }
+                                com.xnotes.ui.EyedropperOverlay()
+                            }
                         }
-                        com.xnotes.ui.EyedropperOverlay()
                     }
                 }
             }
@@ -2184,298 +2195,302 @@ private fun SplitHost(
         editor.openPanes.any { p -> p.activeDocumentUri?.let { editor.sameDocument(it, uri) } == true }
     }
     val tokens = LocalAppleTokens.current
+    val primaryCanvasBackdrop = rememberLiquidGlassBackdropState()
     val enterAnim = remember { androidx.compose.animation.core.Animatable(if (tokens.reduceMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (!tokens.reduceMotion) {
-            enterAnim.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 460f))
+            enterAnim.animateTo(1f, AppleMotion.fluid())
         }
     }
     val densityLocal = LocalDensity.current
-    Column(
+    val showTabBar = editor.tabBarVisible && anyPaneOpen &&
+        !(floatingController.isOpen && floatingController.isFullscreen)
+    val floatingTabClearance = if (showTabBar) com.xnotes.custom.tabs.TAB_BAR_HEIGHT + 10.dp else 0.dp
+
+    // Stable root Box (never swaps Box<->Column) so Canvas/GL nodes stay intact while TabBar
+    // floats as a detached Liquid Glass capsule over the full-bleed PDF/note canvas (Screen 07).
+    Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
                 alpha = enterAnim.value.coerceIn(0f, 1f)
-                translationX = with(densityLocal) { 24.dp.toPx() } * (1f - enterAnim.value)
+                translationX = with(densityLocal) { 20.dp.toPx() } * (1f - enterAnim.value)
             }
             .then(SwallowTouches)
             .imePadding(),
     ) {
-        // Top child: 0dp when hidden or during tool-free floating fullscreen; sits above all toolbars & TextPresetsBar
-        val showTabBar = editor.tabBarVisible && anyPaneOpen &&
-            !(floatingController.isOpen && floatingController.isFullscreen)
-        AnimatedVisibility(
-            visible = showTabBar,
-            enter = expandVertically(androidx.compose.animation.core.spring(dampingRatio = 0.84f, stiffness = 460f)) + fadeIn(androidx.compose.animation.core.tween(160)),
-            exit = shrinkVertically(androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 500f)) + fadeOut(androidx.compose.animation.core.tween(120)),
-        ) {
-            com.xnotes.custom.tabs.TabBar(
-                tabs = editor.openTabs,
-                activeUri = editor.active.activeDocumentUri,
-                visibleUris = editor.openPanes.mapNotNull { it.activeDocumentUri },
-                sameDocument = editor::sameDocument,
-                canDragOutside = { tab -> !isOpenInWorkspace(tab.uri) },
-                canOpenInFloating = { tab -> !isOpenInWorkspace(tab.uri) },
-                onSelectTab = { tab ->
-                    // If already visible in an open pane, simply shift focus without reloading.
-                    if (editor.noteOpen && editor.activeDocumentUri?.let { editor.sameDocument(it, tab.uri) } == true) {
-                        editor.focusPane(com.xnotes.ui.Pane.PRIMARY)
-                    } else if (second?.noteOpen == true && second.activeDocumentUri?.let { editor.sameDocument(it, tab.uri) } == true) {
-                        editor.focusPane(com.xnotes.ui.Pane.SECONDARY)
-                    } else {
-                        val pair = com.xnotes.custom.tabs.TabManager.tabPair(editor.openTabs, tab.uri, editor::documentKeyOf)
-                        if (pair != null) {
-                            guardedAll {
-                                scope.launch {
-                                    restoreSplitPair(editor, pair, focusUri = tab.uri)
-                                }
-                            }
-                        } else {
-                            // Unpaired tab: switch in single pane (closing split if active, or reusing active pane when PRIMARY was closed).
-                            val target = if (split) editor else editor.active
-                            val switchAction = {
-                                scope.launch {
-                                    if (split) editor.secondary?.goHome()
-                                    target.openDocumentAsync(tab.uri, tab.name)
-                                    editor.focusPane(target.pane)
-                                }
-                                Unit
-                            }
-                            if (split) guardedAll { switchAction() } else guarded(target) { switchAction() }
-                        }
-                    }
-                },
-                onCloseTab = { tab ->
-                    val nextUri = com.xnotes.custom.tabs.TabManager.nextActiveUriAfterClose(
-                        editor.openTabs,
-                        tab.uri,
-                        editor::documentKeyOf,
+        CompositionLocalProvider(com.xnotes.ui.LocalTopTabInset provides floatingTabClearance) {
+            // Full-bleed primary/secondary EditorPanes + Liquid Glass SplitDivider + drag drop overlay
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { containerBoundsInRoot = it.boundsInRoot() },
+            ) {
+                val fullW = maxWidth
+                val fullH = maxHeight
+                val full = if (sideBySide) fullW else fullH
+                val firstExtent = if (split) full * ratio else full
+                val secondExtent = if (split) full - firstExtent else full
+                val swapped = split && editor.splitSwapped
+                val primaryOffset = if (swapped) firstExtent else 0.dp
+                val primaryExtent = if (!split) full else if (swapped) secondExtent else firstExtent
+                val secondaryOffset = if (split && !swapped) firstExtent else 0.dp
+                val secondaryExtent = if (!split) full else if (swapped) firstExtent else secondExtent
+
+                fun paneSize(extent: Dp) = Modifier.size(
+                    if (sideBySide) extent else fullW,
+                    if (sideBySide) fullH else extent,
+                )
+
+                fun paneOffset(along: Dp) = Modifier.offset(
+                    x = if (sideBySide) along else 0.dp,
+                    y = if (sideBySide) 0.dp else along,
+                )
+
+                if (editor.noteOpen) {
+                    EditorPane(
+                        editor = editor,
+                        app = editor,
+                        actions = actions,
+                        closable = split,
+                        sharedBackdrop = primaryCanvasBackdrop,
+                        modifier = paneOffset(primaryOffset).then(paneSize(primaryExtent)),
                     )
-                    val holdingPanes = editor.openPanes.filter { p ->
-                        p.activeDocumentUri?.let { editor.sameDocument(it, tab.uri) } == true
-                    }
-                    when {
-                        holdingPanes.isEmpty() -> editor.closeTab(tab.uri)
-                        holdingPanes.size >= 2 -> {
-                            // Same document open in both split panes: close all panes holding it.
-                            guardedAll {
-                                editor.closeTab(tab.uri)
-                                if (nextUri != null) {
-                                    val nextTab = editor.openTabs.firstOrNull { editor.sameDocument(it.uri, nextUri) }
-                                    scope.launch {
-                                        val pair = com.xnotes.custom.tabs.TabManager.tabPair(
-                                            editor.openTabs,
-                                            nextUri,
-                                            editor::documentKeyOf,
-                                        )
-                                        if (pair != null) {
-                                            restoreSplitPair(editor, pair, focusUri = pair.firstUri)
-                                        } else {
-                                            editor.secondary?.goHome()
-                                            editor.openDocumentAsync(nextUri, nextTab?.name)
-                                            editor.focusPane(com.xnotes.ui.Pane.PRIMARY)
-                                        }
-                                    }
-                                } else {
-                                    editor.goHomeAll()
-                                }
-                            }
-                        }
-                        else -> {
-                            val holdingPane = holdingPanes.first()
-                            guarded(holdingPane) {
-                                editor.closeTab(tab.uri)
-                                if (split) {
-                                    holdingPane.goHome()
-                                } else if (nextUri != null) {
-                                    val nextTab = editor.openTabs.firstOrNull { editor.sameDocument(it.uri, nextUri) }
-                                    scope.launch {
-                                        val pair = com.xnotes.custom.tabs.TabManager.tabPair(
-                                            editor.openTabs,
-                                            nextUri,
-                                            editor::documentKeyOf,
-                                        )
-                                        if (pair != null) {
-                                            restoreSplitPair(editor, pair, focusUri = pair.firstUri)
-                                        } else {
-                                            holdingPane.openDocumentAsync(nextUri, nextTab?.name)
-                                        }
-                                    }
-                                } else {
-                                    holdingPane.goHome()
-                                }
-                            }
-                        }
-                    }
-                },
-                onMoveTab = { fromSlot, toSlot -> editor.moveTab(fromSlot, toSlot) },
-                onMoveTabFirst = { tab -> editor.moveTabFirst(tab.uri) },
-                onOpenInSplit = { tab ->
-                    if (!isOpenInWorkspace(tab.uri)) {
-                        editor.saveAllOpenViewStates()
-                        openInSplitGuarded(
-                            editor = editor,
-                            scope = scope,
-                            guarded = guarded,
-                            uri = tab.uri,
-                            placeOnRight = true,
-                            name = tab.name,
-                        )
-                    }
-                },
-                onOpenInFloating = { tab ->
-                    if (!isOpenInWorkspace(tab.uri)) {
-                        editor.saveAllOpenViewStates()
-                        floatingController.open(tab.uri, com.xnotes.core.util.DocumentKind.stripSuffix(tab.name))
-                    }
-                },
-                onSwapSplitSides = { tab -> editor.swapTabPair(tab.uri) },
-                onUnsplitTab = { tab ->
-                    val pair = com.xnotes.custom.tabs.TabManager.tabPair(editor.openTabs, tab.uri, editor::documentKeyOf)
-                    editor.unpairTab(tab.uri)
-                    if (split && pair != null) {
-                        val pUri = editor.activeDocumentUri
-                        val sUri = second?.activeDocumentUri
-                        val matchesCurrent = pUri != null && sUri != null &&
-                            ((editor.sameDocument(pUri, pair.firstUri) && editor.sameDocument(sUri, pair.secondUri)) ||
-                                (editor.sameDocument(pUri, pair.secondUri) && editor.sameDocument(sUri, pair.firstUri)))
-                        if (matchesCurrent) {
-                            val toClose = editor.openPanes.firstOrNull { it !== editor.active } ?: second
-                            guarded(toClose) { toClose.goHome() }
-                        }
-                    }
-                },
-                onCloseSplit = if (split) ({
-                    val toClose = editor.openPanes.firstOrNull { it !== editor.active } ?: second
-                    guarded(toClose) { toClose.goHome() }
-                }) else null,
-                onColorTab = { tab, color -> editor.colorTab(tab.uri, color) },
-                onCloseAllTabs = {
-                    guardedAll {
-                        editor.closeAllTabs()
-                        editor.goHomeAll()
-                    }
-                },
-                onOpenNote = actions.onOpenBackstage,
-                onDragOutsideUpdate = { tab, rootOffset ->
-                    if (!isOpenInWorkspace(tab.uri)) {
-                        dragOutsideTab = tab
-                        dragPointerInContainer = rootOffset - containerBoundsInRoot.topLeft
-                    }
-                },
-                onDragOutsideDrop = { tab, rootOffset ->
-                    val inContainer = rootOffset - containerBoundsInRoot.topLeft
-                    val zone = com.xnotes.custom.floating.resolveSplitDropZone(
-                        offsetInContainer = inContainer,
-                        width = containerBoundsInRoot.width,
-                        height = containerBoundsInRoot.height,
-                        isLandscape = sideBySide,
+                }
+                if (second?.noteOpen == true) {
+                    EditorPane(
+                        editor = second,
+                        app = editor,
+                        actions = actions,
+                        closable = split,
+                        sharedBackdrop = null,
+                        modifier = paneOffset(secondaryOffset).then(paneSize(secondaryExtent)),
                     )
-                    dragOutsideTab = null
-                    dragPointerInContainer = null
-                    if (isOpenInWorkspace(tab.uri)) return@TabBar
-                    editor.saveAllOpenViewStates()
-                    when (zone) {
-                        com.xnotes.custom.floating.SplitDropZone.LEFT -> openInSplitGuarded(
-                            editor = editor,
-                            scope = scope,
-                            guarded = guarded,
-                            uri = tab.uri,
-                            placeOnRight = false,
-                            name = tab.name,
-                        )
-                        com.xnotes.custom.floating.SplitDropZone.RIGHT -> openInSplitGuarded(
-                            editor = editor,
-                            scope = scope,
-                            guarded = guarded,
-                            uri = tab.uri,
-                            placeOnRight = true,
-                            name = tab.name,
-                        )
-                        com.xnotes.custom.floating.SplitDropZone.FLOATING -> {
-                            floatingController.open(tab.uri, com.xnotes.core.util.DocumentKind.stripSuffix(tab.name))
-                        }
-                        com.xnotes.custom.floating.SplitDropZone.NONE -> Unit
-                    }
-                },
-                onDragOutsideCancel = {
-                    dragOutsideTab = null
-                    dragPointerInContainer = null
-                },
-            )
+                }
+                if (split) {
+                    SplitDivider(
+                        sideBySide = sideBySide,
+                        extentPx = with(LocalDensity.current) { full.toPx() },
+                        ratio = editor.splitRatio,
+                        onRatio = { editor.updateSplitRatio(it) },
+                        onSwapSides = { editor.swapCurrentSplitSides() },
+                        modifier = paneOffset((firstExtent - DIVIDER / 2).coerceAtLeast(0.dp))
+                            .then(paneSize(DIVIDER)),
+                    )
+                }
+                com.xnotes.custom.floating.SplitDropOverlay(
+                    dragTitle = dragOutsideTab?.let { com.xnotes.core.util.DocumentKind.stripSuffix(it.name) },
+                    pointerInContainer = dragPointerInContainer,
+                    isLandscape = sideBySide,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
-        // Bottom child: primary/secondary EditorPanes + SplitDivider + drag-to-split/float drop overlay
-        BoxWithConstraints(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .onGloballyPositioned { containerBoundsInRoot = it.boundsInRoot() },
-        ) {
-            val fullW = maxWidth
-            val fullH = maxHeight
-            val full = if (sideBySide) fullW else fullH
-            // The panes meet along the split axis and take all of it; the divider is not a gap between
-            // them but a handle floating over the seam, so there is no strip of its own colour to show
-            // beside the toolbars. Across the axis both run full.
-            val firstExtent = if (split) full * ratio else full
-            val secondExtent = if (split) full - firstExtent else full
-            val swapped = split && editor.splitSwapped
-            val primaryOffset = if (swapped) firstExtent else 0.dp
-            val primaryExtent = if (!split) full else if (swapped) secondExtent else firstExtent
-            val secondaryOffset = if (split && !swapped) firstExtent else 0.dp
-            val secondaryExtent = if (!split) full else if (swapped) firstExtent else secondExtent
-
-            /** Sizes a pane to [extent] along the split axis and the whole window across it. */
-            fun paneSize(extent: Dp) = Modifier.size(
-                if (sideBySide) extent else fullW,
-                if (sideBySide) fullH else extent,
-            )
-
-            /** Offsets a pane [along] the split axis from the top-left of the editor area. */
-            fun paneOffset(along: Dp) = Modifier.offset(
-                x = if (sideBySide) along else 0.dp,
-                y = if (sideBySide) 0.dp else along,
-            )
-
-            // Always apply paneOffset(...) even at 0.dp so swapping panes never drops touch hit-testing.
-            if (editor.noteOpen) {
-                EditorPane(
-                    editor = editor,
-                    app = editor,
-                    actions = actions,
-                    closable = split,
-                    modifier = paneOffset(primaryOffset).then(paneSize(primaryExtent)),
+        // Detached floating Liquid Glass Top Tab Bar pill (Screen 07) sampling live PDF/note backdrop!
+        CompositionLocalProvider(LocalLiquidGlassBackdrop provides primaryCanvasBackdrop) {
+            AnimatedVisibility(
+                visible = showTabBar,
+                enter = fadeIn(androidx.compose.animation.core.tween(180)) +
+                    androidx.compose.animation.slideInVertically(AppleMotion.snappy()) { -it / 2 },
+                exit = fadeOut(androidx.compose.animation.core.tween(130)) +
+                    androidx.compose.animation.slideOutVertically(AppleMotion.snappy()) { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+            ) {
+                com.xnotes.custom.tabs.TabBar(
+                    tabs = editor.openTabs,
+                    activeUri = editor.active.activeDocumentUri,
+                    visibleUris = editor.openPanes.mapNotNull { it.activeDocumentUri },
+                    sameDocument = editor::sameDocument,
+                    canDragOutside = { tab -> !isOpenInWorkspace(tab.uri) },
+                    canOpenInFloating = { tab -> !isOpenInWorkspace(tab.uri) },
+                    onSelectTab = { tab ->
+                        if (editor.noteOpen && editor.activeDocumentUri?.let { editor.sameDocument(it, tab.uri) } == true) {
+                            editor.focusPane(com.xnotes.ui.Pane.PRIMARY)
+                        } else if (second?.noteOpen == true && second.activeDocumentUri?.let { editor.sameDocument(it, tab.uri) } == true) {
+                            editor.focusPane(com.xnotes.ui.Pane.SECONDARY)
+                        } else {
+                            val pair = com.xnotes.custom.tabs.TabManager.tabPair(editor.openTabs, tab.uri, editor::documentKeyOf)
+                            if (pair != null) {
+                                guardedAll {
+                                    scope.launch {
+                                        restoreSplitPair(editor, pair, focusUri = tab.uri)
+                                    }
+                                }
+                            } else {
+                                val target = if (split) editor else editor.active
+                                val switchAction = {
+                                    scope.launch {
+                                        if (split) editor.secondary?.goHome()
+                                        target.openDocumentAsync(tab.uri, tab.name)
+                                        editor.focusPane(target.pane)
+                                    }
+                                    Unit
+                                }
+                                if (split) guardedAll { switchAction() } else guarded(target) { switchAction() }
+                            }
+                        }
+                    },
+                    onCloseTab = { tab ->
+                        val nextUri = com.xnotes.custom.tabs.TabManager.nextActiveUriAfterClose(
+                            editor.openTabs,
+                            tab.uri,
+                            editor::documentKeyOf,
+                        )
+                        val holdingPanes = editor.openPanes.filter { p ->
+                            p.activeDocumentUri?.let { editor.sameDocument(it, tab.uri) } == true
+                        }
+                        when {
+                            holdingPanes.isEmpty() -> editor.closeTab(tab.uri)
+                            holdingPanes.size >= 2 -> {
+                                guardedAll {
+                                    editor.closeTab(tab.uri)
+                                    if (nextUri != null) {
+                                        val nextTab = editor.openTabs.firstOrNull { editor.sameDocument(it.uri, nextUri) }
+                                        scope.launch {
+                                            val pair = com.xnotes.custom.tabs.TabManager.tabPair(
+                                                editor.openTabs,
+                                                nextUri,
+                                                editor::documentKeyOf,
+                                            )
+                                            if (pair != null) {
+                                                restoreSplitPair(editor, pair, focusUri = pair.firstUri)
+                                            } else {
+                                                editor.secondary?.goHome()
+                                                editor.openDocumentAsync(nextUri, nextTab?.name)
+                                                editor.focusPane(com.xnotes.ui.Pane.PRIMARY)
+                                            }
+                                        }
+                                    } else {
+                                        editor.goHomeAll()
+                                    }
+                                }
+                            }
+                            else -> {
+                                val holdingPane = holdingPanes.first()
+                                guarded(holdingPane) {
+                                    editor.closeTab(tab.uri)
+                                    if (split) {
+                                        holdingPane.goHome()
+                                    } else if (nextUri != null) {
+                                        val nextTab = editor.openTabs.firstOrNull { editor.sameDocument(it.uri, nextUri) }
+                                        scope.launch {
+                                            val pair = com.xnotes.custom.tabs.TabManager.tabPair(
+                                                editor.openTabs,
+                                                nextUri,
+                                                editor::documentKeyOf,
+                                            )
+                                            if (pair != null) {
+                                                restoreSplitPair(editor, pair, focusUri = pair.firstUri)
+                                            } else {
+                                                holdingPane.openDocumentAsync(nextUri, nextTab?.name)
+                                            }
+                                        }
+                                    } else {
+                                        holdingPane.goHome()
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onMoveTab = { fromSlot, toSlot -> editor.moveTab(fromSlot, toSlot) },
+                    onMoveTabFirst = { tab -> editor.moveTabFirst(tab.uri) },
+                    onOpenInSplit = { tab ->
+                        if (!isOpenInWorkspace(tab.uri)) {
+                            editor.saveAllOpenViewStates()
+                            openInSplitGuarded(
+                                editor = editor,
+                                scope = scope,
+                                guarded = guarded,
+                                uri = tab.uri,
+                                placeOnRight = true,
+                                name = tab.name,
+                            )
+                        }
+                    },
+                    onOpenInFloating = { tab ->
+                        if (!isOpenInWorkspace(tab.uri)) {
+                            editor.saveAllOpenViewStates()
+                            floatingController.open(tab.uri, com.xnotes.core.util.DocumentKind.stripSuffix(tab.name))
+                        }
+                    },
+                    onSwapSplitSides = { tab -> editor.swapTabPair(tab.uri) },
+                    onUnsplitTab = { tab ->
+                        val pair = com.xnotes.custom.tabs.TabManager.tabPair(editor.openTabs, tab.uri, editor::documentKeyOf)
+                        editor.unpairTab(tab.uri)
+                        if (split && pair != null) {
+                            val pUri = editor.activeDocumentUri
+                            val sUri = second?.activeDocumentUri
+                            val matchesCurrent = pUri != null && sUri != null &&
+                                ((editor.sameDocument(pUri, pair.firstUri) && editor.sameDocument(sUri, pair.secondUri)) ||
+                                    (editor.sameDocument(pUri, pair.secondUri) && editor.sameDocument(sUri, pair.firstUri)))
+                            if (matchesCurrent) {
+                                val toClose = editor.openPanes.firstOrNull { it !== editor.active } ?: second
+                                guarded(toClose) { toClose.goHome() }
+                            }
+                        }
+                    },
+                    onCloseSplit = if (split) ({
+                        val toClose = editor.openPanes.firstOrNull { it !== editor.active } ?: second
+                        guarded(toClose) { toClose.goHome() }
+                    }) else null,
+                    onColorTab = { tab, color -> editor.colorTab(tab.uri, color) },
+                    onCloseAllTabs = {
+                        guardedAll {
+                            editor.closeAllTabs()
+                            editor.goHomeAll()
+                        }
+                    },
+                    onOpenNote = actions.onOpenBackstage,
+                    onDragOutsideUpdate = { tab, rootOffset ->
+                        if (!isOpenInWorkspace(tab.uri)) {
+                            dragOutsideTab = tab
+                            dragPointerInContainer = rootOffset - containerBoundsInRoot.topLeft
+                        }
+                    },
+                    onDragOutsideDrop = { tab, rootOffset ->
+                        val inContainer = rootOffset - containerBoundsInRoot.topLeft
+                        val zone = com.xnotes.custom.floating.resolveSplitDropZone(
+                            offsetInContainer = inContainer,
+                            width = containerBoundsInRoot.width,
+                            height = containerBoundsInRoot.height,
+                            isLandscape = sideBySide,
+                        )
+                        dragOutsideTab = null
+                        dragPointerInContainer = null
+                        if (isOpenInWorkspace(tab.uri)) return@TabBar
+                        editor.saveAllOpenViewStates()
+                        when (zone) {
+                            com.xnotes.custom.floating.SplitDropZone.LEFT -> openInSplitGuarded(
+                                editor = editor,
+                                scope = scope,
+                                guarded = guarded,
+                                uri = tab.uri,
+                                placeOnRight = false,
+                                name = tab.name,
+                            )
+                            com.xnotes.custom.floating.SplitDropZone.RIGHT -> openInSplitGuarded(
+                                editor = editor,
+                                scope = scope,
+                                guarded = guarded,
+                                uri = tab.uri,
+                                placeOnRight = true,
+                                name = tab.name,
+                            )
+                            com.xnotes.custom.floating.SplitDropZone.FLOATING -> {
+                                floatingController.open(tab.uri, com.xnotes.core.util.DocumentKind.stripSuffix(tab.name))
+                            }
+                            com.xnotes.custom.floating.SplitDropZone.NONE -> Unit
+                        }
+                    },
+                    onDragOutsideCancel = {
+                        dragOutsideTab = null
+                        dragPointerInContainer = null
+                    },
                 )
             }
-            if (second?.noteOpen == true) {
-                EditorPane(
-                    editor = second,
-                    app = editor,
-                    actions = actions,
-                    closable = split,
-                    modifier = paneOffset(secondaryOffset).then(paneSize(secondaryExtent)),
-                )
-            }
-            // Composed last so it sits over both panes and catches the drag before either of them.
-            if (split) {
-                SplitDivider(
-                    sideBySide = sideBySide,
-                    extentPx = with(LocalDensity.current) { full.toPx() },
-                    ratio = editor.splitRatio,
-                    onRatio = { editor.updateSplitRatio(it) },
-                    onSwapSides = { editor.swapCurrentSplitSides() },
-                    modifier = paneOffset((firstExtent - DIVIDER / 2).coerceAtLeast(0.dp))
-                        .then(paneSize(DIVIDER)),
-                )
-            }
-            // [FORK:floating] Visual drop zone preview while dragging a tab down out of the TabBar
-            com.xnotes.custom.floating.SplitDropOverlay(
-                dragTitle = dragOutsideTab?.let { com.xnotes.core.util.DocumentKind.stripSuffix(it.name) },
-                pointerInContainer = dragPointerInContainer,
-                isLandscape = sideBySide,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }
@@ -2494,9 +2509,26 @@ private fun EditorPane(
     app: Editor,
     actions: PaneActions,
     closable: Boolean,
+    sharedBackdrop: LiquidGlassBackdropState? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
+    val paneBackdrop = sharedBackdrop ?: rememberLiquidGlassBackdropState()
+    DisposableEffect(editor, paneBackdrop) {
+        editor.view.backdropBridge = paneBackdrop
+        editor.controller.onBackdropFreezeChanged = { frozen ->
+            paneBackdrop.interactionFrozen = frozen
+            if (!frozen) {
+                editor.view.requestRender()
+            }
+        }
+        onDispose {
+            if (editor.view.backdropBridge === paneBackdrop) {
+                editor.view.backdropBridge = null
+            }
+            editor.controller.onBackdropFreezeChanged = null
+        }
+    }
     val focusRequester = remember { FocusRequester() }
     val focused = app.active === editor
     val chrome = remember(editor) { com.xnotes.ui.ReadingChrome() }
@@ -2515,6 +2547,7 @@ private fun EditorPane(
         }
     }
     // The colour a swatch drag carries rides over the whole pane, toolbar and page alike.
+    CompositionLocalProvider(LocalLiquidGlassBackdrop provides paneBackdrop) {
     Box(modifier) {
         Column(
             modifier = Modifier
@@ -2632,7 +2665,14 @@ private fun EditorPane(
                                 onTemplateFromImage = actions.onTemplateFromImage,
                             )
                         }
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds().endsPageSelection(editor)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clipToBounds()
+                                .onGloballyPositioned { paneBackdrop.updateSourcePosition(it.positionInRoot()) }
+                                .endsPageSelection(editor),
+                        ) {
                             AndroidView(
                                 factory = { detached(editor.surfaces) },
                                 modifier = Modifier.fillMaxSize(),
@@ -2723,6 +2763,7 @@ private fun EditorPane(
         }
         com.xnotes.ui.ColorDropOverlay(if (editor.canvasOpen) editor.infinite else editor)
     }
+    }
 }
 
 /**
@@ -2770,18 +2811,30 @@ private fun SplitDivider(
             },
         contentAlignment = Alignment.Center,
     ) {
-        // The line itself: thin, accent, and running the whole way, so it closes the frame the two
-        // panes' focus lines start along their toolbars. The empty margin either side of it is what
-        // the finger actually catches.
+        // Slender translucent Liquid Glass divider with centered frosted pill drag handle (Screen 06 split feel).
+        val tokens = LocalAppleTokens.current
         Box(
             Modifier
                 .fillMaxSize()
                 .padding(
-                    horizontal = if (sideBySide) (DIVIDER - DIVIDER_LINE) / 2 else 0.dp,
-                    vertical = if (sideBySide) 0.dp else (DIVIDER - DIVIDER_LINE) / 2,
+                    horizontal = if (sideBySide) (DIVIDER - 2.dp) / 2 else 0.dp,
+                    vertical = if (sideBySide) 0.dp else (DIVIDER - 2.dp) / 2,
                 )
-                .clip(RoundedCornerShape(DIVIDER_LINE / 2))
-                .background(palette.accent.toComposeColor()),
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (tokens.isDark) androidx.compose.ui.graphics.Color(0x36FFFFFF) else androidx.compose.ui.graphics.Color(0x2A0F172A)),
+        )
+        Box(
+            Modifier
+                .size(
+                    width = if (sideBySide) 6.dp else 44.dp,
+                    height = if (sideBySide) 44.dp else 6.dp,
+                )
+                .liquidGlassSurface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    elevation = 6.dp,
+                    strong = true,
+                    blurRadius = 12.dp,
+                ),
         )
         if (swapMenuOpen) {
             com.xnotes.ui.DropdownMenu(expanded = true, onDismissRequest = { swapMenuOpen = false }) {

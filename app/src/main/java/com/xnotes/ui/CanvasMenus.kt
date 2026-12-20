@@ -1,16 +1,19 @@
 package com.xnotes.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SelectAll
@@ -36,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,11 +50,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +72,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -69,10 +81,17 @@ import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.tools.ToolConversions
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AnchoredLiquidGlassOverlay
+import com.xnotes.ui.theme.AppleMotion
+import com.xnotes.ui.theme.AppleTintedButton
+import com.xnotes.ui.theme.LiquidGlassCobaltPill
 import com.xnotes.ui.theme.LiquidGlassPopoverCard
+import com.xnotes.ui.theme.LiquidGlassSlider
 import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.LocalLiquidGlassOverlay
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
@@ -132,6 +151,9 @@ interface SelectionMenuHost : SwatchHost {
      * undo step, so dragging the thickness slider is a single edit rather than one per sample.
      */
     fun restyleSelection(color: Rgba?, width: Double?, preview: Boolean = false)
+
+    /** Revert any active Change Style live preview edits back to their pre-preview baseline on cancel/dismiss. */
+    fun cancelRestylePreview() {}
 
     /** The fills of the selected shapes that have one, for the restyle popup to open on. */
     fun selectionFills(): List<Rgba>
@@ -238,40 +260,67 @@ fun SelectionMenu(
     onShareImage: ((java.io.File) -> Unit)? = null,
 ) {
     val rect = host.selectionMenuRect ?: return
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val density = LocalDensity.current
+    val topChromeClearancePx = with(density) { LocalToolbarCover.current.calculateTopPadding().toPx() + 8.dp.toPx() }
     var overflowOpen by remember { mutableStateOf(false) }
     var arrangeOpen by remember { mutableStateOf(false) }
     var rotateOpen by remember { mutableStateOf(false) }
     var styleOpen by remember { mutableStateOf(false) }
     var boxStyleOpen by remember { mutableStateOf(false) }
     var renamingAudio by remember { mutableStateOf<com.xnotes.core.model.AudioItem?>(null) }
+    var barRectInRoot by remember { mutableStateOf(ComposeRect.Zero) }
+
+    // Screen 09: Spring-pop the Floating Liquid Glass Mini Action Pill directly above (or below) the selection
+    val popAnim = remember { Animatable(if (tokens.reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!tokens.reduceMotion) {
+            popAnim.animateTo(1f, AppleMotion.snappy())
+        }
+    }
 
     val audio = host.selectedAudio()
     val crops = host.canCropSelection()
     val rotates = host.canRotateSelection()
     val textBox = host.selectedTextBox()
     val barHeightPx = with(density) { 48.dp.toPx() }
-    val barWidthPx = with(density) { ((6 + (if (audio != null) 1 else 0) + (if (crops) 1 else 0) + (if (rotates) 1 else 0) + (if (textBox != null) 2 else 0)) * 46 + 8).dp.toPx() }
-    val gap = with(density) { 10.dp.toPx() }
-    val centerX = ((rect.left + rect.right) / 2.0).toFloat()
-    val xPx = (centerX - barWidthPx / 2f).coerceAtLeast(with(density) { 8.dp.toPx() })
-    val barAbove = rect.top.toFloat() - barHeightPx - gap > 0f
-    val yPx = if (barAbove) {
-        rect.top.toFloat() - barHeightPx - gap
-    } else {
-        rect.bottom.toFloat() + gap
-    }
-    val xDp = with(density) { xPx.toDp() }
-    val yDp = with(density) { yPx.toDp() }
+    val barWidthPx = with(density) { ((6 + (if (audio != null) 1 else 0) + (if (crops) 1 else 0) + (if (rotates) 1 else 0) + (if (textBox != null) 2 else 0)) * 46 + 12).dp.toPx() }
+    val gap = with(density) { 12.dp.toPx() }
+    val marginPx = with(density) { 8.dp.toPx() }
 
-    CompositionLocalProvider(LocalTipSide provides tipSideFor(barAbove)) {
-        Box(modifier = Modifier.offset(xDp, yDp)) {
-            Row(
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val maxXPx = (constraints.maxWidth.toFloat() - barWidthPx - marginPx).coerceAtLeast(marginPx)
+        val centerX = ((rect.left + rect.right) / 2.0).toFloat()
+        val xPx = (centerX - barWidthPx / 2f).coerceIn(marginPx, maxXPx)
+        // Auto-flip cleanly below the selection whenever the bar would collide with the top floating TabBar/Toolbar.
+        val barAbove = rect.top.toFloat() - barHeightPx - gap >= topChromeClearancePx
+        val yPx = if (barAbove) {
+            rect.top.toFloat() - barHeightPx - gap
+        } else {
+            (rect.bottom.toFloat() + gap).coerceAtMost((constraints.maxHeight.toFloat() - barHeightPx - marginPx).coerceAtLeast(marginPx))
+        }
+        val xDp = with(density) { xPx.toDp() }
+        val yDp = with(density) { yPx.toDp() }
+        val p = popAnim.value
+
+        CompositionLocalProvider(LocalTipSide provides tipSideFor(barAbove)) {
+            Box(
                 modifier = Modifier
-                    .floatingBar()
-                    .padding(horizontal = BAR_END),
+                    .offset(xDp, yDp)
+                    .onGloballyPositioned { barRectInRoot = it.boundsInRoot() }
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0.5f, if (barAbove) 1f else 0f)
+                        val s = if (tokens.reduceMotion) 1f else lerp(0.86f, 1f, p)
+                        scaleX = s
+                        scaleY = s
+                        alpha = if (tokens.reduceMotion) 1f else (p * 1.4f).coerceIn(0f, 1f)
+                    },
             ) {
+                Row(
+                    modifier = Modifier
+                        .floatingBar(CircleShape)
+                        .padding(horizontal = 6.dp),
+                ) {
                 if (audio != null) {
                     val playing = AudioPlayback.session?.let { it.item === audio && it.playing } == true
                     ActionIcon(if (playing) XnotesIcons.pause else XnotesIcons.play, stringResource(if (playing) R.string.audio_pause else R.string.audio_play)) { host.playSelectedAudio() }
@@ -387,23 +436,22 @@ fun SelectionMenu(
                     }
                 }
             }
-            // [FORK:ui] Change style positioned to the side / above the selected drawing so real-time preview stays visible
+            // [FORK:ui] Change style anchored beside selection inside same-window GPU Liquid Glass overlay (Screen 10)
             if (styleOpen) {
                 SelectionStylePopup(
                     host = host,
                     selectionRect = rect,
+                    anchorBarInRoot = barRectInRoot,
                     barOffsetX = xPx,
                     barOffsetY = yPx,
-                    onDismiss = {
-                        host.restyleSelection(null, null)
-                        styleOpen = false
-                    },
+                    onDismiss = { styleOpen = false },
                 )
             }
-            // [FORK:ui] Placed above the selection bar (away from the drawing) so live rotation is unobstructed
+            // [FORK:ui] Placed above the selection bar (away from the drawing) inside same-window GPU Liquid Glass overlay
             if (rotateOpen && rotates) {
                 SelectionRotatePopup(
                     host = host,
+                    anchorBarInRoot = barRectInRoot,
                     preferAbove = barAbove,
                     onDismiss = {
                         host.finishRotateSelection()
@@ -411,6 +459,7 @@ fun SelectionMenu(
                     },
                 )
             }
+        }
         }
     }
 }
@@ -448,11 +497,13 @@ private fun AudioNameDialog(initial: String, onConfirm: (String) -> Unit, onDism
 private fun SelectionStylePopup(
     host: SelectionMenuHost,
     selectionRect: com.xnotes.core.geometry.Rect,
+    anchorBarInRoot: ComposeRect,
     barOffsetX: Float,
     barOffsetY: Float,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val density = LocalDensity.current
     val opened = remember { host.selectionStyles() }
     val first = opened.firstOrNull()
@@ -460,7 +511,6 @@ private fun SelectionStylePopup(
     var color by remember { mutableStateOf(shared ?: first?.color ?: Rgba(0, 0, 0)) }
     var width by remember { mutableStateOf((first?.width ?: 1.0).toFloat()) }
     val fills = remember { host.selectionFills() }
-    // [FORK:shapes] Real-time shape styling + explicit bottom "Apply to this" / "Apply as default" buttons that close immediately
     val openedShape = remember { host.selectionShapeStyle() }
     var shapeFill by remember { mutableStateOf(openedShape?.fill ?: false) }
     var shapeFillColor by remember { mutableStateOf(openedShape?.fillColor) }
@@ -470,10 +520,10 @@ private fun SelectionStylePopup(
     var shapeDashGap by remember { mutableStateOf((openedShape?.dashGap ?: 8.0).toFloat()) }
     var shapeNeon by remember { mutableStateOf(openedShape?.neon ?: false) }
     var shapeNeonStrength by remember { mutableStateOf((openedShape?.neonStrength ?: 0.6).toFloat()) }
-    // True right after tapping "Match current pen" until any manual colour/width/fill/dash/neon edit occurs.
     var matchingPen by remember { mutableStateOf(false) }
-    // Truthful readout of the persisted Hold-to-Draw default ("Matches current pen" vs "Custom style").
     var savedDefaultIsCustom by remember { mutableStateOf(host.holdShapeDefaultActive && !host.holdShapeFollowsPenStyle) }
+    // Track whether the user explicitly pressed Apply; cancel/outside-dismiss cleanly reverts live previews!
+    var committed by remember { mutableStateOf(false) }
 
     fun currentShapeSnapshot(): com.xnotes.custom.shapes.ShapeStyleSnapshot? {
         val base = openedShape ?: return null
@@ -492,15 +542,22 @@ private fun SelectionStylePopup(
         )
     }
 
-    fun settlePreviews() {
-        host.restyleSelection(null, null)
+    fun commitAndClose() {
+        committed = true
+        host.restyleSelection(null, null, preview = false)
         if (openedShape != null) host.restyleSelectionShapes(null, preview = false)
+        onDismiss()
     }
 
-    fun applyShapeExtras(preview: Boolean = false) {
+    fun cancelAndClose() {
+        if (!committed) host.cancelRestylePreview()
+        onDismiss()
+    }
+
+    fun applyShapeExtras() {
         matchingPen = false
         val snap = currentShapeSnapshot() ?: return
-        host.restyleSelectionShapes(snap, preview = preview)
+        host.restyleSelectionShapes(snap, preview = true)
     }
 
     fun previewCurrentPen() {
@@ -515,22 +572,24 @@ private fun SelectionStylePopup(
         shapeDashLen = pen.dashLength.toFloat()
         shapeDashGap = pen.dashGap.toFloat()
         matchingPen = true
-        val snap = currentShapeSnapshot() ?: return
-        host.applyShapeStyleAtomically(snap)
+        host.restyleSelection(pen.color, pen.shapeWidth, preview = true)
+        currentShapeSnapshot()?.let { host.restyleSelectionShapes(it, preview = true) }
     }
 
-    // Ensure any active slider preview settles into a single undo step if the popup is dismissed mid-drag.
+    // Revert uncommitted preview cleanly if dismissed via back press, outside tap, or disposal.
     DisposableEffect(Unit) {
-        onDispose { settlePreviews() }
+        onDispose {
+            if (!committed) host.cancelRestylePreview()
+        }
     }
 
     // Only dropped colours selected: they have a fill and nothing else to restyle.
     val fillsOnly = first == null
     if (fillsOnly && fills.isEmpty()) return
 
-    val gapPx = with(density) { 12.dp.roundToPx() }
+    val gapPx = with(density) { 14.dp.roundToPx() }
     val marginPx = with(density) { 10.dp.roundToPx() }
-    val positionProvider = remember(selectionRect, barOffsetX, barOffsetY, gapPx, marginPx) {
+    val avoidance = remember(selectionRect, barOffsetX, barOffsetY, gapPx, marginPx) {
         SelectionAvoidancePositionProvider(
             selectionRect = selectionRect,
             barOffsetX = barOffsetX,
@@ -539,57 +598,54 @@ private fun SelectionStylePopup(
             marginPx = marginPx,
         )
     }
+    val overlayHost = LocalLiquidGlassOverlay.current
 
-    Popup(
-        popupPositionProvider = positionProvider,
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(
-            focusable = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            clippingEnabled = false,
-        ),
-    ) {
+    val cardContent: @Composable (animateOwn: Boolean) -> Unit = { animateOwn ->
         ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
             LiquidGlassPopoverCard(
                 modifier = Modifier
                     .width(TOOL_MENU_WIDTH)
                     .heightIn(max = 520.dp),
+                animateEntrance = animateOwn,
             ) {
                 // Pinned header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, top = 10.dp, end = 10.dp, bottom = 4.dp)
-                        .height(30.dp),
+                        .padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 6.dp)
+                        .height(32.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = stringResource(R.string.title_change_style),
-                        color = LocalAppleTokens.current.textPrimary,
-                        fontSize = 15.5.sp,
+                        color = tokens.textPrimary,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.25).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
-                            .applePressClickable(haptic = true, onClick = { settlePreviews(); onDismiss() }),
+                            .background(if (tokens.isDark) Color(0x28FFFFFF) else Color(0x96FFFFFF))
+                            .border(0.8.dp, tokens.glassSpecularTop, CircleShape)
+                            .stylusHoverGlass(CircleShape)
+                            .applePressClickable(haptic = true, onClick = { cancelAndClose() }),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             XnotesIcons.close,
                             contentDescription = stringResource(R.string.close),
-                            tint = LocalAppleTokens.current.textSecondary,
-                            modifier = Modifier.size(16.dp),
+                            tint = tokens.textSecondary,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
 
-                // Scrollable live controls (changes preview in real time on the visible drawing!)
+                // Scrollable live controls (changes preview in real time at 60/120fps on the visible drawing!)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -600,14 +656,14 @@ private fun SelectionStylePopup(
                 ) {
                     MenuCard(buildList<MenuGroup> {
                         if (!fillsOnly) add {
-                            Column(Modifier.padding(10.dp)) {
+                            Column(Modifier.padding(12.dp)) {
                                 PanelCaption(stringResource(R.string.caption_colour))
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     host.hostToolbarColors.forEach { c ->
                                         ColorDot(c.toComposeColor(), selected = color == c) {
                                             color = c
                                             matchingPen = false
-                                            host.restyleSelection(c, null)
+                                            host.restyleSelection(c, null, preview = true)
                                         }
                                     }
                                     ColorPickerDot(
@@ -616,7 +672,7 @@ private fun SelectionStylePopup(
                                         onPick = {
                                             color = it
                                             matchingPen = false
-                                            host.restyleSelection(it, null)
+                                            host.restyleSelection(it, null, preview = true)
                                         },
                                         dismissOnPick = false,
                                     ) { dismiss, pick ->
@@ -647,8 +703,7 @@ private fun SelectionStylePopup(
                 val outline = color
                 Column(Modifier.padding(10.dp)) {
                     PanelCaption(stringResource(R.string.caption_fill_colour))
-                    // The toolbar's own swatches; tapping the chosen one again opens the picker on it, as the toolbar does.
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!fillsOnly) {
                             MatchDot(outline, selected = fill == null || fill == outline) {
                                 fill = null
@@ -667,7 +722,6 @@ private fun SelectionStylePopup(
                                     }
                                 }
                                 if (editingFill == i) {
-                                    // However the picker closes, the drag through it settles as one undo step.
                                     val latest by rememberUpdatedState(fill)
                                     DisposableEffect(Unit) { onDispose { host.refillSelection(latest) } }
                                     ColorPickerPopup(
@@ -700,16 +754,13 @@ private fun SelectionStylePopup(
                     }
                 }
             }
-            // The drag previews live and commits on release, so it is one undo step, not fifty.
+            // Live 60/120fps glass Thickness slider (stays in live preview until Apply; cleanly reverts on Cancel!)
             if (!fillsOnly) add {
                 MenuSlider(
                     stringResource(R.string.caption_thickness),
                     width,
                     DrawStyle.MIN_WIDTH.toFloat()..DrawStyle.MAX_WIDTH.toFloat(),
                     step = ToolConversions.WIDTH_STEP.toFloat(),
-                    onChangeFinished = {
-                        host.restyleSelection(null, null)
-                    },
                 ) { w ->
                     width = w
                     matchingPen = false
@@ -722,15 +773,15 @@ private fun SelectionStylePopup(
                     var editingFill by remember { mutableStateOf<Int?>(null) }
                     MenuSwitch(stringResource(R.string.caption_fill), shapeFill) { on ->
                         shapeFill = on
-                        applyShapeExtras(preview = false)
+                        applyShapeExtras()
                     }
                     if (shapeFill) {
                         Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
                             PanelCaption(stringResource(R.string.caption_fill_colour))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatchDot(color, selected = shapeFillColor == null) {
                                     shapeFillColor = null
-                                    applyShapeExtras(preview = false)
+                                    applyShapeExtras()
                                 }
                                 host.shownSwatches.forEachIndexed { i, c ->
                                     val opaque = c.copy(a = 255)
@@ -741,7 +792,7 @@ private fun SelectionStylePopup(
                                                 editingFill = i
                                             } else {
                                                 shapeFillColor = opaque
-                                                applyShapeExtras(preview = false)
+                                                applyShapeExtras()
                                             }
                                         }
                                         if (editingFill == i) {
@@ -750,14 +801,14 @@ private fun SelectionStylePopup(
                                                 recents = host.hostRecentColors,
                                                 onDismiss = {
                                                     host.rememberSwatchColor(i)
-                                                    applyShapeExtras(preview = false)
+                                                    applyShapeExtras()
                                                     editingFill = null
                                                 },
                                                 onPick = { picked ->
                                                     val p = picked.copy(a = 255)
                                                     host.recolorSwatch(i, p)
                                                     shapeFillColor = p
-                                                    applyShapeExtras(preview = true)
+                                                    applyShapeExtras()
                                                 },
                                             )
                                         }
@@ -771,22 +822,19 @@ private fun SelectionStylePopup(
                             (shapeFillAlpha * 100f).coerceIn(minPct, 100f),
                             minPct..100f,
                             child = true,
-                            onChangeFinished = {
-                                host.restyleSelectionShapes(null, preview = false)
-                            },
                         ) { pct ->
                             shapeFillAlpha = (pct / 100.0).coerceIn(
                                 com.xnotes.core.tools.ShapeConfig.FILL_ALPHA_MIN,
                                 com.xnotes.core.tools.ShapeConfig.FILL_ALPHA_MAX,
                             ).toFloat()
-                            applyShapeExtras(preview = true)
+                            applyShapeExtras()
                         }
                     }
                 }
                 add {
                     MenuSwitch(stringResource(R.string.caption_dashed), shapeDashed) { on ->
                         shapeDashed = on
-                        applyShapeExtras(preview = false)
+                        applyShapeExtras()
                     }
                     if (shapeDashed) {
                         MenuSlider(
@@ -794,31 +842,25 @@ private fun SelectionStylePopup(
                             shapeDashLen,
                             2f..40f,
                             child = true,
-                            onChangeFinished = {
-                                host.restyleSelectionShapes(null, preview = false)
-                            },
                         ) { v ->
                             shapeDashLen = v
-                            applyShapeExtras(preview = true)
+                            applyShapeExtras()
                         }
                         MenuSlider(
                             stringResource(R.string.caption_gap),
                             shapeDashGap,
                             2f..40f,
                             child = true,
-                            onChangeFinished = {
-                                host.restyleSelectionShapes(null, preview = false)
-                            },
                         ) { v ->
                             shapeDashGap = v
-                            applyShapeExtras(preview = true)
+                            applyShapeExtras()
                         }
                     }
                 }
                 add {
                     MenuSwitch(stringResource(R.string.caption_neon), shapeNeon) { on ->
                         shapeNeon = on
-                        applyShapeExtras(preview = false)
+                        applyShapeExtras()
                     }
                     if (shapeNeon) {
                         val intensity = ToolConversions.neonStrengthToIntensity(shapeNeonStrength.toDouble()).toFloat()
@@ -827,12 +869,9 @@ private fun SelectionStylePopup(
                             intensity,
                             0f..100f,
                             child = true,
-                            onChangeFinished = {
-                                host.restyleSelectionShapes(null, preview = false)
-                            },
                         ) { v ->
                             shapeNeonStrength = ToolConversions.intensityToNeonStrength(v.toDouble()).toFloat()
-                            applyShapeExtras(preview = true)
+                            applyShapeExtras()
                         }
                     }
                 }
@@ -854,9 +893,9 @@ private fun SelectionStylePopup(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .background(
-                                                if (matchingPen) palette.selectionBackground.toComposeColor().copy(alpha = 0.55f)
-                                                else Color.Transparent,
+                                                if (matchingPen) tokens.accentSoft else Color.Transparent,
                                             )
+                                            .stylusHoverGlass(RoundedCornerShape(12.dp))
                                             .clickable { previewCurrentPen() }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -875,7 +914,7 @@ private fun SelectionStylePopup(
                                         )
                                         Text(
                                             text = stringResource(R.string.shape_style_match_pen),
-                                            color = palette.text.toComposeColor(),
+                                            color = tokens.textPrimary,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Medium,
                                             modifier = Modifier.weight(1f),
@@ -884,7 +923,7 @@ private fun SelectionStylePopup(
                                         )
                                         Text(
                                             text = tag,
-                                            color = palette.textDim.toComposeColor(),
+                                            color = tokens.textSecondary,
                                             fontSize = 11.5.sp,
                                             maxLines = 1,
                                         )
@@ -892,7 +931,7 @@ private fun SelectionStylePopup(
                                             Icon(
                                                 XnotesIcons.check,
                                                 contentDescription = null,
-                                                tint = palette.accent.toComposeColor(),
+                                                tint = tokens.accent,
                                                 modifier = Modifier.size(15.dp),
                                             )
                                         }
@@ -912,7 +951,7 @@ private fun SelectionStylePopup(
                                             if (savedDefaultIsCustom) R.string.shape_style_default_hint
                                             else R.string.shape_style_default_pen_hint,
                                         ),
-                                        color = palette.textDim.toComposeColor(),
+                                        color = tokens.textSecondary,
                                         fontSize = 11.5.sp,
                                         modifier = Modifier.weight(1f).padding(end = 8.dp),
                                     )
@@ -928,24 +967,24 @@ private fun SelectionStylePopup(
                     } else if (!fillsOnly) {
                         Text(
                             stringResource(R.string.change_style_hint),
-                            color = palette.textDim.toComposeColor(),
+                            color = tokens.textSecondary,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 2.dp),
                         )
                     }
                 }
 
-                // Pinned bottom Apply buttons: apply & immediately close the popup
+                // Pinned bottom glowing cobalt Liquid Glass Apply pill (Screen 10)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.dp)
-                        .background(palette.border.withAlpha(120).toComposeColor()),
+                        .height(0.75.dp)
+                        .background(tokens.separator),
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (openedShape != null) {
@@ -953,17 +992,16 @@ private fun SelectionStylePopup(
                             label = stringResource(R.string.shape_style_apply_this),
                             primary = false,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                settlePreviews()
-                                onDismiss()
-                            },
+                            onClick = { commitAndClose() },
                         )
                         StyleActionButton(
                             label = stringResource(R.string.shape_style_apply_default),
                             primary = true,
                             modifier = Modifier.weight(1f),
                             onClick = {
-                                settlePreviews()
+                                committed = true
+                                host.restyleSelection(null, null, preview = false)
+                                host.restyleSelectionShapes(null, preview = false)
                                 if (matchingPen) {
                                     host.resetHoldShapeDefault()
                                     savedDefaultIsCustom = false
@@ -985,19 +1023,47 @@ private fun SelectionStylePopup(
                             label = stringResource(R.string.apply),
                             primary = true,
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = {
-                                settlePreviews()
-                                onDismiss()
-                            },
+                            onClick = { commitAndClose() },
                         )
                     }
                 }
             }
         }
     }
+
+    if (overlayHost != null) {
+        AnchoredLiquidGlassOverlay(
+            anchorInRoot = anchorBarInRoot,
+            onDismiss = { cancelAndClose() },
+            positioner = { anchorInContainer, overlaySize, containerSize, _ ->
+                val anchorInt = IntRect(
+                    left = anchorInContainer.left.roundToInt(),
+                    top = anchorInContainer.top.roundToInt(),
+                    right = anchorInContainer.right.roundToInt(),
+                    bottom = anchorInContainer.bottom.roundToInt(),
+                )
+                avoidance.calculatePosition(anchorInt, containerSize, LayoutDirection.Ltr, overlaySize)
+            },
+        ) {
+            cardContent(false)
+        }
+    } else {
+        Popup(
+            popupPositionProvider = avoidance,
+            onDismissRequest = { cancelAndClose() },
+            properties = PopupProperties(
+                focusable = false,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
+                clippingEnabled = false,
+            ),
+        ) {
+            cardContent(true)
+        }
+    }
 }
 
-// [FORK:shapes] Explicit bottom Apply button ("Apply to this" / "Apply as default") that commits & closes Change style
+// Glowing translucent Cobalt Liquid Glass capsule Apply pill (Screen 10)
 @Composable
 private fun StyleActionButton(
     label: String,
@@ -1005,32 +1071,18 @@ private fun StyleActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.small
-    val bg = if (primary) palette.accent.toComposeColor() else palette.bg.toComposeColor()
-    val border = if (primary) palette.accent.toComposeColor() else palette.border.toComposeColor()
-    val fg = if (primary) {
-        if (palette.accent.luminance() > 0.55) Color(0xFF1C1E24) else Color.White
-    } else {
-        palette.text.toComposeColor()
-    }
-    Box(
-        modifier = modifier
-            .height(36.dp)
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, border, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
+    if (primary) {
+        LiquidGlassCobaltPill(
             text = label,
-            color = fg,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            onClick = onClick,
+            modifier = modifier,
+            height = 42.dp,
+        )
+    } else {
+        AppleTintedButton(
+            text = label,
+            onClick = onClick,
+            modifier = modifier,
         )
     }
 }
@@ -1107,10 +1159,12 @@ private class SelectionAvoidancePositionProvider(
 @Composable
 private fun SelectionRotatePopup(
     host: SelectionMenuHost,
+    anchorBarInRoot: ComposeRect,
     preferAbove: Boolean,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val density = LocalDensity.current
     val initialDeg = remember { host.selectionRotationDegrees().roundToInt().toFloat().coerceIn(0f, 360f) }
     var committedDeg by remember { mutableStateOf(initialDeg) }
@@ -1122,141 +1176,158 @@ private fun SelectionRotatePopup(
 
     val gapPx = with(density) { 8.dp.roundToPx() }
     val marginPx = with(density) { 8.dp.roundToPx() }
-    val positionProvider = remember(preferAbove, gapPx, marginPx) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: IntRect,
-                windowSize: IntSize,
-                layoutDirection: LayoutDirection,
-                popupContentSize: IntSize,
-            ): IntOffset {
-                val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
-                val x = (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
-                    .coerceIn(marginPx, maxX)
-                val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
-                val y = if (preferAbove) {
-                    // Always sit ABOVE the selection bar so the drawing preview below remains unobstructed.
-                    (anchorBounds.top - popupContentSize.height - gapPx).coerceIn(marginPx, maxY)
-                } else {
-                    // Selection is touching the top edge (bar flipped below it): stay BELOW the bar away from the drawing.
-                    (anchorBounds.bottom + gapPx).coerceIn(marginPx, maxY)
-                }
-                return IntOffset(x, y)
-            }
-        }
-    }
+    val overlayHost = LocalLiquidGlassOverlay.current
 
-    Popup(
-        popupPositionProvider = positionProvider,
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(
-            focusable = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            clippingEnabled = false,
-        ),
-    ) {
+    val rotateCard: @Composable (Boolean) -> Unit = { animateOwn ->
         LiquidGlassPopoverCard(
-            modifier = Modifier
-                .width(268.dp),
+            modifier = Modifier.width(276.dp),
+            animateEntrance = animateOwn,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.rotate),
-                    color = LocalAppleTokens.current.textPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "${angle.roundToInt()}°",
-                    color = LocalAppleTokens.current.accentText,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(end = 6.dp),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .applePressClickable(haptic = true, onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        XnotesIcons.close,
-                        contentDescription = stringResource(R.string.close),
-                        tint = palette.textDim.toComposeColor(),
-                        modifier = Modifier.size(15.dp),
+                    Text(
+                        text = stringResource(R.string.rotate),
+                        color = tokens.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-            }
-            Slider(
-                value = angle,
-                onValueChange = { raw ->
-                    val snapped = raw.roundToInt().toFloat().coerceIn(0f, 360f)
-                    angle = snapped
-                    host.rotateSelectionBy((snapped - committedDeg).toDouble(), preview = true)
-                },
-                onValueChangeFinished = {
-                    val delta = (angle - committedDeg).toDouble()
-                    host.rotateSelectionBy(delta, preview = false)
-                    committedDeg = angle
-                },
-                valueRange = 0f..360f,
-                steps = 359,
-                colors = NoTicks,
-                modifier = Modifier.fillMaxWidth().height(28.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val chipShape = MaterialTheme.shapes.small
-                val currentMod = angle.roundToInt() % 360
-                for (preset in intArrayOf(0, 90, 180, 270)) {
-                    val selected = currentMod == preset
+                    Text(
+                        text = "${angle.roundToInt()}°",
+                        color = tokens.accentText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(28.dp)
-                            .clip(chipShape)
-                            .background(
-                                (if (selected) palette.selectionBackground else palette.bg).toComposeColor(),
-                            )
-                            .border(
-                                1.dp,
-                                (if (selected) palette.accent else palette.border).toComposeColor(),
-                                chipShape,
-                            )
-                            .clickable {
-                                val target = preset.toFloat()
-                                val delta = (target - committedDeg).toDouble()
-                                angle = target
-                                host.rotateSelectionBy(delta, preview = false)
-                                committedDeg = target
-                            },
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .stylusHoverGlass(CircleShape)
+                            .applePressClickable(haptic = true, onClick = onDismiss),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "$preset°",
-                            color = (if (selected) LocalAppleTokens.current.accentText else LocalAppleTokens.current.textPrimary),
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
+                        Icon(
+                            XnotesIcons.close,
+                            contentDescription = stringResource(R.string.close),
+                            tint = tokens.textSecondary,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
+                LiquidGlassSlider(
+                    value = angle,
+                    onValueChange = { raw ->
+                        val snapped = raw.roundToInt().toFloat().coerceIn(0f, 360f)
+                        angle = snapped
+                        host.rotateSelectionBy((snapped - committedDeg).toDouble(), preview = true)
+                    },
+                    onValueChangeFinished = {
+                        val delta = (angle - committedDeg).toDouble()
+                        host.rotateSelectionBy(delta, preview = false)
+                        committedDeg = angle
+                    },
+                    valueRange = 0f..360f,
+                    steps = 359,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val chipShape = CircleShape
+                    val currentMod = angle.roundToInt() % 360
+                    for (preset in intArrayOf(0, 90, 180, 270)) {
+                        val selected = currentMod == preset
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp)
+                                .clip(chipShape)
+                                .background(if (selected) tokens.accentSoft else tokens.glassInnerTile)
+                                .border(1.dp, if (selected) tokens.accent else tokens.glassInnerRim, chipShape)
+                                .stylusHoverGlass(chipShape)
+                                .applePressClickable {
+                                    val target = preset.toFloat()
+                                    val delta = (target - committedDeg).toDouble()
+                                    angle = target
+                                    host.rotateSelectionBy(delta, preview = false)
+                                    committedDeg = target
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "$preset°",
+                                color = if (selected) tokens.accentText else tokens.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    if (overlayHost != null) {
+        AnchoredLiquidGlassOverlay(
+            anchorInRoot = anchorBarInRoot,
+            onDismiss = onDismiss,
+            positioner = { anchorInContainer, overlaySize, containerSize, _ ->
+                val maxX = (containerSize.width - overlaySize.width - marginPx).coerceAtLeast(marginPx)
+                val x = (anchorInContainer.center.x.roundToInt() - overlaySize.width / 2).coerceIn(marginPx, maxX)
+                val maxY = (containerSize.height - overlaySize.height - marginPx).coerceAtLeast(marginPx)
+                val y = if (preferAbove) {
+                    (anchorInContainer.top.roundToInt() - overlaySize.height - gapPx).coerceIn(marginPx, maxY)
+                } else {
+                    (anchorInContainer.bottom.roundToInt() + gapPx).coerceIn(marginPx, maxY)
+                }
+                IntOffset(x, y)
+            },
+        ) {
+            rotateCard(false)
+        }
+    } else {
+        val positionProvider = remember(preferAbove, gapPx, marginPx) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize,
+                ): IntOffset {
+                    val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                    val x = (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2).coerceIn(marginPx, maxX)
+                    val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+                    val y = if (preferAbove) {
+                        (anchorBounds.top - popupContentSize.height - gapPx).coerceIn(marginPx, maxY)
+                    } else {
+                        (anchorBounds.bottom + gapPx).coerceIn(marginPx, maxY)
+                    }
+                    return IntOffset(x, y)
+                }
             }
+        }
+        Popup(
+            popupPositionProvider = positionProvider,
+            onDismissRequest = onDismiss,
+            properties = PopupProperties(
+                focusable = false,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
+                clippingEnabled = false,
+            ),
+        ) {
+            rotateCard(true)
         }
     }
 }
@@ -1340,11 +1411,18 @@ fun ScreenshotMenu(editor: Editor, onShare: (java.io.File) -> Unit) {
 
 @Composable
 private fun ActionIcon(icon: ImageVector, desc: String, enabled: Boolean = true, shortcut: String? = null, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val tint = palette.text.toComposeColor().let { if (enabled) it else it.copy(alpha = 0.35f) }
+    val tokens = LocalAppleTokens.current
+    val tint = tokens.textPrimary.let { if (enabled) it else it.copy(alpha = 0.35f) }
     Tooltip(desc, shortcut = shortcut) {
-        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(46.dp)) {
-            Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(22.dp))
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .stylusHoverGlass(CircleShape, enabled = enabled)
+                .applePressClickable(enabled = enabled, pressedScale = 0.90f, haptic = true, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(21.dp))
         }
     }
 }

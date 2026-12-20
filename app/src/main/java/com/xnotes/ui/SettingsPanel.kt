@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.shadow
+import com.xnotes.ui.theme.AppleMotion
 import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.LiquidGlassSlider
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.appleDirectionalTransition
 import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.nested
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -254,20 +257,21 @@ internal fun PanelSegmented(
 ) {
     val tokens = LocalAppleTokens.current
     val safeSelected = selected.coerceIn(0, (count - 1).coerceAtLeast(0))
-    val outer = RoundedCornerShape(11.dp)
-    val inner = RoundedCornerShape(8.dp)
+    val outer = CircleShape
+    val inner = CircleShape
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .height(height + 6.dp)
             .clip(outer)
             .background(tokens.segTrack)
+            .border(0.7.dp, tokens.glassOuterRing, outer)
             .padding(3.dp),
     ) {
         val segW = maxWidth / count.coerceAtLeast(1)
         val thumbX by animateDpAsState(
             targetValue = segW * safeSelected,
-            animationSpec = if (tokens.reduceMotion) tween(90) else spring(dampingRatio = 0.78f, stiffness = 460f),
+            animationSpec = if (tokens.reduceMotion) tween(90) else AppleMotion.pillMorph(),
             label = "PanelSegThumb",
         )
         Box(
@@ -275,9 +279,10 @@ internal fun PanelSegmented(
                 .offset(x = thumbX)
                 .width(segW)
                 .fillMaxHeight()
-                .shadow(2.dp, inner, ambientColor = Color(0x1C000000), spotColor = Color(0x20000000))
+                .shadow(3.dp, inner, ambientColor = Color(0x180F172A), spotColor = Color(0x220F172A))
                 .clip(inner)
-                .background(tokens.segThumb),
+                .background(tokens.segThumb)
+                .border(0.8.dp, tokens.glassSpecularTop, inner),
         )
         Row(Modifier.fillMaxSize()) {
             for (i in 0 until count) {
@@ -286,6 +291,8 @@ internal fun PanelSegmented(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .clip(inner)
+                        .stylusHoverGlass(inner)
                         .clickable(role = Role.Tab) { onSelect(i) }
                         .padding(horizontal = 6.dp),
                     contentAlignment = Alignment.Center,
@@ -367,13 +374,13 @@ internal fun PanelSlider(
     onChange: (Float) -> Unit,
 ) {
     PanelCaption(label) { CaptionValue(value) }
-    Slider(
+    LiquidGlassSlider(
         value = position.coerceIn(range.start, range.endInclusive),
         onValueChange = onChange,
         onValueChangeFinished = onChangeFinished,
         valueRange = range,
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth().height(32.dp),
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 

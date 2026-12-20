@@ -51,9 +51,11 @@ import com.xnotes.core.model.Rgba
 import com.xnotes.settings.SwatchRole
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.LiquidGlassSlider
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
@@ -92,12 +94,13 @@ internal fun ToolMenu(
         ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
             Column(Modifier.width(width).padding(horizontal = 10.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Held in from the sheet's round corners, which a title or chip at the cards' edge would crowd.
-                Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, end = 4.dp).height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, end = 4.dp).height(34.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         title,
-                        color = LocalPalette.current.text.toComposeColor(),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
+                        color = LocalAppleTokens.current.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.25).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -185,15 +188,13 @@ internal fun MenuSlider(
     val number = if (step % 1f != 0f) "%.1f".format(shown).trimEnd('0').trimEnd('.', ',') else "%.0f".format(shown)
     Column(Modifier.padding(start = 10.dp, end = 10.dp, top = if (child) 0.dp else 10.dp, bottom = 8.dp)) {
         PanelCaption(label) { CaptionValue(number) }
-        Slider(
+        LiquidGlassSlider(
             value = shown,
             onValueChange = { onChange(if (step > 0f) snapTo(it, range, step) else it) },
             onValueChangeFinished = onChangeFinished,
             valueRange = range,
             steps = if (step > 0f) (((range.endInclusive - range.start) / step).roundToInt() - 1).coerceAtLeast(0) else 0,
-            // Stops this fine would draw as a speckled track; the value already names each one.
-            colors = if (step > 0f) NoTicks else SliderDefaults.colors(),
-            modifier = Modifier.fillMaxWidth().height(32.dp),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -245,13 +246,12 @@ internal fun ParamSlider(
                 }
             }
         }
-        Slider(
+        LiquidGlassSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
             steps = steps,
-            colors = if (steps > 0) NoTicks else SliderDefaults.colors(),
-            modifier = Modifier.fillMaxWidth().height(32.dp),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

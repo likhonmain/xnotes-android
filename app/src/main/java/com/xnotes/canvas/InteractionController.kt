@@ -309,7 +309,19 @@ class InteractionController(
     private val toolConfigs: MutableMap<Tool, ToolConfig> =
         Tool.entries.associateWith { ToolDefaults.configFor(it) }.toMutableMap()
 
+    /** Callback fired when high-speed stylus ink, erase, or pinch-zoom starts/ends so GPU backdrop blur pauses cleanly. */
+    var onBackdropFreezeChanged: ((Boolean) -> Unit)? = null
+    private var backdropFrozen = false
+
     private var mode = PointerMode.IDLE
+        set(value) {
+            field = value
+            val freeze = value == PointerMode.DRAW || value == PointerMode.PINCH || value == PointerMode.ERASE
+            if (freeze != backdropFrozen) {
+                backdropFrozen = freeze
+                onBackdropFreezeChanged?.invoke(freeze)
+            }
+        }
 
     // DRAW
     private var liveStrokeField: Stroke? = null
@@ -4628,6 +4640,25 @@ class InteractionController(
         requestRender()
     }
 
+    /** Revert any active Change Style preview edits back to their original pre-preview baseline cleanly. */
+    fun cancelRestylePreview() {
+        var changed = false
+        restyleBaseline?.let { baseline ->
+            for ((item, before) in baseline) before.applyTo(item)
+            restyleBaseline = null
+            changed = true
+        }
+        shapeExtrasBaseline?.let { baseline ->
+            for ((shape, before) in baseline) before.applyTo(shape)
+            shapeExtrasBaseline = null
+            changed = true
+        }
+        if (changed) {
+            onContentChanged()
+            requestRender()
+        }
+    }
+
     fun escape() {
         // Out of a box being typed in, which is left selected as a press off it leaves it.
         if (editingText != null) {
@@ -5443,48 +5474,64 @@ class InteractionController(
                 }
             }
 
-            // Selection chrome.
-            val accent = chromePen(1.3)
+            // Selection chrome: luminous cobalt glass lasso trail & bounding box (Screens 09 & 10).
+            val cobalt = state.palette.accent
+            val accent = chromePen(1.7)
+            val glowPen = Pen(cobalt.withAlpha(64), 5.5, cosmetic = true)
             // Search matches, then the flow caret + selection highlight, under the selection chrome; then the PDF's.
             searchTints?.draw(r)
             flowText?.drawOverlay(r)
             pdfText?.drawOverlay(r)
 
             when {
-                mode == PointerMode.BAND -> bandRect?.let { r.strokeRect(it, accent) }
+                mode == PointerMode.BAND -> bandRect?.let {
+                    r.strokeRect(it, glowPen)
+                    r.strokeRect(it, accent)
+                }
                 mode == PointerMode.TEXT_DRAG -> textDragRect?.let { r.strokePolygon(boxFrame(it), boxFramePen()) }
-                mode == PointerMode.LASSO_DRAW && lassoPoints.size >= 2 ->
-                    r.strokePolyline(lassoPoints, chromePen(1.3))
+                mode == PointerMode.LASSO_DRAW && lassoPoints.size >= 2 -> {
+                    // Crisp luminous cobalt trail with subtle ambient outer glow (zero input latency).
+                    r.strokePolyline(lassoPoints, Pen(cobalt.withAlpha(72), 6.0, cosmetic = true))
+                    r.strokePolyline(lassoPoints, chromePen(2.0))
+                }
                 selection.isNotEmpty() ->
                     selectionChromeBox()?.let { obb ->
                         val corners = obb.corners().map { Pt(it.x + moveOffset.x, it.y + moveOffset.y) }
-                        // A lone text box wears its own quiet frame; everything else the marquee.
-                        if (loneTextBox() != null) r.strokePolygon(boxFrame(Rect.bounding(corners)), boxFramePen()) else r.strokePolygon(corners, accent)
+                        if (loneTextBox() != null) {
+                            r.strokePolygon(boxFrame(Rect.bounding(corners)), boxFramePen())
+                        } else {
+                            // Sleek luminous cobalt glass selection bounding frame (Screens 09 & 10)
+                            r.strokePolygon(corners, Pen(cobalt.withAlpha(54), 5.5, cosmetic = true))
+                            r.strokePolygon(corners, Pen(cobalt.withAlpha(225), 1.8, cosmetic = true))
+                        }
                     }
             }
 
-            // Resize + rotate handles for the settled selection (single, multi, or mixed).
+            // Circular frosted glass corner resize handles + rotation grip (Screens 09 & 10).
             if (selection.isNotEmpty() && mode != PointerMode.BAND && mode != PointerMode.LASSO_DRAW) {
                 val side = HANDLE_SIZE / state.zoom
-                // Rotate grip: a short stem out from the box's top edge up to a round handle.
+                val handleRadius = side * 0.56
+                val frostedGlassFill = if (state.palette.isDark) Rgba(36, 40, 52, 232) else Rgba(255, 255, 255, 238)
+                val ambientHalo = cobalt.withAlpha(56)
+                val crispCobaltRing = Pen(cobalt, 1.9, cosmetic = true)
+
+                // Rotate grip: slender luminous cobalt stem up to a circular frosted glass handle.
                 selectionRotatePoint()?.let { rp ->
                     selectionChromeBox()?.let { obb ->
                         val base = ResizeMath.obbTopMid(obb)
                         val stemTop = Pt(base.x + moveOffset.x, base.y + moveOffset.y)
                         val grip = Pt(rp.x + moveOffset.x, rp.y + moveOffset.y)
-                        r.strokePolyline(listOf(grip, stemTop), Pen(state.palette.accent, 1.3, cosmetic = true))
-                        r.fillCircle(grip, side * 0.6, state.palette.accent)
+                        r.strokePolyline(listOf(grip, stemTop), Pen(cobalt.withAlpha(195), 1.6, cosmetic = true))
+                        r.fillCircle(grip, handleRadius * 1.38, ambientHalo)
+                        r.fillCircle(grip, handleRadius * 1.08, frostedGlassFill)
+                        r.strokeEllipse(grip, handleRadius * 1.08, handleRadius * 1.08, crispCobaltRing)
                     }
                 }
-                val round = loneTextBox() != null
                 for (h in selectionResizeHandles()) {
                     val c = Pt(h.content.x + moveOffset.x, h.content.y + moveOffset.y)
-                    if (round) {
-                        r.fillCircle(c, side * BOX_HANDLE_RADIUS + BOX_HANDLE_RING / state.zoom, state.palette.paper)
-                        r.fillCircle(c, side * BOX_HANDLE_RADIUS, state.palette.accent)
-                    } else {
-                        r.fillRect(Rect(c.x - side / 2, c.y - side / 2, side, side), state.palette.accent)
-                    }
+                    r.fillCircle(c, handleRadius * 1.38, ambientHalo)
+                    r.fillCircle(c, handleRadius, frostedGlassFill)
+                    r.strokeEllipse(c, handleRadius, handleRadius, crispCobaltRing)
                 }
                 drawEditDots(r)
                 drawConnectorChrome(r)

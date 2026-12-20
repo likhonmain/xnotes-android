@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.xnotes.ui.theme.stylusHoverGlass
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -74,60 +76,60 @@ fun FloatingPageIndicator(
 ) {
     if (editor.canvasOpen || editor.readOnly || editor.pageCount <= 0) return
 
-    val palette = LocalPalette.current
+    val tokens = LocalAppleTokens.current
     val currentPage = (editor.pageIndex + 1).coerceIn(1, editor.pageCount)
     val pageCount = editor.pageCount
     val zoomPercent = editor.zoomPercent
     var dialogOpen by remember { mutableStateOf(false) }
 
-    val pillShape = RoundedCornerShape(22.dp)
+    // Screen 07: Compact horizontal floating Liquid Glass page/zoom capsule pill (3 / 114 | 126%)
+    val pillShape = CircleShape
     val tabularStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
     val goToPageLabel = stringResource(R.string.title_go_to_page)
     val fitWidthLabel = stringResource(R.string.fit_width)
 
     Row(
         modifier = modifier
-            .liquidGlassSurface(shape = pillShape, elevation = 12.dp, strong = false)
+            .liquidGlassSurface(shape = pillShape, elevation = 14.dp, strong = false, blurRadius = 16.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {},
             )
-            .height(44.dp),
+            .height(38.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left half: stacked current / total page fraction -> opens Go to page FrostedModalSheet
-        Column(
+        // Left half: crisp `3 / 114` -> opens Go to page FrostedModalSheet
+        Row(
             modifier = Modifier
-                .widthIn(min = 52.dp)
+                .clip(CircleShape)
+                .stylusHoverGlass(CircleShape)
                 .applePressClickable(haptic = true, role = Role.Button) { dialogOpen = true }
                 .semantics { contentDescription = "$goToPageLabel ($currentPage / $pageCount)" }
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = currentPage.toString(),
-                color = palette.text.toComposeColor(),
-                fontSize = 12.sp,
-                lineHeight = 14.sp,
+                color = tokens.textPrimary,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 style = tabularStyle,
                 maxLines = 1,
             )
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 2.dp)
-                    .width(24.dp)
-                    .height(1.dp)
-                    .background(palette.border.toComposeColor()),
+            Text(
+                text = "/",
+                color = tokens.textMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Normal,
+                maxLines = 1,
             )
             Text(
                 text = pageCount.toString(),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Normal,
+                color = tokens.textSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
                 style = tabularStyle,
                 maxLines = 1,
             )
@@ -137,23 +139,25 @@ fun FloatingPageIndicator(
         Box(
             modifier = Modifier
                 .width(1.dp)
-                .height(22.dp)
-                .background(palette.border.toComposeColor()),
+                .height(18.dp)
+                .background(tokens.separator),
         )
 
         // Right half: zoom percentage -> fit to width
         Box(
             modifier = Modifier
+                .clip(CircleShape)
+                .stylusHoverGlass(CircleShape)
                 .applePressClickable(haptic = true, role = Role.Button) { editor.fitWidth() }
                 .semantics { contentDescription = "$fitWidthLabel ($zoomPercent%)" }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 13.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "$zoomPercent%",
-                color = palette.text.toComposeColor(),
+                color = tokens.textPrimary,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 style = tabularStyle,
                 maxLines = 1,
             )

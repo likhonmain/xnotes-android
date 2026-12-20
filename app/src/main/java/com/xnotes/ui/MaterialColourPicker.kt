@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,7 +51,11 @@ import com.xnotes.settings.MaterialColourMode
 import com.xnotes.settings.MaterialStyle
 import com.xnotes.settings.Preferences
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.LiquidGlassColorOrb
+import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 
 private data class ColourPreset(@param:StringRes val name: Int, val accent: Rgba, val surface: Rgba? = null)
@@ -155,41 +163,87 @@ internal fun MaterialColourPicker(prefs: Preferences, update: (Preferences) -> U
 
 @Composable
 private fun SingleColourChoice(preset: ColourPreset, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val palette = LocalPalette.current
     val name = stringResource(preset.name)
-    val shape = MaterialTheme.shapes.small
-    Box(
-        Modifier.size(singleColourSize).alpha(if (enabled) 1f else 0.4f).clip(shape)
-            .border(2.dp, if (selected) palette.accent.toComposeColor() else Color.Transparent, shape)
-            .semantics { contentDescription = name }
-            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(4.dp),
-    ) {
-        Box(Modifier.size(24.dp).clip(MaterialTheme.shapes.extraSmall).background(preset.accent.toComposeColor()))
-    }
+    LiquidGlassColorOrb(
+        color = preset.accent.toComposeColor(),
+        selected = selected,
+        onClick = onClick,
+        size = 36.dp,
+        enabled = enabled,
+        label = name,
+    )
 }
 
+/** Glossy dual-tone capsule swatch tile with glowing active cobalt ring & check badge (Screen 03). */
 @Composable
 private fun PresetChoice(preset: ColourPreset, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.small
-    val foreground = if (selected) palette.selectionForeground else palette.text
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(16.dp)
+    val accentCol = preset.accent.toComposeColor()
+    val surfCol = (preset.surface ?: preset.accent).toComposeColor()
     Column(
-        modifier.alpha(if (enabled) 1f else 0.4f).clip(shape)
-            .background((if (selected) palette.selectionBackground else palette.surface).toComposeColor())
-            .border(1.dp, (if (selected) palette.accent else palette.border).toComposeColor(), shape)
-            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .heightIn(min = 48.dp).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier
+            .alpha(if (enabled) 1f else 0.4f)
+            .shadow(
+                elevation = if (selected) 8.dp else 3.dp,
+                shape = shape,
+                ambientColor = if (selected) tokens.accent.copy(alpha = 0.25f) else Color(0x0E0F172A),
+                spotColor = if (selected) tokens.accent.copy(alpha = 0.34f) else Color(0x140F172A),
+            )
+            .clip(shape)
+            .background(if (selected) tokens.accentSoft else tokens.glassInnerTile)
+            .border(
+                width = if (selected) 1.6.dp else 0.9.dp,
+                color = if (selected) tokens.accent else tokens.glassInnerRim,
+                shape = shape,
+            )
+            .stylusHoverGlass(shape, enabled = enabled)
+            .applePressClickable(enabled = enabled, pressedScale = 0.96f, haptic = true, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(9.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Row(Modifier.fillMaxWidth().height(16.dp).clip(MaterialTheme.shapes.extraSmall), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box(Modifier.weight(1f).height(16.dp).background(preset.accent.toComposeColor()))
-            preset.surface?.let { Box(Modifier.weight(1f).height(16.dp).background(it.toComposeColor())) }
+        // Glossy dual-tone glass capsule bar
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .clip(CircleShape)
+                .border(0.75.dp, Color.White.copy(alpha = 0.55f), CircleShape),
+        ) {
+            Row(Modifier.fillMaxWidth().height(20.dp)) {
+                Box(Modifier.weight(1f).height(20.dp).background(accentCol))
+                Box(Modifier.weight(1f).height(20.dp).background(surfCol))
+            }
+            // Glossy top specular glass reflection
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), Color.Transparent))),
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(preset.name), color = foreground.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (selected) Icon(XnotesIcons.check, null, tint = foreground.toComposeColor(), modifier = Modifier.size(14.dp))
+            Text(
+                stringResource(preset.name),
+                color = if (selected) tokens.accentText else tokens.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (selected) {
+                Box(
+                    Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(tokens.accentFill),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(XnotesIcons.check, null, tint = tokens.accentFillInk, modifier = Modifier.size(10.dp))
+                }
+            }
         }
     }
 }
@@ -198,30 +252,43 @@ private fun PresetChoice(preset: ColourPreset, selected: Boolean, enabled: Boole
 private fun CustomColourField(
     label: String, colour: Rgba, enabled: Boolean, modifier: Modifier, compact: Boolean = false, onPick: (Rgba) -> Unit,
 ) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.small
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(16.dp)
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
-            Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clip(shape)
-                .background(palette.surface.toComposeColor()).border(1.dp, palette.border.toComposeColor(), shape)
-                .clickable(enabled = enabled, role = Role.Button) { open = true }
-                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = if (compact) 6.dp else 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier
+                .fillMaxWidth()
+                .alpha(if (enabled) 1f else 0.4f)
+                .clip(shape)
+                .background(tokens.glassInnerTile)
+                .border(0.9.dp, tokens.glassInnerRim, shape)
+                .stylusHoverGlass(shape, enabled = enabled)
+                .applePressClickable(enabled = enabled, role = Role.Button) { open = true }
+                .heightIn(min = 54.dp)
+                .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.size(if (compact) 20.dp else 24.dp).clip(MaterialTheme.shapes.extraSmall).background(colour.toComposeColor()))
+            Box(
+                Modifier
+                    .size(if (compact) 22.dp else 26.dp)
+                    .clip(CircleShape)
+                    .background(colour.toComposeColor())
+                    .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+            )
             if (compact) {
-                Text(label, color = palette.text.toComposeColor(), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(label, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             } else {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(label, color = palette.text.toComposeColor(), fontSize = 12.sp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(label, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text(
                         Rgba.toHex(colour).uppercase(),
-                        color = palette.textDim.toComposeColor(), fontSize = 12.sp,
+                        color = tokens.textSecondary, fontSize = 11.5.sp,
                     )
                 }
             }
-            Icon(XnotesIcons.palette, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+            Icon(XnotesIcons.palette, null, tint = tokens.textSecondary, modifier = Modifier.size(16.dp))
         }
         if (open && enabled) ColorPickerPopup(colour, emptyList(), { open = false }, onPick)
     }

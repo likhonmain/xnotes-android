@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.RenderNode
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
@@ -83,6 +85,23 @@ class CanvasView @JvmOverloads constructor(
 
     /** Hardware keys arriving while this view holds focus (flow text sessions), fed to the Editor. */
     var onKey: ((android.view.KeyEvent) -> Boolean)? = null
+
+    /** Optional GPU backdrop bridge so floating Liquid Glass chrome blurs live PDF & ink behind it at 120fps. */
+    var backdropBridge: com.xnotes.ui.theme.LiquidGlassBackdropState? = null
+        set(value) {
+            field?.registerCanvasNode(null)
+            field = value
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && value != null) {
+                backdropNode?.let { value.registerCanvasNode(it) }
+            }
+        }
+
+    private var backdropNode: RenderNode? = null
+    private var backdropNotifyPosted = false
+    private val backdropNotifyRunnable = Runnable {
+        backdropNotifyPosted = false
+        backdropBridge?.notifyCanvasFrame()
+    }
 
     override fun onCheckIsTextEditor(): Boolean = flowInput?.sessionActive == true
 
@@ -374,6 +393,9 @@ class CanvasView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(backdropNotifyRunnable)
+        backdropNotifyPosted = false
+        backdropBridge?.registerCanvasNode(null)
         cacheExecutor?.shutdown()
         mainHandler.removeCallbacks(debugTick)
         mainHandler.removeCallbacks(sharpDebounce)
@@ -399,6 +421,38 @@ class CanvasView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         val st = state ?: return
+        val bridge = backdropBridge
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            bridge != null &&
+            bridge.hasActiveConsumers &&
+            !bridge.interactionFrozen &&
+            canvas.isHardwareAccelerated &&
+            width > 0 &&
+            height > 0
+        ) {
+            val node = backdropNode ?: RenderNode("BrokenNoteCanvasBackdrop").also {
+                backdropNode = it
+                bridge.registerCanvasNode(it)
+            }
+            node.setPosition(0, 0, width, height)
+            val rec = node.beginRecording(width, height)
+            try {
+                renderScene(rec, st)
+            } finally {
+                node.endRecording()
+            }
+            canvas.drawRenderNode(node)
+            if (!backdropNotifyPosted) {
+                backdropNotifyPosted = true
+                postOnAnimation(backdropNotifyRunnable)
+            }
+        } else {
+            renderScene(canvas, st)
+        }
+    }
+
+    private fun renderScene(canvas: Canvas, st: CanvasState) {
         canvas.drawColor(st.palette.bg.toArgb())
         // Room made and its page's caches rebuilt to hold it: the page draws as any other again.
         st.roomView?.let { v -> if (!v.live && st.roomSettled(v.page)) st.roomView = null }

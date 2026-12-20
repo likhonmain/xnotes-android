@@ -97,19 +97,22 @@ import com.xnotes.ui.MenuDivider
 import com.xnotes.ui.MenuItem
 import com.xnotes.ui.Tooltip
 import com.xnotes.ui.panelColors
+import com.xnotes.ui.theme.AppleMotion
 import com.xnotes.ui.theme.ColorMath
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.Palette
 import com.xnotes.ui.theme.liquidGlassSurface
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
 
 /** Standard height of [TabBar], exposed for callers computing viewport edge-move offsets. */
-val TAB_BAR_HEIGHT: Dp = 40.dp
+val TAB_BAR_HEIGHT: Dp = 44.dp
 
-private val TAB_PILL_HEIGHT = 32.dp
+private val TAB_PILL_HEIGHT = 34.dp
 private val TAB_MIN_WIDTH = 116.dp
 private val TAB_MAX_WIDTH = 216.dp
 private const val SPLIT_WIDTH_MULTIPLIER = 1.65f
@@ -445,16 +448,19 @@ fun TabBar(
         }
     }
 
+    val barShape = CircleShape
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(TAB_BAR_HEIGHT)
             .onGloballyPositioned { dragState.tabBarRootRect = it.boundsInRoot() },
     ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(stripBrush),
+            .liquidGlassSurface(shape = barShape, elevation = 14.dp, strong = false, blurRadius = 18.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
@@ -557,6 +563,53 @@ fun TabBar(
                                 .widthIn(min = stripViewportWidth)
                                 .fillMaxHeight(),
                         ) {
+                            // Smoothly gliding Liquid Glass active tab pill morphing across tabs with spring physics (Screen 07)
+                            val activePillX = remember { Animatable(0f) }
+                            val activePillW = remember { Animatable(0f) }
+                            var activePillInit by remember { mutableStateOf(false) }
+                            val activeGeomLeft = if (activeSlotIndex in geometry.leftPx.indices) geometry.leftPx[activeSlotIndex] else null
+                            val activeGeomWidth = if (activeSlotIndex in geometry.widthPx.indices) geometry.widthPx[activeSlotIndex] else null
+                            LaunchedEffect(activeSlotIndex, activeGeomLeft, activeGeomWidth, dragState.isDragging) {
+                                val tx = activeGeomLeft ?: return@LaunchedEffect
+                                val tw = activeGeomWidth ?: return@LaunchedEffect
+                                if (!activePillInit || tokens.reduceMotion || dragState.isDragging) {
+                                    activePillX.snapTo(tx)
+                                    activePillW.snapTo(tw)
+                                    activePillInit = true
+                                } else {
+                                    launch { activePillX.animateTo(tx, AppleMotion.pillMorph()) }
+                                    launch { activePillW.animateTo(tw, AppleMotion.pillMorph()) }
+                                }
+                            }
+                            if (activePillInit && activeSlotIndex in geometry.leftPx.indices && !dragState.isDragging && activePillW.value > 1f) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .zIndex(0.5f)
+                                        .graphicsLayer { translationX = activePillX.value }
+                                        .width(with(density) { activePillW.value.toDp() })
+                                        .height(TAB_PILL_HEIGHT)
+                                        .shadow(
+                                            elevation = 4.dp,
+                                            shape = CircleShape,
+                                            ambientColor = Color(0x160F172A),
+                                            spotColor = Color(0x220F172A),
+                                        )
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                if (tokens.isDark) {
+                                                    listOf(Color(0xD83A3F50), Color(0xC2282C38))
+                                                } else {
+                                                    listOf(Color(0xFAFFFFFF), Color(0xE4F2F6FF))
+                                                },
+                                            ),
+                                        )
+                                        .border(1.dp, tokens.glassSpecularTop, CircleShape)
+                                        .border(0.5.dp, tokens.accent.copy(alpha = 0.25f), CircleShape),
+                                )
+                            }
+
                             // Subtle tinted drop-slot pill seated inside the opened physical gap.
                             if (draggedIndex != null && dragState.mode == TabDragMode.REORDER && targetSlotIndex in geometry.leftPx.indices) {
                                 val rawGapLeft = TabReorderMath.gapLeftPx(geometry, draggedIndex, targetSlotIndex)
@@ -842,14 +895,6 @@ fun TabBar(
                 onOpenNote = onOpenNote,
             )
         }
-
-        // Subtle theme-matched bottom hairline separating the tab bar from the toolbar/canvas.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(hairline),
-        )
     }
 
     // Floating translucent ghost badge when dragging a tab downward outside the strip.
@@ -993,19 +1038,19 @@ private fun SingleTabPill(
     onClose: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.small
+    val tokens = LocalAppleTokens.current
+    val shape = CircleShape
     val bgColor = when {
-        focused -> palette.selectionBackground.toComposeColor()
-        lifted -> palette.surface.toComposeColor()
-        else -> palette.surface.toComposeColor().copy(alpha = if (palette.isDark) 0.42f else 0.35f)
+        lifted -> tokens.glassStrongTop
+        focused -> Color.Transparent // drawn smoothly behind by the spring-morphing active glass pill
+        else -> Color.Transparent
     }
     val borderColor = when {
-        lifted -> palette.accent.toComposeColor()
-        focused -> palette.accent.toComposeColor().copy(alpha = 0.52f)
-        else -> palette.border.toComposeColor().copy(alpha = 0.72f)
+        lifted -> tokens.accent
+        else -> Color.Transparent
     }
-    val fgColor = (if (focused) palette.selectionForeground else palette.textDim).toComposeColor()
-    val iconTint = tab.color?.let { tabTint(it, palette) } ?: fgColor
+    val fgColor = if (focused) tokens.textPrimary else tokens.textSecondary
+    val iconTint = tab.color?.let { tabTint(it, palette) } ?: if (focused) tokens.accentText else tokens.textSecondary
 
     Box(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1013,9 +1058,10 @@ private fun SingleTabPill(
                 .fillMaxSize()
                 .clip(shape)
                 .background(bgColor)
-                .border(if (lifted) 1.5.dp else 1.dp, borderColor, shape)
+                .then(if (lifted) Modifier.border(1.5.dp, borderColor, shape) else Modifier)
+                .stylusHoverGlass(shape)
                 .clickable(role = Role.Tab, onClick = onSelect)
-                .padding(start = 9.dp, end = 3.dp),
+                .padding(start = 11.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -1029,7 +1075,7 @@ private fun SingleTabPill(
                 text = cleanTabTitle(tab.name, stringResource(R.string.untitled)),
                 color = fgColor,
                 fontSize = 12.5.sp,
-                fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -1039,13 +1085,14 @@ private fun SingleTabPill(
                     modifier = Modifier
                         .size(22.dp)
                         .clip(CircleShape)
+                        .stylusHoverGlass(CircleShape)
                         .clickable(role = Role.Button, onClick = onMore),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = TabIcons.more,
                         contentDescription = stringResource(R.string.tabs_options),
-                        tint = fgColor.copy(alpha = 0.8f),
+                        tint = fgColor.copy(alpha = 0.78f),
                         modifier = Modifier.size(13.dp),
                     )
                 }
@@ -1054,13 +1101,14 @@ private fun SingleTabPill(
                 modifier = Modifier
                     .size(24.dp)
                     .clip(CircleShape)
+                    .stylusHoverGlass(CircleShape)
                     .clickable(role = Role.Button, onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = TabIcons.close,
                     contentDescription = stringResource(R.string.tabs_close_tab),
-                    tint = fgColor.copy(alpha = 0.85f),
+                    tint = fgColor.copy(alpha = 0.78f),
                     modifier = Modifier.size(13.dp),
                 )
             }
@@ -1069,7 +1117,7 @@ private fun SingleTabPill(
             TabColorStripe(
                 color = tabTint(c, palette),
                 modifier = Modifier.align(Alignment.TopCenter),
-                horizontalInset = 10.dp,
+                horizontalInset = 14.dp,
             )
         }
     }
@@ -1087,28 +1135,28 @@ private fun PairedTabPill(
     onUnsplit: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.small
+    val tokens = LocalAppleTokens.current
+    val shape = CircleShape
     val shown = focusedHalf >= 0
     val bgColor = when {
-        shown -> palette.selectionBackground.toComposeColor()
-        lifted -> palette.surface.toComposeColor()
-        else -> palette.surface.toComposeColor().copy(alpha = if (palette.isDark) 0.42f else 0.35f)
+        lifted -> tokens.glassStrongTop
+        else -> Color.Transparent
     }
     val borderColor = when {
-        lifted -> palette.accent.toComposeColor()
-        shown -> palette.accent.toComposeColor().copy(alpha = 0.52f)
-        else -> palette.border.toComposeColor().copy(alpha = 0.72f)
+        lifted -> tokens.accent
+        else -> Color.Transparent
     }
-    val activeFg = palette.selectionForeground.toComposeColor()
-    val dimFg = if (shown) activeFg.copy(alpha = 0.68f) else palette.textDim.toComposeColor()
+    val activeFg = tokens.textPrimary
+    val dimFg = tokens.textSecondary
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .clip(shape)
             .background(bgColor)
-            .border(if (lifted) 1.5.dp else 1.dp, borderColor, shape)
-            .padding(end = 3.dp),
+            .then(if (lifted) Modifier.border(1.5.dp, borderColor, shape) else Modifier)
+            .stylusHoverGlass(shape)
+            .padding(end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         @Composable

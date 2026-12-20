@@ -10,19 +10,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,9 +48,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -90,11 +97,15 @@ import com.xnotes.settings.Preferences
 import com.xnotes.settings.SwatchRole
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.AnchoredLiquidGlassOverlay
 import com.xnotes.ui.theme.AppleSwitch
+import com.xnotes.ui.theme.LiquidGlassSlider
 import com.xnotes.ui.theme.LocalAppleTokens
+import com.xnotes.ui.theme.LocalLiquidGlassOverlay
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.applePressClickable
 import com.xnotes.ui.theme.liquidGlassSurface
+import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
@@ -617,7 +628,7 @@ internal fun SliderRow(
             color = (if (enabled) LocalPalette.current.text else LocalPalette.current.textDim).toComposeColor(),
             fontSize = 12.sp,
         )
-        Slider(
+        LiquidGlassSlider(
             value = shown,
             onValueChange = { if (step > 0f) onChange(snapTo(it, range, step)) else onChange(it) },
             onValueChangeFinished = onChangeFinished,
@@ -628,8 +639,7 @@ internal fun SliderRow(
                 0
             },
             enabled = enabled,
-            // Stops this fine would draw as a speckled track; the label already names each one.
-            colors = if (step > 0f) NoTicks else SliderDefaults.colors(),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -672,10 +682,10 @@ internal fun KindChip(icon: ImageVector, label: String, selected: Boolean, onCli
 }
 
 /**
- * The app's dropdown menu: material's, pinned to the palette menu surface and given a
- * hairline border so it reads against same-tone surfaces (the backstage, OLED black)
- * where a shadow alone vanishes. Shadows material3's composable for every same-package
- * caller that doesn't import material's directly.
+ * Same-window GPU-blurred Liquid Glass dropdown menu & anchored popover container.
+ * Uses [LocalLiquidGlassOverlay] so every menu (`Dashed`, `NoteSettings`, `SelectionMenu` overflow,
+ * Explorer filters, etc.) samples and Gaussian-blurs the live PDF/UI directly behind it at 120fps,
+ * animates with anchored spring expansion (`0.88 -> 1.0`), and responds instantaneously to S-Pen taps.
  */
 @Composable
 internal fun DropdownMenu(
@@ -684,27 +694,73 @@ internal fun DropdownMenu(
     modifier: Modifier = Modifier,
     offset: DpOffset = LocalMenuOffset.current,
     properties: PopupProperties = PopupProperties(focusable = true),
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(24.dp),
     containerColor: Color = LocalAppleTokens.current.glassStrongTop,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = LocalAppleTokens.current
+    val overlayHost = LocalLiquidGlassOverlay.current
     val opened = remember(expanded) { Eyedropper.ended }
     val ended = expanded && Eyedropper.ended != opened
     LaunchedEffect(ended) { if (ended) onDismissRequest() }
-    androidx.compose.material3.DropdownMenu(
-        expanded = expanded && Eyedropper.target == null && !ended,
-        onDismissRequest = onDismissRequest,
-        modifier = modifier,
-        offset = offset,
-        properties = properties,
-        shape = shape,
-        containerColor = containerColor,
-        shadowElevation = 14.dp,
-        border = BorderStroke(1.1.dp, tokens.glassSpecularTop),
-    ) {
-        // A menu or tip opened from inside this one hangs off its own row, not beside the rail.
-        CompositionLocalProvider(LocalMenuOffset provides DpOffset.Zero, LocalTipSide provides TipSide.BELOW) { content() }
+
+    var anchorRect by remember { mutableStateOf(ComposeRect.Zero) }
+    // Always capture the parent anchor Box's exact root bounds so opening springs right from the trigger.
+    Box(
+        Modifier
+            .size(0.dp)
+            .onGloballyPositioned { coords ->
+                anchorRect = coords.parentLayoutCoordinates?.boundsInRoot() ?: coords.boundsInRoot()
+            },
+    )
+
+    val show = expanded && Eyedropper.target == null && !ended
+    if (!show) return
+
+    if (overlayHost != null) {
+        // Wait for the anchor's first layout pass so the spring animation launches from the exact trigger rect.
+        if (anchorRect != ComposeRect.Zero) {
+            AnchoredLiquidGlassOverlay(
+                anchorInRoot = anchorRect,
+                onDismiss = onDismissRequest,
+                offset = offset,
+                dismissOnClickOutside = properties.dismissOnClickOutside,
+                dismissOnBackPress = properties.dismissOnBackPress,
+            ) {
+                Column(
+                    modifier = modifier
+                        .widthIn(min = 160.dp, max = 420.dp)
+                        .width(IntrinsicSize.Max)
+                        .heightIn(max = 560.dp)
+                        .liquidGlassSurface(
+                            shape = shape,
+                            elevation = 20.dp,
+                            strong = true,
+                            blurRadius = 22.dp,
+                        )
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                ) {
+                    CompositionLocalProvider(LocalMenuOffset provides DpOffset.Zero, LocalTipSide provides TipSide.BELOW) {
+                        content()
+                    }
+                }
+            }
+        }
+    } else {
+        androidx.compose.material3.DropdownMenu(
+            expanded = true,
+            onDismissRequest = onDismissRequest,
+            modifier = modifier,
+            offset = offset,
+            properties = properties,
+            shape = shape,
+            containerColor = containerColor,
+            shadowElevation = 14.dp,
+            border = BorderStroke(1.dp, tokens.glassSpecularTop),
+        ) {
+            CompositionLocalProvider(LocalMenuOffset provides DpOffset.Zero, LocalTipSide provides TipSide.BELOW) { content() }
+        }
     }
 }
 
@@ -713,14 +769,14 @@ internal val BAR_END = 4.dp
 
 /** Floating glossy Liquid Glass capsule for canvas action bars, selection bars, and floating tool cards. */
 @Composable
-internal fun Modifier.floatingBar(shape: Shape = RoundedCornerShape(22.dp)): Modifier {
-    return liquidGlassSurface(shape = shape, elevation = 14.dp, strong = false)
+internal fun Modifier.floatingBar(shape: Shape = RoundedCornerShape(24.dp)): Modifier {
+    return liquidGlassSurface(shape = shape, elevation = 14.dp, strong = false, blurRadius = 18.dp)
 }
 
 /** A menu's rows sit this far in from its edges, so a press or the current choice is a pill. */
 private val MENU_ROW_INSET = 8.dp
 
-/** Apple-styled menu row with spring press scale and WCAG-verified accent highlight. */
+/** Apple-styled menu row with stylus proximity hover highlight, spring press scale, and WCAG-verified accent. */
 @Composable
 internal fun DropdownMenuItem(
     text: @Composable () -> Unit,
@@ -741,14 +797,16 @@ internal fun DropdownMenuItem(
         else -> tokens.textPrimary
     }
     val iconTint = if (enabled && !selected && !danger) tokens.textSecondary else fg
+    val rowShape = RoundedCornerShape(13.dp)
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = MENU_ROW_INSET, vertical = 1.dp)
-            .sizeIn(minWidth = 112.dp, maxWidth = 280.dp, minHeight = 42.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .sizeIn(minWidth = 112.dp, maxWidth = 300.dp, minHeight = 42.dp)
+            .clip(rowShape)
             .background(if (selected) tokens.accentSoft else Color.Transparent)
-            .applePressClickable(enabled = enabled, pressedScale = 0.98f, role = Role.Button, onClick = onClick)
+            .stylusHoverGlass(shape = rowShape, enabled = enabled)
+            .applePressClickable(enabled = enabled, pressedScale = 0.975f, role = Role.Button, onClick = onClick)
             .padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

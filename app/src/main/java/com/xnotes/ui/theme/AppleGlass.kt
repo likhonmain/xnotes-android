@@ -5,27 +5,28 @@ import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -35,7 +36,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +60,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -68,18 +69,24 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -87,6 +94,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
@@ -95,6 +105,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -102,6 +115,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -113,19 +127,29 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * BrokenNote Apple-HIG Two-Layer Liquid Glass Design System.
+ * Unified Apple iPadOS spring motion specs (settling in 220-320ms, strictly GPU-composited).
+ */
+object AppleMotion {
+    fun <T> snappy(): SpringSpec<T> = spring(dampingRatio = 0.84f, stiffness = 430f)
+    fun <T> fluid(): SpringSpec<T> = spring(dampingRatio = 0.86f, stiffness = 390f)
+    fun <T> pillMorph(): SpringSpec<T> = spring(dampingRatio = 0.84f, stiffness = 415f)
+    fun <T> press(): SpringSpec<T> = spring(dampingRatio = 0.78f, stiffness = 500f)
+    fun <T> modal(): SpringSpec<T> = spring(dampingRatio = 0.84f, stiffness = 400f)
+}
+
+/**
+ * BrokenNote Authentic Apple iPadOS Liquid Glass Design System.
  *
- * Layer 1 (Content Layer): Solid, calm, high-contrast Porcelain Light (#F2F2F7 / #FFFFFF)
- * and OLED Dark (#000000 / #1C1C1E). Never uses glass behind dense content.
- *
- * Layer 2 (Functional Layer): Genuine translucent frosted Liquid Glass with diagonal luminous
- * wash, glossy top sheen, top-bright specular rim, hairline outer ring, and real Android 12+
- * FLAG_BLUR_BEHIND on full-window modal sheets with interactive swipe-down-to-dismiss physics.
+ * - True translucent glass washes (rgba(255,255,255, 0.62-0.74) Light / rgba(28,30,36, 0.58-0.70) Dark)
+ *   layered over real hardware GPU Gaussian backdrop blur + 1.20x color saturation refraction.
+ * - Crisp 1px top-left-to-bottom-right diagonal specular rim and diffused multi-layer ambient shadow.
+ * - WCAG AA >= 4.5:1 foreground contrast across Light, Dark, and OLED modes.
  */
 @Stable
 data class AppleGlassTokens(
     val isDark: Boolean,
-    // Layer 1 — Content Layer
+    val isOled: Boolean,
+    // Layer 1 — Ambient & Content Surfaces
     val canvasBg: Color,
     val cardBg: Color,
     val cardRaised: Color,
@@ -138,6 +162,8 @@ data class AppleGlassTokens(
     // WCAG-verified Accents (>= 4.5:1)
     val accent: Color,
     val accentFill: Color,
+    val accentFillTop: Color,
+    val accentFillBot: Color,
     val accentFillInk: Color,
     val accentText: Color,
     val accentSoft: Color,
@@ -154,7 +180,7 @@ data class AppleGlassTokens(
     val teal: Color,
     val indigo: Color,
     val coral: Color,
-    // Layer 2 — Liquid Glass Functional Surfaces
+    // Layer 2 — Authentic Translucent Liquid Glass Surfaces
     val glassWashTop: Color,
     val glassWashMid: Color,
     val glassWashBot: Color,
@@ -166,6 +192,9 @@ data class AppleGlassTokens(
     val glassOuterRing: Color,
     val glassInnerTile: Color,
     val glassInnerRim: Color,
+    val glassHoverFill: Color,
+    val glassHoverRim: Color,
+    val ambientFallback: Color,
     val sheetScrimDim: Float,
     val grabberColor: Color,
     // Accessibility
@@ -176,17 +205,35 @@ data class AppleGlassTokens(
     companion object {
         fun from(palette: Palette, reduceMotion: Boolean = false): AppleGlassTokens {
             val dark = palette.isDark
+            val oled = dark && palette.bg.r <= 6 && palette.bg.g <= 6 && palette.bg.b <= 6
             val rawAccent = palette.accent.toComposeColor()
-            // Preserve user's custom accent seed while guaranteeing WCAG-safe prominent button fills & text.
-            val isDefaultCobalt = !dark && rawAccent.blue > 0.72f && rawAccent.red < 0.25f ||
-                dark && rawAccent.blue > 0.72f && rawAccent.red < 0.45f
+            val isDefaultCobalt = (!dark && rawAccent.blue > 0.70f && rawAccent.red < 0.28f) ||
+                (dark && rawAccent.blue > 0.70f && rawAccent.red < 0.45f)
             val accentFill = when {
-                isDefaultCobalt -> if (dark) Color(0xFF0974DF) else Color(0xFF006EE6)
+                isDefaultCobalt -> if (dark) Color(0xFF0A84FF) else Color(0xFF2563EB)
                 else -> rawAccent
             }
-            val accentFillInk = if (accentFill.luminance() > 0.48f) Color(0xFF0A0F1A) else Color.White
+            val accentFillTop = when {
+                isDefaultCobalt -> if (dark) Color(0xFF3B9CFF) else Color(0xFF3B8BFF)
+                else -> Color(
+                    red = (rawAccent.red * 1.14f).coerceAtMost(1f),
+                    green = (rawAccent.green * 1.14f).coerceAtMost(1f),
+                    blue = (rawAccent.blue * 1.14f).coerceAtMost(1f),
+                    alpha = 1f,
+                )
+            }
+            val accentFillBot = when {
+                isDefaultCobalt -> if (dark) Color(0xFF006AE6) else Color(0xFF1D5CE0)
+                else -> Color(
+                    red = (rawAccent.red * 0.86f).coerceIn(0f, 1f),
+                    green = (rawAccent.green * 0.86f).coerceIn(0f, 1f),
+                    blue = (rawAccent.blue * 0.86f).coerceIn(0f, 1f),
+                    alpha = 1f,
+                )
+            }
+            val accentFillInk = if (accentFill.luminance() > 0.50f) Color(0xFF0A0F1A) else Color.White
             val accentText = when {
-                isDefaultCobalt -> if (dark) Color(0xFF59ACFF) else Color(0xFF005EC4)
+                isDefaultCobalt -> if (dark) Color(0xFF60B0FF) else Color(0xFF005EC4)
                 else -> rawAccent
             }
             val accentSoft = rawAccent.copy(alpha = if (dark) 0.22f else 0.13f)
@@ -194,24 +241,27 @@ data class AppleGlassTokens(
             return if (!dark) {
                 AppleGlassTokens(
                     isDark = false,
-                    canvasBg = Color(0xFFF2F2F7),
-                    cardBg = Color(0xFFFFFFFF),
-                    cardRaised = Color(0xFFF4F5F8),
-                    wellBg = Color(0xFFF0F1F5),
-                    sidebarBg = Color(0xFFE9ECF2),
-                    separator = Color(0x283C3C43),
-                    textPrimary = Color(0xFF0A0F1A),
-                    textSecondary = Color(0xBA3C3C43),
-                    textMuted = Color(0xFF71717A),
+                    isOled = false,
+                    canvasBg = Color(0xFFF3F6FB),
+                    cardBg = Color(0xB8FFFFFF), // 72% translucent frosted white card over pearl ambient mesh
+                    cardRaised = Color(0x96FFFFFF),
+                    wellBg = Color(0x78E8EEF7),
+                    sidebarBg = Color(0xB5FFFFFF),
+                    separator = Color(0x1E0F172A),
+                    textPrimary = Color(0xFF0F172A),
+                    textSecondary = Color(0xB3334155),
+                    textMuted = Color(0xFF64748B),
                     accent = if (isDefaultCobalt) Color(0xFF007AFF) else rawAccent,
                     accentFill = accentFill,
+                    accentFillTop = accentFillTop,
+                    accentFillBot = accentFillBot,
                     accentFillInk = accentFillInk,
                     accentText = accentText,
                     accentSoft = accentSoft,
                     switchOn = Color(0xFF34C759),
-                    switchOff = Color(0xFFE5E5EA),
-                    segTrack = Color(0x1F767680),
-                    segThumb = Color(0xFFFFFFFF),
+                    switchOff = Color(0x30767680),
+                    segTrack = Color(0x160F172A),
+                    segThumb = Color(0xEBFFFFFF),
                     green = Color(0xFF22A847),
                     greenText = Color(0xFF1A7431),
                     red = Color(0xFFE53935),
@@ -219,42 +269,49 @@ data class AppleGlassTokens(
                     teal = Color(0xFF008E9B),
                     indigo = Color(0xFF5856D6),
                     coral = Color(0xFFF9572A),
-                    glassWashTop = Color(0xE8FAFDFF),
-                    glassWashMid = Color(0xD4ECF4FD),
-                    glassWashBot = Color(0xE4F6FAFF),
-                    glassStrongTop = Color(0xF2FAFDFF),
-                    glassStrongBot = Color(0xE6F0F5FC),
+                    // Authentic translucent Liquid Glass fills (0.62 - 0.74 alpha so blurred PDF/UI refracts clearly!)
+                    glassWashTop = Color(0xBDFFFFFF),   // ~0.74 luminous white top
+                    glassWashMid = Color(0xA0F7FAFF),   // ~0.63 airy mid
+                    glassWashBot = Color(0xB0F4F8FF),   // ~0.69 lower sheen
+                    glassStrongTop = Color(0xC8FFFFFF), // ~0.78 legible over dense PDF text while visibly refracting
+                    glassStrongBot = Color(0xB2F6FAFF), // ~0.70 bottom
                     glassSheenTop = Color(0x52FFFFFF),
-                    glassSpecularTop = Color(0xF5FFFFFF),
-                    glassSpecularBot = Color(0x68FFFFFF),
-                    glassOuterRing = Color(0x1A0A0F1A),
-                    glassInnerTile = Color(0xBAFFFFFF),
-                    glassInnerRim = Color(0xE8FFFFFF),
-                    sheetScrimDim = 0.24f,
-                    grabberColor = Color(0x453C3C43),
+                    glassSpecularTop = Color(0xDCFFFFFF), // 0.86 crisp top-left specular border
+                    glassSpecularBot = Color(0x42FFFFFF), // 0.26 subtle bottom-right rim
+                    glassOuterRing = Color(0x160F172A),
+                    glassInnerTile = Color(0x9CFFFFFF),
+                    glassInnerRim = Color(0xC4FFFFFF),
+                    glassHoverFill = Color(0x78FFFFFF),
+                    glassHoverRim = Color(0xBDFFFFFF),
+                    ambientFallback = Color(0xFFF3F6FB),
+                    sheetScrimDim = 0.16f,
+                    grabberColor = Color(0x40334155),
                     reduceMotion = reduceMotion,
                 )
             } else {
                 AppleGlassTokens(
                     isDark = true,
-                    canvasBg = Color(0xFF000000),
-                    cardBg = Color(0xFF1C1C1E),
-                    cardRaised = Color(0xFF2C2C2E),
-                    wellBg = Color(0xFF141416),
-                    sidebarBg = Color(0xFF131317),
-                    separator = Color(0x28FFFFFF),
-                    textPrimary = Color(0xFFFFFFFF),
-                    textSecondary = Color(0xADEBEBF5),
-                    textMuted = Color(0xFF8E8E93),
+                    isOled = oled,
+                    canvasBg = if (oled) Color(0xFF000000) else Color(0xFF0C0E14),
+                    cardBg = if (oled) Color(0xB5161820) else Color(0xB21C1E26),
+                    cardRaised = Color(0xA6262934),
+                    wellBg = Color(0x8814161D),
+                    sidebarBg = Color(0xAD1A1C24),
+                    separator = Color(0x22FFFFFF),
+                    textPrimary = Color(0xFFF8FAFC),
+                    textSecondary = Color(0xB5CBD5E1),
+                    textMuted = Color(0xFF94A3B8),
                     accent = if (isDefaultCobalt) Color(0xFF0A84FF) else rawAccent,
                     accentFill = accentFill,
+                    accentFillTop = accentFillTop,
+                    accentFillBot = accentFillBot,
                     accentFillInk = accentFillInk,
                     accentText = accentText,
                     accentSoft = accentSoft,
                     switchOn = Color(0xFF30D158),
-                    switchOff = Color(0xFF39393D),
-                    segTrack = Color(0x3D767680),
-                    segThumb = Color(0xFF525258),
+                    switchOff = Color(0x42767680),
+                    segTrack = Color(0x34FFFFFF),
+                    segThumb = Color(0xCC363A48),
                     green = Color(0xFF30D158),
                     greenText = Color(0xFF34D369),
                     red = Color(0xFFFF453A),
@@ -262,19 +319,23 @@ data class AppleGlassTokens(
                     teal = Color(0xFF32ADE6),
                     indigo = Color(0xFF5E5CE6),
                     coral = Color(0xFFFF6B42),
-                    glassWashTop = Color(0xDF2A2D38),
-                    glassWashMid = Color(0xCE181B24),
-                    glassWashBot = Color(0xDC1F222C),
-                    glassStrongTop = Color(0xEC262934),
-                    glassStrongBot = Color(0xE4181A22),
+                    // Smoked translucent Liquid Glass fills (0.58 - 0.70 alpha)
+                    glassWashTop = Color(0xB3222530),   // ~0.70 smoked glass top
+                    glassWashMid = Color(0x961C1E26),   // ~0.59 mid
+                    glassWashBot = Color(0xA8181A22),   // ~0.66 bottom
+                    glassStrongTop = Color(0xC2242733), // ~0.76 legible popover glass
+                    glassStrongBot = Color(0xB01A1D26), // ~0.69 bottom
                     glassSheenTop = Color(0x22FFFFFF),
-                    glassSpecularTop = Color(0x56FFFFFF),
-                    glassSpecularBot = Color(0x18FFFFFF),
-                    glassOuterRing = Color(0x22FFFFFF),
-                    glassInnerTile = Color(0x822A2C36),
-                    glassInnerRim = Color(0x34FFFFFF),
-                    sheetScrimDim = 0.42f,
-                    grabberColor = Color(0x52EBEBF5),
+                    glassSpecularTop = Color(0x5AFFFFFF),
+                    glassSpecularBot = Color(0x16FFFFFF),
+                    glassOuterRing = Color(0x1EFFFFFF),
+                    glassInnerTile = Color(0x78282C38),
+                    glassInnerRim = Color(0x32FFFFFF),
+                    glassHoverFill = Color(0x28FFFFFF),
+                    glassHoverRim = Color(0x48FFFFFF),
+                    ambientFallback = if (oled) Color(0xFF000000) else Color(0xFF0E1118),
+                    sheetScrimDim = 0.34f,
+                    grabberColor = Color(0x54EBEBF5),
                     reduceMotion = reduceMotion,
                 )
             }
@@ -300,7 +361,7 @@ enum class PastelBentoTone { SKY, INDIGO, MINT, CORAL, TEAL, AMBER }
 
 /** Vibrant vertical jewel gradients for Apple Settings & Bento squircle icon badges. */
 object AppleSquircleGradients {
-    val Blue = listOf(Color(0xFF1A88FF), Color(0xFF006AE6))
+    val Blue = listOf(Color(0xFF2892FF), Color(0xFF006AE6))
     val Coral = listOf(Color(0xFFFF6D3F), Color(0xFFE8481C))
     val Indigo = listOf(Color(0xFF7065EE), Color(0xFF5148CF))
     val Green = listOf(Color(0xFF2FC356), Color(0xFF1E9B3F))
@@ -311,13 +372,162 @@ object AppleSquircleGradients {
 }
 
 // ============================================================================
-// SPRING PRESS PHYSICS & LIQUID GLASS MODIFIERS
+// AIRY AMBIENT BACKGROUND MESH (Screens 01-04 cool pearl / midnight atmosphere)
 // ============================================================================
 
-/** Tactile Apple spring press bounce in the draw/graphics phase (zero relayout jank) + optional haptic. */
+/**
+ * Airy cool pearl / pale ice-blue atmospheric background for Backstage Light mode (Screens 01-04)
+ * and deep midnight obsidian (or pure black OLED) for Dark modes, giving floating Liquid Glass
+ * surfaces subtle luminous tones to refract. Drawn purely in drawBehind with zero recomposition.
+ */
+fun Modifier.appleAmbientBackground(): Modifier = composed {
+    val t = LocalAppleTokens.current
+    this.drawBehind {
+        if (!t.isDark) {
+            // Luminous cool pearl gradient base
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFF0F4FC),
+                        Color(0xFFF6F8FC),
+                        Color(0xFFEEF3FA),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                ),
+            )
+            // Soft icy-sky atmospheric bloom top-left (refracts beautifully through floating sidebar)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x389EC5FF), Color(0x009EC5FF)),
+                    center = Offset(size.width * 0.14f, size.height * 0.16f),
+                    radius = size.maxDimension * 0.56f,
+                ),
+                radius = size.maxDimension * 0.56f,
+                center = Offset(size.width * 0.14f, size.height * 0.16f),
+            )
+            // Delicate cool-lavender / pearl highlight bottom-right (behind floating + Create cobalt pill)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x2CC4B5FD), Color(0x00C4B5FD)),
+                    center = Offset(size.width * 0.88f, size.height * 0.84f),
+                    radius = size.maxDimension * 0.52f,
+                ),
+                radius = size.maxDimension * 0.52f,
+                center = Offset(size.width * 0.88f, size.height * 0.84f),
+            )
+            // Subtle crisp cyan hint top-right
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x22BAE6FD), Color(0x00BAE6FD)),
+                    center = Offset(size.width * 0.82f, size.height * 0.12f),
+                    radius = size.maxDimension * 0.42f,
+                ),
+                radius = size.maxDimension * 0.42f,
+                center = Offset(size.width * 0.82f, size.height * 0.12f),
+            )
+        } else if (t.isOled) {
+            drawRect(Color.Black)
+        } else {
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFF0A0D14), Color(0xFF0E121B), Color(0xFF0B0E16)),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                ),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x222563EB), Color(0x002563EB)),
+                    center = Offset(size.width * 0.16f, size.height * 0.18f),
+                    radius = size.maxDimension * 0.50f,
+                ),
+                radius = size.maxDimension * 0.50f,
+                center = Offset(size.width * 0.16f, size.height * 0.18f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x1A6366F1), Color(0x006366F1)),
+                    center = Offset(size.width * 0.86f, size.height * 0.82f),
+                    radius = size.maxDimension * 0.46f,
+                ),
+                radius = size.maxDimension * 0.46f,
+                center = Offset(size.width * 0.86f, size.height * 0.82f),
+            )
+        }
+    }
+}
+
+// ============================================================================
+// STYLUS / MOUSE PROXIMITY HOVER + SPRING PRESS MICRO-INTERACTIONS
+// ============================================================================
+
+/**
+ * Responsive S-Pen / stylus & pointer proximity hover feedback (`ACTION_HOVER_MOVE` /
+ * `PointerEventType.Enter` & `Exit`). Displays a subtle luminous frosted glass halo pill right
+ * under the stylus tip before tap with zero layout thrash.
+ */
+fun Modifier.stylusHoverGlass(
+    shape: Shape = CircleShape,
+    enabled: Boolean = true,
+): Modifier = composed {
+    val t = LocalAppleTokens.current
+    var hovered by remember { mutableStateOf(false) }
+    val hoverAlpha by animateFloatAsState(
+        targetValue = if (hovered && enabled) 1f else 0f,
+        animationSpec = if (t.reduceMotion) tween(60) else tween(130, easing = FastOutSlowInEasing),
+        label = "StylusHoverAlpha",
+    )
+    this
+        .pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val isHoverPointer = event.changes.any {
+                        it.type == PointerType.Stylus || it.type == PointerType.Eraser || it.type == PointerType.Mouse
+                    }
+                    when (event.type) {
+                        PointerEventType.Enter, PointerEventType.Move -> {
+                            if (isHoverPointer) hovered = true
+                        }
+                        PointerEventType.Exit, PointerEventType.Press -> {
+                            hovered = false
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        }
+        .drawWithContent {
+            if (hoverAlpha > 0.01f) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val fill = t.glassHoverFill.copy(alpha = t.glassHoverFill.alpha * hoverAlpha)
+                val rim = t.glassHoverRim.copy(alpha = t.glassHoverRim.alpha * hoverAlpha)
+                when (outline) {
+                    is androidx.compose.ui.graphics.Outline.Rectangle -> {
+                        drawRect(fill)
+                        drawRect(rim, style = Stroke(1.dp.toPx()))
+                    }
+                    is androidx.compose.ui.graphics.Outline.Rounded -> {
+                        val cr = outline.roundRect.topLeftCornerRadius
+                        drawRoundRect(fill, cornerRadius = cr)
+                        drawRoundRect(rim, cornerRadius = cr, style = Stroke(1.dp.toPx()))
+                    }
+                    is androidx.compose.ui.graphics.Outline.Generic -> {
+                        drawPath(outline.path, fill)
+                        drawPath(outline.path, rim, style = Stroke(1.dp.toPx()))
+                    }
+                }
+            }
+            drawContent()
+        }
+}
+
+/** Tactile Apple spring press bounce in the draw/graphics phase (0.96f scale, zero relayout jank) + subtle specular shimmer. */
 fun Modifier.applePressClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.968f,
+    pressedScale: Float = 0.96f,
     haptic: Boolean = false,
     role: Role? = null,
     onClick: () -> Unit,
@@ -328,13 +538,33 @@ fun Modifier.applePressClickable(
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled && !tokens.reduceMotion) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        animationSpec = AppleMotion.press(),
         label = "ApplePressScale",
+    )
+    val shimmer by animateFloatAsState(
+        targetValue = if (pressed && enabled && !tokens.reduceMotion) 1f else 0f,
+        animationSpec = tween(110),
+        label = "ApplePressShimmer",
     )
     this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+        }
+        .drawWithContent {
+            drawContent()
+            if (shimmer > 0.01f) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = (if (tokens.isDark) 0.14f else 0.24f) * shimmer),
+                            Color.Transparent,
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    ),
+                )
+            }
         }
         .clickable(
             interactionSource = src,
@@ -348,27 +578,48 @@ fun Modifier.applePressClickable(
         )
 }
 
+// ============================================================================
+// CORE LIQUID GLASS SURFACE & REUSABLE COMPONENTS
+// ============================================================================
+
 /**
- * Genuine glossy translucent Liquid Glass surface for floating functional chrome ONLY
- * (toolbars, docks, popovers, sheets, floating pills, sidebars). Never use on Layer 1 content cards.
+ * Authentic Apple iPadOS Liquid Glass surface with:
+ * 1. Hardware GPU Gaussian backdrop blur (`14-24dp`) + `1.20x` saturation refraction (API 31+).
+ * 2. Luminous translucent glass wash (`0.62-0.74` Light / `0.58-0.70` Dark) with brighter top sheen.
+ * 3. Crisp `1px` diagonal specular border (`rgba(255,255,255,0.86)` top-left -> `0.26` bottom-right).
+ * 4. Soft diffused ambient shadow (`rgba(15,23,42,0.08)` + `0.04`).
  */
 fun Modifier.liquidGlassSurface(
     shape: Shape,
-    elevation: Dp = 10.dp,
+    elevation: Dp = 12.dp,
     strong: Boolean = false,
+    blurRadius: Dp = if (strong) 20.dp else 16.dp,
+    saturation: Float = 1.20f,
+    explicitBackdrop: LiquidGlassBackdropState? = null,
 ): Modifier = composed {
     val t = LocalAppleTokens.current
     val wash = if (strong) {
         Brush.verticalGradient(listOf(t.glassStrongTop, t.glassStrongBot))
     } else {
-        Brush.linearGradient(listOf(t.glassWashTop, t.glassWashMid, t.glassWashBot))
+        Brush.verticalGradient(listOf(t.glassWashTop, t.glassWashMid, t.glassWashBot))
     }
     val sheenTop = t.glassSheenTop
-    val specRim = Brush.verticalGradient(listOf(t.glassSpecularTop, t.glassSpecularBot))
-    val shadowSpot = if (t.isDark) Color(0x66000000) else Color(0x200A0F1A)
-    val shadowAmbient = if (t.isDark) Color(0x48000000) else Color(0x160A0F1A)
+    val specRim = Brush.linearGradient(
+        colors = listOf(t.glassSpecularTop, t.glassSpecularBot),
+        start = Offset.Zero,
+        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+    )
+    val shadowSpot = if (t.isDark) Color(0x66000000) else Color(0x160F172A)
+    val shadowAmbient = if (t.isDark) Color(0x42000000) else Color(0x0E0F172A)
     this
         .shadow(elevation = elevation, shape = shape, ambientColor = shadowAmbient, spotColor = shadowSpot)
+        .liquidGlassBackdropLayer(
+            shape = shape,
+            blurRadius = blurRadius,
+            saturation = saturation,
+            fallbackBackdropColor = t.ambientFallback,
+            explicitBackdrop = explicitBackdrop,
+        )
         .clip(shape)
         .background(wash)
         .drawWithContent {
@@ -376,11 +627,11 @@ fun Modifier.liquidGlassSurface(
             drawRect(
                 brush = Brush.verticalGradient(
                     0f to sheenTop,
-                    0.36f to Color.Transparent,
+                    0.34f to Color.Transparent,
                 ),
             )
         }
-        .border(1.15.dp, specRim, shape)
+        .border(1.dp, specRim, shape)
         .border(0.5.dp, t.glassOuterRing, shape)
 }
 
@@ -390,61 +641,541 @@ fun LiquidGlassBox(
     shape: Shape = RoundedCornerShape(22.dp),
     elevation: Dp = 12.dp,
     strong: Boolean = false,
+    blurRadius: Dp = if (strong) 20.dp else 16.dp,
     contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
-        modifier = modifier.liquidGlassSurface(shape = shape, elevation = elevation, strong = strong),
+        modifier = modifier.liquidGlassSurface(
+            shape = shape,
+            elevation = elevation,
+            strong = strong,
+            blurRadius = blurRadius,
+        ),
         contentAlignment = contentAlignment,
         content = content,
     )
 }
 
-/** Animated entrance wrapper for floating Liquid Glass popovers & tool panels. */
+/** Floating secondary Liquid Glass pill (`Reset to defaults`, `Import settings...`, filter pills). */
 @Composable
-fun LiquidGlassPopoverCard(
+fun LiquidGlassPill(
+    text: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
-    elevation: Dp = 16.dp,
-    content: @Composable ColumnScope.() -> Unit,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    height: Dp = 38.dp,
 ) {
     val t = LocalAppleTokens.current
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
-    val scale by animateFloatAsState(
-        targetValue = if (visible || t.reduceMotion) 1f else 0.94f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
-        label = "PopoverScale",
-    )
-    val alpha by animateFloatAsState(
-        targetValue = if (visible || t.reduceMotion) 1f else 0f,
-        animationSpec = tween(160, easing = FastOutSlowInEasing),
-        label = "PopoverAlpha",
-    )
-    Column(
+    val shape = CircleShape
+    val fg = when {
+        !enabled -> t.textMuted
+        selected -> t.accentText
+        else -> t.textPrimary
+    }
+    Row(
         modifier = modifier
+            .heightIn(min = height)
+            .liquidGlassSurface(shape = shape, elevation = 8.dp, strong = false, blurRadius = 15.dp)
+            .then(if (selected) Modifier.background(t.accentSoft) else Modifier)
+            .then(if (selected) Modifier.border(1.dp, t.accent.copy(alpha = 0.45f), shape) else Modifier)
+            .stylusHoverGlass(shape = shape, enabled = enabled)
+            .applePressClickable(enabled = enabled, haptic = true, role = Role.Button, onClick = onClick)
+            .padding(
+                start = if (leadingIcon != null) 12.dp else 16.dp,
+                end = if (trailingIcon != null) 11.dp else 16.dp,
+                top = 6.dp,
+                bottom = 6.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        if (leadingIcon != null) Icon(leadingIcon, null, tint = fg, modifier = Modifier.size(16.dp))
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (trailingIcon != null) Icon(trailingIcon, null, tint = t.textSecondary, modifier = Modifier.size(14.dp))
+    }
+}
+
+/** Circular Liquid Glass icon button (Back `<`, Search, Grid, More, Close `×`). */
+@Composable
+fun LiquidGlassCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    iconSize: Dp = 19.dp,
+    tint: Color? = null,
+    enabled: Boolean = true,
+    elevation: Dp = 8.dp,
+) {
+    val t = LocalAppleTokens.current
+    Box(
+        modifier = modifier
+            .size(size)
+            .liquidGlassSurface(shape = CircleShape, elevation = elevation, strong = false, blurRadius = 14.dp)
+            .stylusHoverGlass(shape = CircleShape, enabled = enabled)
+            .applePressClickable(enabled = enabled, pressedScale = 0.93f, haptic = true, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = (tint ?: t.textPrimary).copy(alpha = if (enabled) 1f else 0.38f),
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/**
+ * Primary translucent Cobalt Liquid Glass capsule CTA (`+ Create`, `Apply`, `Export settings...`)
+ * with glossy cobalt glass gradient, top specular sheen, bright top-left specular rim, and soft
+ * cobalt ambient bloom.
+ */
+@Composable
+fun LiquidGlassCobaltPill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    height: Dp = 46.dp,
+) {
+    val t = LocalAppleTokens.current
+    val shape = CircleShape
+    val gradTop = if (destructive) Color(0xFFFF5E57) else t.accentFillTop
+    val gradBot = if (destructive) Color(0xFFD92B24) else t.accentFillBot
+    val bloom = if (destructive) t.red else t.accentFill
+    val fg = if (destructive) Color.White else t.accentFillInk
+    val alphaMul = if (enabled) 0.92f else 0.42f
+
+    Row(
+        modifier = modifier
+            .heightIn(min = height)
+            .shadow(
+                elevation = if (enabled) 14.dp else 2.dp,
+                shape = shape,
+                ambientColor = bloom.copy(alpha = 0.34f),
+                spotColor = bloom.copy(alpha = 0.44f),
+            )
+            .liquidGlassBackdropLayer(
+                shape = shape,
+                blurRadius = 14.dp,
+                saturation = 1.22f,
+                fallbackBackdropColor = gradBot,
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(gradTop.copy(alpha = alphaMul), gradBot.copy(alpha = alphaMul)),
+                ),
+            )
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (enabled) 0.32f else 0.08f),
+                        0.48f to Color.Transparent,
+                    ),
+                )
+            }
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.68f), Color.White.copy(alpha = 0.16f)),
+                    start = Offset.Zero,
+                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+                ),
+                shape = shape,
+            )
+            .stylusHoverGlass(shape = shape, enabled = enabled)
+            .applePressClickable(enabled = enabled, pressedScale = 0.96f, haptic = true, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+    ) {
+        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.15).sp,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/**
+ * Glossy 3D spherical gel color orb with radial specular dome highlight, stylus hover halo,
+ * and active glowing cobalt selection ring (`#2563EB` / `#007AFF`).
+ */
+@Composable
+fun LiquidGlassColorOrb(
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    enabled: Boolean = true,
+    ringColor: Color? = null,
+    label: String? = null,
+) {
+    val t = LocalAppleTokens.current
+    val activeRing = ringColor ?: t.accent
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed && enabled && !t.reduceMotion -> 0.88f
+            selected && !t.reduceMotion -> 1.08f
+            else -> 1f
+        },
+        animationSpec = AppleMotion.press(),
+        label = "ColorOrbScale",
+    )
+    val ringAlpha by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(160),
+        label = "ColorOrbRing",
+    )
+    val isVeryLight = color.luminance() > 0.78f
+    val isVeryDark = color.luminance() < 0.08f
+    val centerDotColor = if (color.luminance() > 0.52f) Color(0xFF0F172A) else Color.White
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .alpha(if (enabled) 1f else 0.38f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                this.alpha = alpha
             }
-            .liquidGlassSurface(shape = shape, elevation = elevation, strong = true),
+            .semantics {
+                this.selected = selected
+                if (label != null) contentDescription = label
+            }
+            .stylusHoverGlass(shape = CircleShape, enabled = enabled)
+            .drawBehind {
+                if (ringAlpha > 0.01f) {
+                    // Ambient glowing cobalt halo ring
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                activeRing.copy(alpha = 0.38f * ringAlpha),
+                                activeRing.copy(alpha = 0.0f),
+                            ),
+                            center = center,
+                            radius = this.size.minDimension * 0.68f,
+                        ),
+                        radius = this.size.minDimension * 0.68f,
+                    )
+                    drawCircle(
+                        color = activeRing.copy(alpha = ringAlpha),
+                        radius = this.size.minDimension / 2f - 1.dp.toPx(),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
+            .clickable(interactionSource = src, indication = null, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(3.5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val r = this.size.minDimension / 2f
+            // Soft bottom drop tint under orb
+            drawCircle(
+                color = color.copy(alpha = 0.24f),
+                radius = r,
+                center = Offset(center.x, center.y + 1.2.dp.toPx()),
+            )
+            // Base rich gel fill with subtle 3D spherical shading
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(
+                            red = (color.red + 0.14f).coerceAtMost(1f),
+                            green = (color.green + 0.14f).coerceAtMost(1f),
+                            blue = (color.blue + 0.14f).coerceAtMost(1f),
+                            alpha = color.alpha,
+                        ),
+                        color,
+                        Color(
+                            red = (color.red * 0.78f).coerceIn(0f, 1f),
+                            green = (color.green * 0.78f).coerceIn(0f, 1f),
+                            blue = (color.blue * 0.78f).coerceIn(0f, 1f),
+                            alpha = color.alpha,
+                        ),
+                    ),
+                    center = Offset(center.x - r * 0.28f, center.y - r * 0.28f),
+                    radius = r * 1.38f,
+                ),
+                radius = r,
+            )
+            // Crisp glossy glass specular dome crescent at top-left
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (isVeryLight) 0.75f else 0.56f),
+                        Color.White.copy(alpha = 0.0f),
+                    ),
+                    center = Offset(center.x - r * 0.32f, center.y - r * 0.34f),
+                    radius = r * 0.62f,
+                ),
+                radius = r * 0.62f,
+                center = Offset(center.x - r * 0.22f, center.y - r * 0.24f),
+            )
+            // Subtle glass rim border so white orbs on light glass and black orbs on dark glass stay crisp
+            val rimColor = when {
+                isVeryLight -> Color(0x300F172A)
+                isVeryDark && t.isDark -> Color(0x48FFFFFF)
+                else -> Color.White.copy(alpha = 0.35f)
+            }
+            drawCircle(
+                color = rimColor,
+                radius = r - 0.5.dp.toPx(),
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            if (selected) {
+                drawCircle(
+                    color = centerDotColor,
+                    radius = 2.4.dp.toPx(),
+                    center = center,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Authentic Apple iPadOS Liquid Glass Slider replacing blocky Material 3 sliders across the app:
+ * - Frosted recessed pill track with glossy cobalt gradient fill.
+ * - Elongated translucent glass pill thumb (stretches softly on press/drag at 120fps).
+ * - Full tap-to-seek, continuous drag, optional discrete [steps], and [onValueChangeFinished].
+ */
+@Composable
+fun LiquidGlassSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val t = LocalAppleTokens.current
+    val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
+    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    var dragging by remember { mutableStateOf(false) }
+    var hovered by remember { mutableStateOf(false) }
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    val latestOnFinish by rememberUpdatedState(onValueChangeFinished)
+    val latestRange by rememberUpdatedState(valueRange)
+    val latestSteps by rememberUpdatedState(steps)
+
+    fun emitFraction(rawFrac: Float) {
+        val f = rawFrac.coerceIn(0f, 1f)
+        val stepped = if (latestSteps > 0) {
+            val segments = latestSteps + 1
+            (f * segments).roundToInt().toFloat() / segments
+        } else {
+            f
+        }
+        val mapped = latestRange.start + stepped * (latestRange.endInclusive - latestRange.start)
+        latestOnChange(mapped.coerceIn(latestRange.start, latestRange.endInclusive))
+    }
+
+    val thumbW by animateDpAsState(
+        targetValue = if (dragging && !t.reduceMotion) 32.dp else if (hovered) 29.dp else 27.dp,
+        animationSpec = AppleMotion.press(),
+        label = "GlassSliderThumbW",
+    )
+    val thumbH by animateDpAsState(
+        targetValue = if (dragging && !t.reduceMotion) 20.dp else 18.dp,
+        animationSpec = AppleMotion.press(),
+        label = "GlassSliderThumbH",
+    )
+
+    val density = LocalDensity.current
+    val thumbMaxPx = with(density) { 28.dp.toPx() }
+
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .alpha(if (enabled) 1f else 0.4f)
+            .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        when (ev.type) {
+                            PointerEventType.Enter, PointerEventType.Move -> {
+                                if (ev.changes.any { it.type != PointerType.Touch }) hovered = true
+                            }
+                            PointerEventType.Exit -> hovered = false
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { pos ->
+                    val usable = (trackWidthPx - thumbMaxPx).coerceAtLeast(1f)
+                    emitFraction((pos.x - thumbMaxPx / 2f) / usable)
+                    latestOnFinish?.invoke()
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { pos ->
+                        dragging = true
+                        val usable = (trackWidthPx - thumbMaxPx).coerceAtLeast(1f)
+                        emitFraction((pos.x - thumbMaxPx / 2f) / usable)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val usable = (trackWidthPx - thumbMaxPx).coerceAtLeast(1f)
+                        emitFraction((change.position.x - thumbMaxPx / 2f) / usable)
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        latestOnFinish?.invoke()
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        latestOnFinish?.invoke()
+                    },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val usablePx = (trackWidthPx - with(density) { thumbW.toPx() }).coerceAtLeast(1f)
+        val thumbLeftPx = usablePx * fraction
+        val trackPad = 6.dp
+
+        // Recessed frosted track + vibrant cobalt active fill
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .padding(horizontal = trackPad),
+        ) {
+            val h = size.height
+            val cr = CornerRadius(h / 2f, h / 2f)
+            val inactiveColor = if (t.isDark) Color(0x38FFFFFF) else Color(0x1E0F172A)
+            drawRoundRect(color = inactiveColor, cornerRadius = cr)
+            val activeW = (size.width * fraction).coerceIn(0f, size.width)
+            if (activeW > 1f) {
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(listOf(t.accentFillBot, t.accentFillTop)),
+                    size = Size(activeW, h),
+                    cornerRadius = cr,
+                )
+            }
+        }
+
+        // Elongated glossy Liquid Glass pill thumb
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(thumbLeftPx.roundToInt(), 0) }
+                .size(width = thumbW, height = thumbH)
+                .shadow(
+                    elevation = if (dragging) 9.dp else 5.dp,
+                    shape = CircleShape,
+                    ambientColor = Color(0x280F172A),
+                    spotColor = Color(0x340F172A),
+                )
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        if (t.isDark) {
+                            listOf(Color(0xF5F8FAFC), Color(0xDCE2E8F0))
+                        } else {
+                            listOf(Color(0xFFFFFFFF), Color(0xEDF4F8FF))
+                        },
+                    ),
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        listOf(Color.White, if (dragging) t.accent.copy(alpha = 0.55f) else Color(0x300F172A)),
+                    ),
+                    shape = CircleShape,
+                ),
+        )
+    }
+}
+
+/**
+ * Animated entrance wrapper for floating Liquid Glass popovers & tool panels (`Change style`,
+ * `Dashed`, custom inspectors) with genuine GPU backdrop blur and anchored spring scale-in.
+ */
+@Composable
+fun LiquidGlassPopoverCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(24.dp),
+    elevation: Dp = 18.dp,
+    blurRadius: Dp = 22.dp,
+    animateEntrance: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val t = LocalAppleTokens.current
+    val enterAnim = remember { Animatable(if (!animateEntrance || t.reduceMotion) 1f else 0f) }
+    LaunchedEffect(animateEntrance) {
+        if (animateEntrance && !t.reduceMotion) {
+            enterAnim.animateTo(1f, AppleMotion.snappy())
+        }
+    }
+    val p = enterAnim.value
+    Column(
+        modifier = modifier
+            .graphicsLayer {
+                if (animateEntrance && !t.reduceMotion) {
+                    val s = lerp(0.90f, 1f, p)
+                    scaleX = s
+                    scaleY = s
+                    alpha = (p * 1.35f).coerceIn(0f, 1f)
+                }
+            }
+            .liquidGlassSurface(
+                shape = shape,
+                elevation = elevation,
+                strong = true,
+                blurRadius = blurRadius,
+            ),
         content = content,
     )
 }
 
 // ============================================================================
-// INTERACTIVE SWIPE-DOWN-TO-DISMISS FROSTED LIQUID GLASS MODAL SHEET
-// (Matches frosted-sheet-reference.png with Android 12+ FLAG_BLUR_BEHIND)
+// INTERACTIVE FROSTED LIQUID GLASS MODAL SHEET (Real 0->20dp GPU Root Blur!)
 // ============================================================================
 
 /**
- * Full-window edge-to-edge frosted Liquid Glass bottom sheet with:
- * - Real Android 12+ hardware blur (`FLAG_BLUR_BEHIND`, radius 38) behind airy scrim
- * - 1:1 vertical drag tracking across grabber, header, and scroll-top body (`NestedScrollConnection`)
- * - Gentle upward rubber-band resistance (`0.16x`, capped `26dp`)
- * - Smooth animated slide-down exit on threshold (`>= 25%` / `104dp`), flick (`>= 680dp/s`), backdrop tap, or Close button
- * - Safe clearance above gesture bar, 3-button nav bar, and IME keyboard
+ * Full-window edge-to-edge frosted Liquid Glass modal sheet (`App Icon`, `Create`, `Dialogs`) with:
+ * - Real 120fps GPU root backdrop blur (`0 -> 20dp`) via [LocalModalBackdropBlur], synced 1:1 to
+ *   entrance spring AND interactive swipe-down drag—guaranteed on Samsung One UI / Android 12+!
+ * - Plus Android 12+ `FLAG_BLUR_BEHIND` defense-in-depth.
+ * - Supports both bottom-anchored sheets and centered Liquid Glass modals (`centered = true`,
+ *   matching Screen 05 `App Icon` with `0.92 -> 1.0` spring scale-in).
+ * - 1:1 vertical drag tracking across grabber, header, and scroll-top body (`NestedScrollConnection`).
  */
 @Composable
 fun FrostedModalSheet(
@@ -454,22 +1185,29 @@ fun FrostedModalSheet(
     maxWidth: Dp = 540.dp,
     scrollable: Boolean = true,
     dismissable: Boolean = true,
+    centered: Boolean = false,
     headerAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.(dismissAnimated: () -> Unit) -> Unit,
 ) {
     val t = LocalAppleTokens.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val modalBlur = LocalModalBackdropBlur.current
+    val blurToken = remember { Any() }
     val dragOffsetY = remember { Animatable(0f) }
     val entranceProgress = remember { Animatable(if (t.reduceMotion) 1f else 0f) }
     var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
     var dismissing by remember { mutableStateOf(false) }
 
+    DisposableEffect(modalBlur, blurToken) {
+        onDispose { modalBlur?.clear(blurToken) }
+    }
+
     LaunchedEffect(Unit) {
         if (!t.reduceMotion) {
             entranceProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                animationSpec = AppleMotion.modal(),
             )
         }
     }
@@ -478,15 +1216,21 @@ fun FrostedModalSheet(
         if (dismissing) return
         dismissing = true
         if (t.reduceMotion) {
+            modalBlur?.clear(blurToken)
             onDismiss()
             return
         }
         scope.launch {
-            val targetOff = (sheetHeightPx + with(density) { 80.dp.toPx() }).coerceAtLeast(480f)
-            dragOffsetY.animateTo(
-                targetValue = targetOff,
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            )
+            if (centered) {
+                entranceProgress.animateTo(0f, tween(durationMillis = 190, easing = FastOutSlowInEasing))
+            } else {
+                val targetOff = (sheetHeightPx + with(density) { 80.dp.toPx() }).coerceAtLeast(480f)
+                dragOffsetY.animateTo(
+                    targetValue = targetOff,
+                    animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+                )
+            }
+            modalBlur?.clear(blurToken)
             onDismiss()
         }
     }
@@ -499,7 +1243,7 @@ fun FrostedModalSheet(
             dismissAnimated()
         } else {
             scope.launch {
-                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 480f))
+                dragOffsetY.animateTo(0f, AppleMotion.snappy())
             }
         }
     }
@@ -547,6 +1291,14 @@ fun FrostedModalSheet(
         }
     }
 
+    val dismissFade = (1f - (dragOffsetY.value / (sheetHeightPx * 1.10f).coerceAtLeast(1f))).coerceIn(0f, 1f)
+    val liveProgress = (entranceProgress.value * dismissFade).coerceIn(0f, 1f)
+
+    // Sync smooth 0 -> 20dp GPU root blur in real-time lockstep with entrance spring and finger drag!
+    SideEffect {
+        modalBlur?.setFraction(blurToken, liveProgress)
+    }
+
     Dialog(
         onDismissRequest = { if (dismissable) dismissAnimated() },
         properties = DialogProperties(
@@ -562,7 +1314,7 @@ fun FrostedModalSheet(
             if (dialogWindow != null) {
                 WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
                 dialogWindow.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-                dialogWindow.setGravity(Gravity.BOTTOM)
+                dialogWindow.setGravity(if (centered) Gravity.CENTER else Gravity.BOTTOM)
                 dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
                 @Suppress("DEPRECATION")
                 dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -570,11 +1322,13 @@ fun FrostedModalSheet(
                 dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
                 @Suppress("DEPRECATION")
                 dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                dialogWindow.setDimAmount(t.sheetScrimDim)
+                dialogWindow.setDimAmount(t.sheetScrimDim * liveProgress)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {
                         dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        dialogWindow.attributes = dialogWindow.attributes.apply { blurBehindRadius = 38 }
+                        dialogWindow.attributes = dialogWindow.attributes.apply {
+                            blurBehindRadius = (28 * liveProgress).roundToInt().coerceAtLeast(0)
+                        }
                     }
                 }
             }
@@ -586,156 +1340,166 @@ fun FrostedModalSheet(
         val fallbackNavBottom = remember(rootInsets, density) {
             with(density) { (rootInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0).toDp() }
         }
-        val safeNavBottom = maxOf(composeNavBottom, fallbackNavBottom, 28.dp)
+        val safeNavBottom = maxOf(composeNavBottom, fallbackNavBottom, 24.dp)
         val effectiveBottomPad = maxOf(safeNavBottom, composeImeBottom) + 12.dp
 
-        val enterSlidePx = with(density) { 96.dp.toPx() } * (1f - entranceProgress.value)
-        val dismissFade = (1f - (dragOffsetY.value / (sheetHeightPx * 1.15f).coerceAtLeast(1f))).coerceIn(0f, 1f)
-        val sheetAlpha = (entranceProgress.value * dismissFade).coerceIn(0f, 1f)
+        val enterSlidePx = if (centered) 0f else with(density) { 88.dp.toPx() } * (1f - entranceProgress.value)
+        val enterScale = if (centered && !t.reduceMotion) lerp(0.92f, 1f, entranceProgress.value) else 1f
+        val sheetAlpha = liveProgress
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = dismissable,
-                    onClick = { if (dismissable) dismissAnimated() },
-                )
-                .padding(horizontal = 14.dp)
-                .padding(bottom = effectiveBottomPad, top = 48.dp),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            val sheetShape = RoundedCornerShape(30.dp)
-            Column(
+        LiquidGlassOverlayHost {
+            Box(
                 modifier = Modifier
-                    .widthIn(max = maxWidth)
-                    .fillMaxWidth()
-                    .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
-                    .offset { IntOffset(0, (enterSlidePx + dragOffsetY.value).roundToInt()) }
-                    .graphicsLayer { alpha = sheetAlpha }
-                    .let { if (dismissable) it.nestedScroll(nestedConnection) else it }
-                    .liquidGlassSurface(shape = sheetShape, elevation = 24.dp, strong = false)
+                    .fillMaxSize()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {}, // absorb taps inside sheet
+                        enabled = dismissable,
+                        onClick = { if (dismissable) dismissAnimated() },
+                    )
+                    .padding(horizontal = 16.dp)
+                    .padding(
+                        bottom = if (centered) 24.dp else effectiveBottomPad,
+                        top = if (centered) 24.dp else 48.dp,
                     ),
+                contentAlignment = if (centered) Alignment.Center else Alignment.BottomCenter,
             ) {
-                // Interactive Grabber + Full Header Drag Zone (1:1 screen-space velocity tracking)
+                val sheetShape = RoundedCornerShape(30.dp)
                 Column(
                     modifier = Modifier
+                        .widthIn(max = maxWidth)
                         .fillMaxWidth()
-                        .let { mod ->
-                            if (!dismissable) mod
-                            else mod.pointerInput(maxUpRubberPx) {
-                                val tracker = VelocityTracker()
-                                var cumulativeY = 0f
-                                detectVerticalDragGestures(
-                                    onDragStart = {
-                                        tracker.resetTracking()
-                                        cumulativeY = dragOffsetY.value
-                                    },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        cumulativeY += dragAmount
-                                        tracker.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
-                                        val next = if (dragAmount < 0f && dragOffsetY.value <= 0f) {
-                                            (dragOffsetY.value + dragAmount * 0.16f).coerceAtLeast(-maxUpRubberPx)
-                                        } else {
-                                            (dragOffsetY.value + dragAmount).coerceAtLeast(-maxUpRubberPx)
-                                        }
-                                        scope.launch { dragOffsetY.snapTo(next) }
-                                    },
-                                    onDragEnd = {
-                                        val vy = tracker.calculateVelocity().y
-                                        settleDrag(vy)
-                                    },
-                                    onDragCancel = { settleDrag(0f) },
-                                )
-                            }
+                        .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
+                        .offset { IntOffset(0, (enterSlidePx + dragOffsetY.value).roundToInt()) }
+                        .graphicsLayer {
+                            scaleX = enterScale
+                            scaleY = enterScale
+                            alpha = sheetAlpha
                         }
-                        .padding(top = 10.dp, start = 20.dp, end = 16.dp, bottom = 10.dp),
+                        .let { if (dismissable) it.nestedScroll(nestedConnection) else it }
+                        .liquidGlassSurface(shape = sheetShape, elevation = 24.dp, strong = true, blurRadius = 24.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
                 ) {
-                    if (dismissable) {
-                        // Interactive Pill Grabber
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .width(40.dp)
-                                .height(5.dp)
-                                .clip(CircleShape)
-                                .background(t.grabberColor),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                    } else {
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = title,
-                                color = t.textPrimary,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.4).sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (!subtitle.isNullOrBlank()) {
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = subtitle,
-                                    color = t.textSecondary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                    // Interactive Grabber + Full Header Drag Zone (1:1 screen-space velocity tracking)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .let { mod ->
+                                if (!dismissable) mod
+                                else mod.pointerInput(maxUpRubberPx) {
+                                    val tracker = VelocityTracker()
+                                    var cumulativeY = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            tracker.resetTracking()
+                                            cumulativeY = dragOffsetY.value
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            cumulativeY += dragAmount
+                                            tracker.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
+                                            val next = if (dragAmount < 0f && dragOffsetY.value <= 0f) {
+                                                (dragOffsetY.value + dragAmount * 0.16f).coerceAtLeast(-maxUpRubberPx)
+                                            } else {
+                                                (dragOffsetY.value + dragAmount).coerceAtLeast(-maxUpRubberPx)
+                                            }
+                                            scope.launch { dragOffsetY.snapTo(next) }
+                                        },
+                                        onDragEnd = {
+                                            val vy = tracker.calculateVelocity().y
+                                            settleDrag(vy)
+                                        },
+                                        onDragCancel = { settleDrag(0f) },
+                                    )
+                                }
                             }
-                        }
-                        if (headerAction != null) {
-                            headerAction()
-                            Spacer(Modifier.width(6.dp))
-                        }
+                            .padding(top = 10.dp, start = 20.dp, end = 16.dp, bottom = 10.dp),
+                    ) {
                         if (dismissable) {
-                            // 44dp accessible circular frosted Close button
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .align(Alignment.CenterHorizontally)
+                                    .width(40.dp)
+                                    .height(4.5.dp)
                                     .clip(CircleShape)
-                                    .background(if (t.isDark) Color(0x30FFFFFF) else Color(0x160A0F1A))
-                                    .applePressClickable(haptic = true, role = Role.Button) { dismissAnimated() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = XnotesIcons.close,
-                                    contentDescription = "Close",
-                                    tint = t.textSecondary,
-                                    modifier = Modifier.size(16.dp),
+                                    .background(t.grabberColor),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        } else {
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = title,
+                                    color = t.textPrimary,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.4).sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                if (!subtitle.isNullOrBlank()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = subtitle,
+                                        color = t.textSecondary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (headerAction != null) {
+                                headerAction()
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            if (dismissable) {
+                                // Circular frosted glass Close button (Screen 05)
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(if (t.isDark) Color(0x30FFFFFF) else Color(0xB8FFFFFF))
+                                        .border(1.dp, t.glassSpecularTop, CircleShape)
+                                        .stylusHoverGlass(CircleShape)
+                                        .applePressClickable(haptic = true, role = Role.Button) { dismissAnimated() },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = XnotesIcons.close,
+                                        contentDescription = "Close",
+                                        tint = t.textSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                // Sheet Body
-                val bodyMod = if (scrollable) {
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(scrollState)
-                        .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
-                }
-                Column(modifier = bodyMod) {
-                    content { dismissAnimated() }
+                    // Sheet Body
+                    val bodyMod = if (scrollable) {
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState)
+                            .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
+                    }
+                    Column(modifier = bodyMod) {
+                        content { dismissAnimated() }
+                    }
                 }
             }
         }
@@ -743,7 +1507,7 @@ fun FrostedModalSheet(
 }
 
 // ============================================================================
-// FROSTED PASTEL BENTO TILES (Matches frosted-sheet-reference.png)
+// FROSTED PASTEL BENTO TILES
 // ============================================================================
 
 @Composable
@@ -795,6 +1559,7 @@ fun FrostedHeroActionTile(
             .clip(shape)
             .background(Brush.verticalGradient(listOf(fillTop, fillBot)))
             .border(1.dp, rim, shape)
+            .stylusHoverGlass(shape)
             .applePressClickable(haptic = true, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -867,6 +1632,7 @@ fun PastelBentoTile(
             .clip(shape)
             .background(Brush.verticalGradient(listOf(baseFill.copy(alpha = 0.78f), baseFill.copy(alpha = 0.92f))))
             .border(1.dp, rim, shape)
+            .stylusHoverGlass(shape)
             .applePressClickable(haptic = true, role = Role.Button, onClick = onClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -919,6 +1685,7 @@ fun FrostedInnerRow(
             .clip(shape)
             .background(t.glassInnerTile)
             .border(1.dp, t.glassInnerRim, shape)
+            .stylusHoverGlass(shape)
             .applePressClickable(haptic = true, role = Role.Button, onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -938,10 +1705,10 @@ fun FrostedInnerRow(
 }
 
 // ============================================================================
-// APPLE NATIVE CONTROLS (Switch, Gliding Segmented Control, Inset Groups, Buttons)
+// APPLE LIQUID GLASS NATIVE CONTROLS (Toggle, Gliding Segmented, Cards, Buttons)
 // ============================================================================
 
-/** Authentic Apple spring Switch (#34C759 / #30D158) with tactile thumb glide & press stretch (25dp -> 29dp). */
+/** Authentic Apple iPadOS Liquid Glass Toggle Switch with elongated glass thumb & spring press stretch. */
 @Composable
 fun AppleSwitch(
     checked: Boolean,
@@ -956,25 +1723,31 @@ fun AppleSwitch(
 
     val trackColor by animateColorAsState(
         targetValue = if (checked) t.switchOn else t.switchOff,
-        animationSpec = tween(220),
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
         label = "SwitchTrack",
     )
     val thumbWidth by animateDpAsState(
-        targetValue = if (pressed && enabled && !t.reduceMotion) 29.dp else 25.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+        targetValue = if (pressed && enabled && !t.reduceMotion) 32.dp else 27.dp,
+        animationSpec = AppleMotion.press(),
         label = "SwitchThumbW",
     )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) (50.dp - 2.5.dp - thumbWidth) else 2.5.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
+        targetValue = if (checked) (52.dp - 2.5.dp - thumbWidth) else 2.5.dp,
+        animationSpec = AppleMotion.snappy(),
         label = "SwitchThumbX",
     )
 
     Box(
         modifier = modifier
-            .size(width = 50.dp, height = 30.dp)
+            .size(width = 52.dp, height = 30.dp)
             .clip(CircleShape)
             .background(if (enabled) trackColor else trackColor.copy(alpha = 0.45f))
+            .border(
+                width = 0.8.dp,
+                color = if (checked) Color.White.copy(alpha = 0.25f) else t.glassOuterRing,
+                shape = CircleShape,
+            )
+            .stylusHoverGlass(CircleShape, enabled = enabled)
             .clickable(
                 interactionSource = src,
                 indication = null,
@@ -990,15 +1763,28 @@ fun AppleSwitch(
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
-                .size(width = thumbWidth, height = 25.dp)
-                .shadow(3.dp, CircleShape, ambientColor = Color(0x33000000), spotColor = Color(0x38000000))
+                .size(width = thumbWidth, height = 24.dp)
+                .shadow(4.dp, CircleShape, ambientColor = Color(0x280F172A), spotColor = Color(0x360F172A))
                 .clip(CircleShape)
-                .background(Color.White),
+                .background(Brush.verticalGradient(listOf(Color.White, Color(0xF2F4F8FF))))
+                .border(0.6.dp, Color.White, CircleShape),
         )
     }
 }
 
-/** Single gliding spring thumb segmented control (spring 0.78f / 460f) for 2..5 equal options. */
+/** Alias matching the Liquid Glass naming convention. */
+@Composable
+fun LiquidGlassToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) = AppleSwitch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled)
+
+/**
+ * Pill-rounded frosted Liquid Glass segmented control with a single spring-gliding luminous glass
+ * capsule thumb (Screens 03 & 04) and stylus hover highlight.
+ */
 @Composable
 fun <T> AppleSegmentedControl(
     options: List<T>,
@@ -1006,7 +1792,7 @@ fun <T> AppleSegmentedControl(
     onSelect: (Int, T) -> Unit,
     label: @Composable (T) -> String,
     modifier: Modifier = Modifier,
-    height: Dp = 36.dp,
+    height: Dp = 38.dp,
 ) {
     val t = LocalAppleTokens.current
     val haptics = LocalHapticFeedback.current
@@ -1015,15 +1801,16 @@ fun <T> AppleSegmentedControl(
     BoxWithConstraints(
         modifier = modifier
             .height(height)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(CircleShape)
             .background(t.segTrack)
+            .border(0.75.dp, t.glassOuterRing, CircleShape)
             .padding(3.dp),
     ) {
         val count = options.size.coerceAtLeast(1)
         val segW = maxWidth / count
         val thumbX by animateDpAsState(
             targetValue = segW * safeIdx,
-            animationSpec = if (t.reduceMotion) tween(90) else spring(dampingRatio = 0.78f, stiffness = 460f),
+            animationSpec = if (t.reduceMotion) tween(90) else AppleMotion.pillMorph(),
             label = "AppleSegThumb",
         )
         Box(
@@ -1031,9 +1818,23 @@ fun <T> AppleSegmentedControl(
                 .offset(x = thumbX)
                 .width(segW)
                 .fillMaxHeight()
-                .shadow(2.dp, RoundedCornerShape(8.dp), ambientColor = Color(0x1E000000), spotColor = Color(0x22000000))
-                .clip(RoundedCornerShape(8.dp))
-                .background(t.segThumb),
+                .shadow(
+                    elevation = 4.dp,
+                    shape = CircleShape,
+                    ambientColor = Color(0x160F172A),
+                    spotColor = Color(0x220F172A),
+                )
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        if (t.isDark) {
+                            listOf(Color(0xE03A3F50), Color(0xCC2C303D))
+                        } else {
+                            listOf(Color(0xFAFFFFFF), Color(0xE8F6FAFF))
+                        },
+                    ),
+                )
+                .border(0.9.dp, t.glassSpecularTop, CircleShape),
         )
         Row(Modifier.fillMaxSize()) {
             options.forEachIndexed { idx, opt ->
@@ -1042,6 +1843,8 @@ fun <T> AppleSegmentedControl(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .clip(CircleShape)
+                        .stylusHoverGlass(CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -1063,7 +1866,7 @@ fun <T> AppleSegmentedControl(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
                     )
                 }
             }
@@ -1071,21 +1874,39 @@ fun <T> AppleSegmentedControl(
     }
 }
 
-/** Layer 1 solid inset grouped card (20dp radius, subtle hairline border, zero glass). */
+/** Frosted Liquid Glass grouped settings card (Screens 03 & 04: 22dp radius, specular rim, soft ambient shadow). */
 @Composable
 fun AppleInsetGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val t = LocalAppleTokens.current
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
+    val rim = Brush.linearGradient(
+        listOf(t.glassSpecularTop, t.glassSpecularBot),
+        start = Offset.Zero,
+        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(if (t.isDark) 0.dp else 1.5.dp, shape, ambientColor = Color(0x0D0A0F1A), spotColor = Color(0x120A0F1A))
+            .shadow(
+                elevation = if (t.isDark) 6.dp else 10.dp,
+                shape = shape,
+                ambientColor = if (t.isDark) Color(0x40000000) else Color(0x0E0F172A),
+                spotColor = if (t.isDark) Color(0x52000000) else Color(0x140F172A),
+            )
             .clip(shape)
-            .background(t.cardBg)
-            .border(0.6.dp, t.separator, shape),
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        t.cardBg,
+                        t.cardBg.copy(alpha = (t.cardBg.alpha * 0.92f).coerceIn(0f, 1f)),
+                    ),
+                ),
+            )
+            .border(1.dp, rim, shape)
+            .border(0.5.dp, t.glassOuterRing, shape),
         content = content,
     )
 }
@@ -1098,8 +1919,8 @@ fun AppleSectionHeader(text: String, modifier: Modifier = Modifier) {
         color = t.textSecondary,
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.45.sp,
-        modifier = modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 6.dp),
+        letterSpacing = 0.55.sp,
+        modifier = modifier.padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 7.dp),
     )
 }
 
@@ -1109,7 +1930,7 @@ fun AppleInsetDivider(indented: Boolean = true) {
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(start = if (indented) 58.dp else 16.dp)
+            .padding(start = if (indented) 58.dp else 16.dp, end = 16.dp)
             .height(0.6.dp)
             .background(t.separator),
     )
@@ -1128,8 +1949,8 @@ fun AppleInsetRow(
     val t = LocalAppleTokens.current
     val baseMod = modifier
         .fillMaxWidth()
-        .heightIn(min = 52.dp)
-        .let { if (onClick != null) it.applePressClickable(pressedScale = 0.985f, onClick = onClick) else it }
+        .heightIn(min = 54.dp)
+        .let { if (onClick != null) it.stylusHoverGlass(RoundedCornerShape(14.dp)).applePressClickable(pressedScale = 0.985f, onClick = onClick) else it }
         .padding(horizontal = 16.dp, vertical = 10.dp)
 
     Row(
@@ -1165,7 +1986,7 @@ fun AppleInsetRow(
     }
 }
 
-/** WCAG-verified prominent Cobalt button with Apple spring press bounce. */
+/** Primary prominent Cobalt Liquid Glass capsule button (`Apply`, `Export settings...`). */
 @Composable
 fun AppleProminentButton(
     text: String,
@@ -1175,29 +1996,18 @@ fun AppleProminentButton(
     enabled: Boolean = true,
     destructive: Boolean = false,
 ) {
-    val t = LocalAppleTokens.current
-    val bg = when {
-        destructive -> t.red
-        else -> t.accentFill
-    }
-    val fg = if (destructive) Color.White else t.accentFillInk
-    val shape = RoundedCornerShape(14.dp)
-    Row(
-        modifier = modifier
-            .heightIn(min = 44.dp)
-            .clip(shape)
-            .background(if (enabled) bg else bg.copy(alpha = 0.4f))
-            .applePressClickable(enabled = enabled, haptic = true, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-    ) {
-        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(17.dp))
-        Text(text, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-    }
+    LiquidGlassCobaltPill(
+        text = text,
+        onClick = onClick,
+        modifier = modifier,
+        icon = icon,
+        enabled = enabled,
+        destructive = destructive,
+        height = 44.dp,
+    )
 }
 
-/** Tinted secondary Apple button with high-contrast accent foreground. */
+/** Secondary frosted Liquid Glass capsule button (`Reset to defaults`, `Import settings...`, `Cancel`). */
 @Composable
 fun AppleTintedButton(
     text: String,
@@ -1208,38 +2018,51 @@ fun AppleTintedButton(
     destructive: Boolean = false,
 ) {
     val t = LocalAppleTokens.current
-    val bg = if (destructive) t.red.copy(alpha = 0.14f) else t.accentSoft
-    val fg = if (destructive) t.red else t.accentText
-    val shape = RoundedCornerShape(14.dp)
+    val shape = CircleShape
+    val bg = when {
+        destructive -> t.red.copy(alpha = 0.14f)
+        else -> t.glassInnerTile
+    }
+    val fg = if (destructive) t.red else t.textPrimary
+    val rim = if (destructive) t.red.copy(alpha = 0.28f) else t.glassSpecularTop
     Row(
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 42.dp)
+            .shadow(
+                elevation = if (enabled) 6.dp else 0.dp,
+                shape = shape,
+                ambientColor = if (t.isDark) Color(0x36000000) else Color(0x0E0F172A),
+                spotColor = if (t.isDark) Color(0x46000000) else Color(0x140F172A),
+            )
             .clip(shape)
             .background(if (enabled) bg else bg.copy(alpha = 0.4f))
+            .border(1.dp, rim, shape)
+            .border(0.5.dp, t.glassOuterRing, shape)
+            .stylusHoverGlass(shape, enabled = enabled)
             .applePressClickable(enabled = enabled, haptic = false, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
-        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(17.dp))
+        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
         Text(text, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
 
-/** Directional Apple parallax slide + fade transition (never hard-cuts between screens). */
+/** Directional Apple GPU-composited parallax slide + fade transition (never hard-cuts or jitters). */
 fun appleDirectionalTransition(
     forward: Boolean,
     reduceMotion: Boolean,
 ): ContentTransform {
     if (reduceMotion) {
-        return fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+        return fadeIn(tween(100)) togetherWith fadeOut(tween(80))
     }
-    val spec = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 430f)
+    val spec = AppleMotion.fluid<IntOffset>()
     return if (forward) {
-        (slideInHorizontally(spec) { it / 6 } + fadeIn(tween(190))) togetherWith
-            (slideOutHorizontally(spec) { -it / 10 } + fadeOut(tween(145)))
+        (slideInHorizontally(spec) { it / 7 } + fadeIn(tween(210, easing = FastOutSlowInEasing))) togetherWith
+            (slideOutHorizontally(spec) { -it / 12 } + fadeOut(tween(150, easing = FastOutSlowInEasing)))
     } else {
-        (slideInHorizontally(spec) { -it / 6 } + fadeIn(tween(190))) togetherWith
-            (slideOutHorizontally(spec) { it / 8 } + fadeOut(tween(145)))
+        (slideInHorizontally(spec) { -it / 7 } + fadeIn(tween(210, easing = FastOutSlowInEasing))) togetherWith
+            (slideOutHorizontally(spec) { it / 10 } + fadeOut(tween(150, easing = FastOutSlowInEasing)))
     }
 }

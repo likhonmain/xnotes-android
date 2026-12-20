@@ -29,9 +29,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import com.xnotes.ui.theme.stylusHoverGlass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
@@ -212,15 +221,24 @@ private fun SectionCard(
 ) {
     val palette = LocalPalette.current
     val tokens = LocalAppleTokens.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val borderColor = if (targeted) tokens.accent else tokens.separator
     SectionCardScaffold(
         modifier = Modifier
             .alpha(if (dimmed) 0.35f else 1f)
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
             .clip(shape)
-            .background(tokens.wellBg)
-            .border(if (targeted) 1.5.dp else 0.75.dp, if (targeted) tokens.accent else tokens.separator, shape)
-            .padding(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 8.dp),
+            .background(if (targeted) tokens.accentSoft else tokens.wellBg)
+            .drawBehind {
+                val r = 18.dp.toPx()
+                val dash = if (targeted) PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) else null
+                drawRoundRect(
+                    color = borderColor,
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = if (targeted) 1.8.dp.toPx() else 0.9.dp.toPx(), pathEffect = dash),
+                )
+            }
+            .padding(start = 10.dp, top = 4.dp, end = 6.dp, bottom = 10.dp),
         header = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionDragStrip(
@@ -332,42 +350,48 @@ private fun ChipCell(
     )
 }
 
-/** The visual of a tool chip (icon + label, dimmed when hidden); shared by the bar editor and the
- *  section drag ghost so a lifted section looks exactly like its card. */
+/** Tactile frosted Liquid Glass draggable tool chip (Screen 04). */
 @Composable
 private fun ChipFace(item: ToolbarItem, visible: Boolean, modifier: Modifier = Modifier) {
     val tokens = LocalAppleTokens.current
-    val shape = RoundedCornerShape(10.dp)
-    Row(
-        modifier
-            .alpha(if (!visible) 0.4f else 1f)
-            .clip(shape)
-            .background(tokens.cardBg)
-            .border(0.75.dp, tokens.separator, shape)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(itemIcon(item), null, tint = tokens.textSecondary, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(stringResource(item.labelRes), color = tokens.textPrimary, fontSize = 12.sp)
-    }
-}
-
-/** The floating chip that tracks the finger during a chip drag (drawn at the pane root). */
-@Composable
-fun ToolbarDragGhost(item: ToolbarItem) {
-    val tokens = LocalAppleTokens.current
     val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier
-            .liquidGlassSurface(shape = shape, elevation = 12.dp, strong = true)
-            .border(1.5.dp, tokens.accent, shape)
+        modifier
+            .alpha(if (!visible) 0.42f else 1f)
+            .shadow(3.dp, shape, ambientColor = Color(0x100F172A), spotColor = Color(0x160F172A))
+            .clip(shape)
+            .background(tokens.glassInnerTile)
+            .border(0.9.dp, tokens.glassSpecularTop, shape)
+            .border(0.5.dp, tokens.glassOuterRing, shape)
+            .stylusHoverGlass(shape)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(itemIcon(item), null, tint = tokens.accentText, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(stringResource(item.labelRes), color = tokens.accentText, fontSize = 12.sp)
+        Icon(itemIcon(item), null, tint = if (visible) tokens.textSecondary else tokens.textMuted, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(item.labelRes), color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** The lifted Liquid Glass chip tracking the finger/stylus during long-press reorder with elevation scale & bloom. */
+@Composable
+fun ToolbarDragGhost(item: ToolbarItem) {
+    val tokens = LocalAppleTokens.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .graphicsLayer {
+                scaleX = 1.07f
+                scaleY = 1.07f
+            }
+            .liquidGlassSurface(shape = shape, elevation = 18.dp, strong = true, blurRadius = 18.dp)
+            .border(1.5.dp, tokens.accent, shape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(itemIcon(item), null, tint = tokens.accentText, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(item.labelRes), color = tokens.accentText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -380,13 +404,17 @@ fun ToolbarDragGhost(item: ToolbarItem) {
 fun SectionCardGhost(section: ToolbarSection, widthPx: Float) {
     val tokens = LocalAppleTokens.current
     val width = with(LocalDensity.current) { widthPx.toDp() }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier
             .width(width)
-            .liquidGlassSurface(shape = shape, elevation = 14.dp, strong = true)
+            .graphicsLayer {
+                scaleX = 1.03f
+                scaleY = 1.03f
+            }
+            .liquidGlassSurface(shape = shape, elevation = 20.dp, strong = true, blurRadius = 20.dp)
             .border(1.5.dp, tokens.accent, shape)
-            .padding(start = 8.dp, top = 2.dp, end = 4.dp, bottom = 8.dp),
+            .padding(start = 10.dp, top = 4.dp, end = 6.dp, bottom = 10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
@@ -401,8 +429,8 @@ fun SectionCardGhost(section: ToolbarSection, widthPx: Float) {
             )
         } else {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 section.entries.forEach { e -> ChipFace(e.item, e.visible) }
             }
@@ -413,19 +441,28 @@ fun SectionCardGhost(section: ToolbarSection, widthPx: Float) {
 @Composable
 private fun AddSectionChip(onClick: () -> Unit) {
     val tokens = LocalAppleTokens.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
+    val dashColor = tokens.accent.copy(alpha = 0.65f)
     Row(
         Modifier
             .clip(shape)
-            .background(tokens.accentSoft)
-            .border(1.dp, tokens.accent.copy(alpha = 0.55f), shape)
+            .background(tokens.accentSoft.copy(alpha = 0.72f))
+            .drawBehind {
+                val r = 16.dp.toPx()
+                drawRoundRect(
+                    color = dashColor,
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)),
+                )
+            }
+            .stylusHoverGlass(shape)
             .applePressClickable(haptic = true, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(XnotesIcons.plus, stringResource(R.string.add_section), tint = tokens.accentText, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(stringResource(R.string.add_section), color = tokens.accentText, fontSize = 12.5.sp)
+        Icon(XnotesIcons.plus, stringResource(R.string.add_section), tint = tokens.accentText, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.add_section), color = tokens.accentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

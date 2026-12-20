@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,9 +40,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.xnotes.platform.AppIcon
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.FrostedModalSheet
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.stylusHoverGlass
 
 private const val PICKER_HOLD_MS = 1200L
 
@@ -103,26 +108,53 @@ internal fun IconPicker(current: AppIcon, onPick: (AppIcon) -> Unit, onDismiss: 
 @Composable
 private fun IconChoice(icon: AppIcon, selected: Boolean, modifier: Modifier, onPick: () -> Unit) {
     val tokens = LocalAppleTokens.current
-    val shape = RoundedCornerShape(18.dp)
-    Column(
+    val shape = RoundedCornerShape(20.dp)
+    Box(
         modifier = modifier
+            .shadow(
+                elevation = if (selected) 10.dp else 4.dp,
+                shape = shape,
+                ambientColor = if (selected) tokens.accent.copy(alpha = 0.28f) else Color(0x0E0F172A),
+                spotColor = if (selected) tokens.accent.copy(alpha = 0.36f) else Color(0x160F172A),
+            )
             .clip(shape)
             .background(if (selected) tokens.accentSoft else tokens.glassInnerTile)
-            .border(if (selected) 1.6.dp else 0.8.dp, if (selected) tokens.accent else tokens.glassInnerRim, shape)
+            .border(
+                width = if (selected) 1.8.dp else 0.9.dp,
+                color = if (selected) tokens.accent else tokens.glassSpecularTop,
+                shape = shape,
+            )
+            .stylusHoverGlass(shape)
             .applePressClickable(haptic = true, role = Role.RadioButton, onClick = onPick)
-            .padding(vertical = 12.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(vertical = 14.dp, horizontal = 8.dp),
     ) {
-        AppIconImage(icon, 56.dp, stringResource(icon.label))
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(icon.label),
-            color = if (selected) tokens.accentText else tokens.textPrimary,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(tokens.accentFill),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(XnotesIcons.check, null, tint = tokens.accentFillInk, modifier = Modifier.size(11.dp))
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AppIconImage(icon, 60.dp, stringResource(icon.label))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(icon.label),
+                color = if (selected) tokens.accentText else tokens.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

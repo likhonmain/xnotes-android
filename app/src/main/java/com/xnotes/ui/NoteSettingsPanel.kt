@@ -731,7 +731,7 @@ private fun MarginsPage(editor: Editor, s: MarginsState, onBack: () -> Unit) {
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PanelChip(stringResource(R.string.default_choice), own == null) { s.apply(editor, margins.withEdge(s.edge, null)) }
-        androidx.compose.material3.Slider(
+        com.xnotes.ui.theme.LiquidGlassSlider(
             value = percent,
             onValueChange = { s.apply(editor, margins.withEdge(s.edge, it.toDouble() / 100.0)) },
             valueRange = 0f..100f,

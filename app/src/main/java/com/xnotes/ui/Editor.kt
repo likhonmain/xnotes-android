@@ -10639,6 +10639,10 @@ class Editor(
         if (!preview) style?.fillColor?.let { settings = settings.rememberColor(it) }
     }
 
+    override fun cancelRestylePreview() {
+        controller.cancelRestylePreview()
+    }
+
     override val holdShapeDefaultActive: Boolean get() = holdShapeStyle.enabled
 
     override val holdShapeFollowsPenColor: Boolean get() = holdShapeStyle.followPenColor
