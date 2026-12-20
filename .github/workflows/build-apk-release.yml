@@ -1,21 +1,21 @@
-name: Build & Release XNotes MD APK
+name: Build & Release BrokenNote APK
 
 on:
   push:
     branches:
-      - custom/main
+      - BrokenNote
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: apk-release-${{ github.ref }}
+  group: brokennote-apk-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build-and-release:
-    name: Build APK & Publish Release
+    name: Build Release & Debug APKs & Publish GitHub Release
     runs-on: ubuntu-latest
 
     steps:
@@ -42,7 +42,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Restore persistent debug keystore
+      - name: Restore persistent signing keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
@@ -52,59 +52,88 @@ jobs:
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
             cp "$ANDROID_USER_HOME/debug.keystore" "$HOME/.android/debug.keystore"
-            echo "Restored persistent debug keystore for seamless in-place APK upgrades."
+            echo "Restored persistent debug keystore for seamless in-place Release & Debug APK upgrades."
           else
             echo "DEBUG_KEYSTORE_BASE64 secret not configured; Gradle will generate a temporary debug keystore."
           fi
 
-      - name: Run unit tests (custom + format + text)
+      - name: Run unit tests (7 packages)
         run: |
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest \
-            --tests "com.xnotes.custom.*" \
-            --tests "com.xnotes.format.*" \
-            --tests "com.xnotes.core.text.*" \
+          for attempt in 1 2; do
+            ./gradlew testDebugUnitTest \
+              --tests "com.xnotes.custom.*" \
+              --tests "com.xnotes.canvas.*" \
+              --tests "com.xnotes.format.*" \
+              --tests "com.xnotes.core.model.*" \
+              --tests "com.xnotes.core.text.*" \
+              --tests "com.xnotes.settings.*" \
+              --tests "com.xnotes.platform.*" \
+              --no-configuration-cache && break
+            if [ "$attempt" -eq 2 ]; then exit 1; fi
+            echo "Retrying Gradle after transient dependency download error..."
+            sleep 20
+          done
+
+      - name: Build BrokenNote Release (R8 + ART Baseline Profiles) & Debug APKs
+        run: |
+          ./gradlew assembleRelease assembleDebug \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
             --no-configuration-cache
 
-      - name: Build XNotes MD debug APK
-        run: |
-          ./gradlew assembleDebug --no-configuration-cache
-
-      - name: Prepare APK and release metadata
+      - name: Verify APK signatures & prepare release metadata
         id: meta
         run: |
-          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK_SRC"
+          RELEASE_SRC="app/build/outputs/apk/release/app-release.apk"
+          DEBUG_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$RELEASE_SRC"
+          test -f "$DEBUG_SRC"
+
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$APKSIGNER" verify --print-certs "$RELEASE_SRC"
+          "$APKSIGNER" verify --print-certs "$DEBUG_SRC"
 
           SHORT_SHA="${GITHUB_SHA::7}"
           VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          [ -n "$VERSION_NAME" ] || VERSION_NAME="0.9.11"
+          [ -n "$VERSION_NAME" ] || VERSION_NAME="1.0.0"
 
-          APK_NAME="XNotes-MD-${VERSION_NAME}-md-debug-${SHORT_SHA}.apk"
-          cp "$APK_SRC" "$APK_NAME"
+          RELEASE_APK="BrokenNote-${VERSION_NAME}-release-${SHORT_SHA}.apk"
+          DEBUG_APK="BrokenNote-${VERSION_NAME}-debug-${SHORT_SHA}.apk"
+          cp "$RELEASE_SRC" "$RELEASE_APK"
+          cp "$DEBUG_SRC" "$DEBUG_APK"
 
-          SHA256=$(sha256sum "$APK_NAME" | awk '{print $1}')
-          APK_SIZE=$(du -h "$APK_NAME" | awk '{print $1}')
+          REL_SHA256=$(sha256sum "$RELEASE_APK" | awk '{print $1}')
+          REL_SIZE=$(du -h "$RELEASE_APK" | awk '{print $1}')
+          DBG_SHA256=$(sha256sum "$DEBUG_APK" | awk '{print $1}')
+          DBG_SIZE=$(du -h "$DEBUG_APK" | awk '{print $1}')
+
           COMMIT_SUBJECT=$(git log -1 --pretty=%s)
           COMMIT_BODY=$(git log -1 --pretty=%b)
           COMMIT_DATE=$(git log -1 --pretty=%ci)
-          TAG="md-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          TAG="brokennote-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
 
           TRUNC_SUBJECT="$COMMIT_SUBJECT"
           if [ "${#TRUNC_SUBJECT}" -gt 72 ]; then
             TRUNC_SUBJECT="${TRUNC_SUBJECT:0:69}..."
           fi
-          TITLE="XNotes MD (${SHORT_SHA}) — ${TRUNC_SUBJECT}"
+          TITLE="BrokenNote (${SHORT_SHA}) — ${TRUNC_SUBJECT}"
 
           cat <<EOF > release_notes.md
-          ## XNotes MD Build \`${SHORT_SHA}\`
+          ## BrokenNote Build \`${SHORT_SHA}\`
 
-          - **APK**: \`${APK_NAME}\` (${APK_SIZE})
-          - **Package ID**: \`com.xnotes.md.debug\` (installs side-by-side with official XNotes)
-          - **Version**: \`${VERSION_NAME}-md-debug\`
+          > **Recommended for daily use (120Hz smooth):** Download **\`${RELEASE_APK}\`** (${REL_SIZE}) — R8 minified + ART Baseline Profiles enabled for fast cold start, low RAM, and fluid animations.
+
+          ### Downloads
+          | Variant | File | Size | SHA-256 |
+          | :--- | :--- | :--- | :--- |
+          | **Release (Recommended)** | \`${RELEASE_APK}\` | ${REL_SIZE} | \`${REL_SHA256}\` |
+          | Debug (Diagnostic) | \`${DEBUG_APK}\` | ${DBG_SIZE} | \`${DBG_SHA256}\` |
+
+          ### Build Info
+          - **Package ID**: \`com.likhon.brokennote\` (installs side-by-side with XNotes & XNotes MD)
+          - **Version**: \`${VERSION_NAME}\`
           - **Branch**: \`${GITHUB_REF_NAME}\`
           - **Commit**: ${GITHUB_SHA} (${COMMIT_DATE})
-          - **SHA-256**: \`${SHA256}\`
 
           ### Commit Summary
           **${COMMIT_SUBJECT}**
@@ -112,33 +141,38 @@ jobs:
           ${COMMIT_BODY}
 
           ---
-          *Automatically built and tested by GitHub Actions (run #${GITHUB_RUN_NUMBER}).*
+          *Automatically built, tested, verified with \`apksigner\`, and published by GitHub Actions (run #${GITHUB_RUN_NUMBER}).*
           EOF
 
           {
-            echo "apk_name=$APK_NAME"
+            echo "release_apk=$RELEASE_APK"
+            echo "debug_apk=$DEBUG_APK"
             echo "tag=$TAG"
             echo "title=$TITLE"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK as workflow artifact
+      - name: Upload APKs as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: XNotes-MD-APK-${{ github.sha }}
-          path: ${{ steps.meta.outputs.apk_name }}
+          name: BrokenNote-APKs-${{ github.sha }}
+          path: |
+            ${{ steps.meta.outputs.release_apk }}
+            ${{ steps.meta.outputs.debug_apk }}
           retention-days: 14
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          RELEASE_APK: ${{ steps.meta.outputs.apk_name }}
+          RELEASE_APK: ${{ steps.meta.outputs.release_apk }}
+          DEBUG_APK: ${{ steps.meta.outputs.debug_apk }}
           RELEASE_TITLE: ${{ steps.meta.outputs.title }}
           RELEASE_REPO: ${{ github.repository }}
           RELEASE_SHA: ${{ github.sha }}
         run: |
           gh release create "$RELEASE_TAG" \
             "$RELEASE_APK" \
+            "$DEBUG_APK" \
             --repo "$RELEASE_REPO" \
             --target "$RELEASE_SHA" \
             --title "$RELEASE_TITLE" \
