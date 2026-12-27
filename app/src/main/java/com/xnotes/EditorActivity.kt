@@ -279,7 +279,13 @@ class EditorActivity : ComponentActivity() {
                     com.xnotes.platform.PdfExports.resume()
                 }
             }
-            XnotesTheme(ed.palette, ed.cornerStyle) {
+            XnotesTheme(
+                palette = ed.palette,
+                corners = ed.cornerStyle,
+                liquidGlassEnabled = ed.liquidGlassEnabled,
+                liquidGlassRefraction = ed.liquidGlassRefraction,
+                liquidGlassFrost = ed.liquidGlassFrost,
+            ) {
                 CompositionLocalProvider(com.xnotes.ui.LocalToolbarLook provides ed.toolbarLook) {
                     ModalBackdropBlurHost {
                         LiquidGlassOverlayHost {
@@ -2208,6 +2214,10 @@ private fun SplitHost(
     }
     val tokens = LocalAppleTokens.current
     val primaryCanvasBackdrop = rememberLiquidGlassBackdropState()
+    val secondaryCanvasBackdrop = rememberLiquidGlassBackdropState()
+    SideEffect {
+        primaryCanvasBackdrop.pairedBackdrop = if (split) secondaryCanvasBackdrop else null
+    }
     val enterAnim = remember { androidx.compose.animation.core.Animatable(if (tokens.reduceMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (!tokens.reduceMotion) {
@@ -2217,7 +2227,7 @@ private fun SplitHost(
     val densityLocal = LocalDensity.current
     val showTabBar = editor.tabBarVisible && anyPaneOpen &&
         !(floatingController.isOpen && floatingController.isFullscreen)
-    val floatingTabClearance = if (showTabBar) com.xnotes.custom.tabs.TAB_BAR_HEIGHT + 10.dp else 0.dp
+    val floatingTabClearance = if (showTabBar) com.xnotes.custom.tabs.TAB_BAR_HEIGHT + 8.dp else 0.dp
 
     // Stable root Box (never swaps Box<->Column) so Canvas/GL nodes stay intact while TabBar
     // floats as a detached Liquid Glass capsule over the full-bleed PDF/note canvas (Screen 07).
@@ -2275,7 +2285,7 @@ private fun SplitHost(
                         app = editor,
                         actions = actions,
                         closable = split,
-                        sharedBackdrop = null,
+                        sharedBackdrop = secondaryCanvasBackdrop,
                         modifier = paneOffset(secondaryOffset).then(paneSize(secondaryExtent)),
                     )
                 }
@@ -2299,7 +2309,7 @@ private fun SplitHost(
             }
         }
 
-        // Detached floating Liquid Glass Top Tab Bar pill (Screen 07) sampling live PDF/note backdrop!
+        // Detached floating Liquid Glass Top Tab Bar pill refracting live PDF/note content!
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides primaryCanvasBackdrop) {
             AnimatedVisibility(
                 visible = showTabBar,
@@ -2309,7 +2319,7 @@ private fun SplitHost(
                     androidx.compose.animation.slideOutVertically(AppleMotion.snappy()) { -it / 2 },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+                    .padding(top = 6.dp, start = 12.dp, end = 12.dp),
             ) {
                 com.xnotes.custom.tabs.TabBar(
                     tabs = editor.openTabs,
@@ -2526,18 +2536,26 @@ private fun EditorPane(
 ) {
     val palette = LocalPalette.current
     val paneBackdrop = sharedBackdrop ?: rememberLiquidGlassBackdropState()
-    DisposableEffect(editor, paneBackdrop) {
-        editor.view.backdropBridge = paneBackdrop
-        editor.controller.onBackdropFreezeChanged = { frozen ->
-            paneBackdrop.interactionFrozen = frozen
-            if (!frozen) {
-                editor.view.requestRender()
+    DisposableEffect(editor, paneBackdrop, editor.canvasOpen) {
+        if (editor.canvasOpen) {
+            // Infinite canvas renders on a separate GLSurfaceView layer; clear any stale paged RenderNode.
+            paneBackdrop.registerCanvasNode(null)
+            editor.view.backdropBridge = null
+            editor.controller.onBackdropFreezeChanged = null
+        } else {
+            editor.view.backdropBridge = paneBackdrop
+            editor.controller.onBackdropFreezeChanged = { frozen ->
+                paneBackdrop.interactionFrozen = frozen
+                if (!frozen) {
+                    editor.view.requestRender()
+                }
             }
         }
         onDispose {
             if (editor.view.backdropBridge === paneBackdrop) {
                 editor.view.backdropBridge = null
             }
+            paneBackdrop.registerCanvasNode(null)
             editor.controller.onBackdropFreezeChanged = null
         }
     }

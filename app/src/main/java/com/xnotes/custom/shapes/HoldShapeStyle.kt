@@ -165,11 +165,9 @@ data class HoldShapeStyle(
         }
 
         /**
-         * Exact ink colour for a Hold-to-Draw snap: full-alpha body when neon is enabled, or the
-         * stroke's opacity-scaled render colour when pen opacity is enabled.
+         * Exact ink colour for a Hold-to-Draw snap: preserves pen opacity whether neon is on or off.
          */
         fun exactPenHoldColor(stroke: Stroke): Rgba = when {
-            stroke.config.neon && stroke.tool != Tool.DASHED -> stroke.config.rgba.withAlpha(255)
             stroke.config.opacityEnabled -> stroke.renderColor
             else -> stroke.config.rgba
         }

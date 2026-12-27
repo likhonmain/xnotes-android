@@ -139,6 +139,9 @@ fun TextPresetsBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.xnotes.ui.theme.LocalInsideLiquidGlassSurface provides true,
+        ) {
         for (preset in presets) {
             PresetChip(
                 preset = preset,
@@ -187,6 +190,7 @@ fun TextPresetsBar(
                 tint = palette.textDim.toComposeColor(),
                 modifier = Modifier.size(16.dp),
             )
+        }
         }
     }
 

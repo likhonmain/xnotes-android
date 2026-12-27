@@ -450,40 +450,49 @@ internal fun ToolbarFrame(
     var tools by remember { mutableIntStateOf(0) }
     var pinned by remember { mutableIntStateOf(0) }
     if (move != null) SideEffect { move.hug = (tools + pinned).toFloat() }
-    CompositionLocalProvider(LocalToolGlide provides glide, LocalBar provides bar, LocalMenuOffset provides menuOffset, LocalTipSide provides tipSide) {
+    CompositionLocalProvider(
+        LocalToolGlide provides glide,
+        LocalBar provides bar,
+        LocalMenuOffset provides menuOffset,
+        LocalTipSide provides tipSide,
+    ) {
         if (bar.vertical) {
             Column(
                 stretch.width(bar.thickness).then(carry).then(surface),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(
-                    Modifier
-                        .weight(1f, fill = !look.floating)
-                        .verticalScroll(rememberScrollState())
-                        .onSizeChanged { tools = it.height }
-                        .padding(vertical = 4.dp)
-                        .toolGlide(glide, armed),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) { content() }
-                if (trailing != null) Column(Modifier.onSizeChanged { pinned = it.height }, horizontalAlignment = Alignment.CenterHorizontally) { trailing() }
+                CompositionLocalProvider(com.xnotes.ui.theme.LocalInsideLiquidGlassSurface provides look.floating) {
+                    Column(
+                        Modifier
+                            .weight(1f, fill = !look.floating)
+                            .verticalScroll(rememberScrollState())
+                            .onSizeChanged { tools = it.height }
+                            .padding(vertical = 4.dp)
+                            .toolGlide(glide, armed),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) { content() }
+                    if (trailing != null) Column(Modifier.onSizeChanged { pinned = it.height }, horizontalAlignment = Alignment.CenterHorizontally) { trailing() }
+                }
             }
         } else {
             Row(
                 stretch.height(bar.thickness).then(carry).then(surface),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier
-                        .weight(1f, fill = !look.floating)
-                        .horizontalScroll(rememberScrollState())
-                        .onSizeChanged { tools = it.width }
-                        .padding(horizontal = 4.dp)
-                        .toolGlide(glide, armed),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) { content() }
-                if (trailing != null) Row(Modifier.onSizeChanged { pinned = it.width }, verticalAlignment = Alignment.CenterVertically) { trailing() }
+                CompositionLocalProvider(com.xnotes.ui.theme.LocalInsideLiquidGlassSurface provides look.floating) {
+                    Row(
+                        Modifier
+                            .weight(1f, fill = !look.floating)
+                            .horizontalScroll(rememberScrollState())
+                            .onSizeChanged { tools = it.width }
+                            .padding(horizontal = 4.dp)
+                            .toolGlide(glide, armed),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { content() }
+                    if (trailing != null) Row(Modifier.onSizeChanged { pinned = it.width }, verticalAlignment = Alignment.CenterVertically) { trailing() }
+                }
             }
         }
     }

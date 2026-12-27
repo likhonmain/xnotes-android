@@ -241,6 +241,7 @@ object ItemMesher {
      */
     private fun neonStroke(stroke: Stroke, ribbon: MeshData, tolerance: Double): MeshedItem {
         val strength = stroke.config.neonStrength.coerceIn(0.0, 1.0)
+        val alphaFactor = (stroke.renderColor.a / 255.0).coerceIn(0.0, 1.0)
         val body = stroke.renderColor.withAlpha(255)
         val wideRadius = stroke.neonGlowRadius()
         val tightRadius = (
@@ -249,11 +250,11 @@ object ItemMesher {
             ).coerceAtLeast(Stroke.NEON_BLOOM_TIGHT_MIN)
         val glow = GlowSpec(
             wideRadius = wideRadius,
-            wideAlpha = Stroke.NEON_BLOOM_WIDE_ALPHA_MIN + Stroke.NEON_BLOOM_WIDE_ALPHA_SPAN * strength,
+            wideAlpha = (Stroke.NEON_BLOOM_WIDE_ALPHA_MIN + Stroke.NEON_BLOOM_WIDE_ALPHA_SPAN * strength) * alphaFactor,
             tightRadius = tightRadius,
-            tightAlpha = Stroke.NEON_BLOOM_TIGHT_ALPHA_MIN + Stroke.NEON_BLOOM_TIGHT_ALPHA_SPAN * strength,
-            bodyColor = Stroke.lighten(body, Stroke.NEON_BODY_LIGHTEN),
-            coreColor = Rgba(255, 255, 255, 255),
+            tightAlpha = (Stroke.NEON_BLOOM_TIGHT_ALPHA_MIN + Stroke.NEON_BLOOM_TIGHT_ALPHA_SPAN * strength) * alphaFactor,
+            bodyColor = Stroke.lighten(body, Stroke.NEON_BODY_LIGHTEN).scaleAlpha(alphaFactor),
+            coreColor = Rgba(255, 255, 255, 255).scaleAlpha(alphaFactor),
             coreScale = Stroke.NEON_CORE_FRAC,
         )
         return MeshedItem(

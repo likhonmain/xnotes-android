@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -391,30 +392,36 @@ internal class Glide internal constructor(
 }
 
 /**
- * Glides to [along] (px) whenever it changes, drawn out in proportion to its speed: the stretch
- * builds slowly, peaks midway and gathers back as it lands. Null fades the mark out.
+ * Glides to [along] (px) whenever it changes using interruptible Nectarlink/Apple spring physics,
+ * stretching elastically in proportion to hop velocity and settling smoothly into place.
  */
 @Composable
 internal fun rememberGlide(along: Float?): Glide {
     val density = LocalDensity.current
+    val tokens = LocalAppleTokens.current
     val trip = remember { GlideTrip() }
     val progress = remember { Animatable(1f) }
     val shown = remember { Animatable(0f) }
     LaunchedEffect(along) {
         if (along == null) {
-            shown.animateTo(0f, tween(SELECT_FADE_MS))
+            if (tokens.reduceMotion) shown.snapTo(0f) else shown.animateTo(0f, tween(SELECT_FADE_MS))
             return@LaunchedEffect
         }
-        val t = progress.value
+        val t = progress.value.coerceIn(0f, 1f)
         trip.carry = if (shown.value == 0f) 0f else trip.drawnOut(t)
         trip.from = if (shown.value == 0f) along else trip.x(t)
         trip.to = along
         val hopDp = abs(trip.to - trip.from) / density.density
-        // Longer hops stretch further, levelling off towards the cap rather than hitting it.
+        // Longer hops stretch further with an organic liquid-pill swell, levelling off cleanly.
         trip.stretch = with(density) { GLIDE_MAX_STRETCH.toPx() } * (1 - exp(-hopDp / GLIDE_REACH_DP))
-        launch { shown.animateTo(1f, tween(SELECT_FADE_MS)) }
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween((GLIDE_BASE_MS + hopDp * GLIDE_MS_PER_DP).toInt().coerceAtMost(GLIDE_MAX_MS), easing = LinearEasing))
+        if (tokens.reduceMotion) {
+            shown.snapTo(1f)
+            progress.snapTo(1f)
+        } else {
+            launch { shown.animateTo(1f, tween(SELECT_FADE_MS)) }
+            progress.snapTo(0f)
+            progress.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 430f))
+        }
     }
     return remember { Glide(trip, progress, shown) }
 }
@@ -431,11 +438,12 @@ internal fun Modifier.toolGlide(glide: ToolGlide, armed: Any?): Modifier {
     val across = remember { floatArrayOf(0f) }
     if (target != null) across[0] = if (bar.vertical) target.x else target.y
     val tokens = LocalAppleTokens.current
-    val fill = tokens.accentSoft
-    val rim = tokens.accent.copy(alpha = if (tokens.isDark) 0.48f else 0.30f)
+    val fill = tokens.accent.copy(alpha = if (tokens.isDark) 0.26f else 0.16f)
+    val rim = tokens.accent.copy(alpha = if (tokens.isDark) 0.52f else 0.34f)
+    val innerGlow = Color.White.copy(alpha = if (tokens.isDark) 0.14f else 0.42f)
     return onPlaced { glide.row = it }.drawBehind {
         if (motion.visible == 0f) return@drawBehind
-        val s = motion.stretch
+        val s = motion.stretch.coerceAtLeast(0f)
         val start = motion.start(2 * r)
         val topLeft = if (bar.vertical) Offset(across[0] - r, start) else Offset(start, across[0] - r)
         val rectSize = if (bar.vertical) Size(2 * r, 2 * r + s) else Size(2 * r + s, 2 * r)
@@ -446,11 +454,18 @@ internal fun Modifier.toolGlide(glide: ToolGlide, armed: Any?): Modifier {
             cornerRadius = CornerRadius(r),
         )
         drawRoundRect(
+            innerGlow.copy(alpha = innerGlow.alpha * motion.visible),
+            topLeft = topLeft,
+            size = rectSize,
+            cornerRadius = CornerRadius(r),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()),
+        )
+        drawRoundRect(
             rim.copy(alpha = rim.alpha * motion.visible),
             topLeft = topLeft,
             size = rectSize,
             cornerRadius = CornerRadius(r),
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.85.dp.toPx()),
         )
     }
 }

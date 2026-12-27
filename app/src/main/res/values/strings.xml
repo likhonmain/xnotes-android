@@ -1320,4 +1320,12 @@
     <string name="icon_midnight_stylus">Midnight Stylus</string>
     <string name="icon_glass_cobalt">Liquid Glass Cobalt</string>
     <string name="icon_glass_dark">Liquid Glass Dark</string>
+    <!-- [FORK:glass] Optical Liquid Glass preference controls -->
+    <string name="pref_liquid_glass">Liquid Glass</string>
+    <string name="pref_liquid_glass_subtitle">Live optical refraction on floating toolbars, tabs, and panels</string>
+    <string name="pref_liquid_glass_refraction">Lens refraction  %1$d%%</string>
+    <string name="pref_liquid_glass_frost">Glass frost  %1$d%%</string>
+    <string name="pref_liquid_glass_reset">Reset to default</string>
+    <string name="pref_liquid_glass_preview_label">Liquid Glass</string>
+    <string name="pref_liquid_glass_preview_off">Solid Surface</string>
 </resources>

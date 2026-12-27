@@ -61,6 +61,7 @@ object ShapeTessellator {
             // [FORK:shapes] Emit InkPass.GLOW with the exact same 4-layer GlowSpec as neon strokes
             val part = if (neon) {
                 val s = neonStrength.coerceIn(0.0, 1.0)
+                val alphaFactor = (pen.color.a / 255.0).coerceIn(0.0, 1.0)
                 val body = pen.color.withAlpha(255)
                 val wideRadius = Outline.glowRadius(pen.width, s)
                 val tightRadius = (
@@ -68,11 +69,11 @@ object ShapeTessellator {
                     ).coerceAtLeast(Stroke.NEON_BLOOM_TIGHT_MIN).coerceAtMost(wideRadius)
                 val glow = GlowSpec(
                     wideRadius = wideRadius,
-                    wideAlpha = Stroke.NEON_BLOOM_WIDE_ALPHA_MIN + Stroke.NEON_BLOOM_WIDE_ALPHA_SPAN * s,
+                    wideAlpha = (Stroke.NEON_BLOOM_WIDE_ALPHA_MIN + Stroke.NEON_BLOOM_WIDE_ALPHA_SPAN * s) * alphaFactor,
                     tightRadius = tightRadius,
-                    tightAlpha = Stroke.NEON_BLOOM_TIGHT_ALPHA_MIN + Stroke.NEON_BLOOM_TIGHT_ALPHA_SPAN * s,
-                    bodyColor = Stroke.lighten(body, Stroke.NEON_BODY_LIGHTEN),
-                    coreColor = Rgba(255, 255, 255, 255),
+                    tightAlpha = (Stroke.NEON_BLOOM_TIGHT_ALPHA_MIN + Stroke.NEON_BLOOM_TIGHT_ALPHA_SPAN * s) * alphaFactor,
+                    bodyColor = Stroke.lighten(body, Stroke.NEON_BODY_LIGHTEN).scaleAlpha(alphaFactor),
+                    coreColor = Rgba(255, 255, 255, 255).scaleAlpha(alphaFactor),
                     coreScale = Stroke.NEON_CORE_FRAC,
                 )
                 MeshPart(outline, body, InkPass.GLOW, glow)

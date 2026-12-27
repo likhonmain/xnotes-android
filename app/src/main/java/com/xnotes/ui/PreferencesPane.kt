@@ -1,6 +1,7 @@
 package com.xnotes.ui
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -112,6 +113,7 @@ import com.xnotes.ui.theme.LiquidGlassSlider
 import com.xnotes.ui.theme.LocalAppleTokens
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.applePressClickable
+import com.xnotes.ui.theme.liquidGlassSurface
 import com.xnotes.ui.theme.nested
 import com.xnotes.ui.theme.stylusHoverGlass
 import com.xnotes.ui.theme.toComposeColor
@@ -339,6 +341,68 @@ fun PreferencesPane(
                         label = { stringResource(it.second) },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+                AppleInsetDivider(indented = false)
+                CheckRow(
+                    label = stringResource(R.string.pref_liquid_glass),
+                    checked = prefs.liquidGlassEnabled,
+                    subtitle = stringResource(R.string.pref_liquid_glass_subtitle),
+                ) { updateHome(prefs.copy(liquidGlassEnabled = it)) }
+                AppleInsetDivider(indented = false)
+                InsetBlock {
+                    LiquidGlassLivePreview(enabled = prefs.liquidGlassEnabled)
+                    AnimatedVisibility(visible = prefs.liquidGlassEnabled) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val refractPct = (prefs.liquidGlassRefraction * 100f).toInt().coerceIn(0, 100)
+                            FieldLabel(stringResource(R.string.pref_liquid_glass_refraction, refractPct))
+                            LiquidGlassSlider(
+                                value = prefs.liquidGlassRefraction,
+                                onValueChange = {
+                                    val snapped = (Math.round(it * 20f) / 20f).coerceIn(0f, 1f)
+                                    updateHome(prefs.copy(liquidGlassRefraction = snapped))
+                                },
+                                valueRange = 0f..1f,
+                                steps = 19,
+                                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                            )
+                            val frostPct = (prefs.liquidGlassFrost * 100f).toInt().coerceIn(0, 100)
+                            FieldLabel(stringResource(R.string.pref_liquid_glass_frost, frostPct))
+                            LiquidGlassSlider(
+                                value = prefs.liquidGlassFrost,
+                                onValueChange = {
+                                    val snapped = (Math.round(it * 20f) / 20f).coerceIn(0f, 1f)
+                                    updateHome(prefs.copy(liquidGlassFrost = snapped))
+                                },
+                                valueRange = 0f..1f,
+                                steps = 19,
+                                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                            )
+                        }
+                    }
+                    val isGlassDefault = prefs.liquidGlassEnabled &&
+                        kotlin.math.abs(prefs.liquidGlassRefraction - Preferences.DEFAULT_GLASS_REFRACTION) <= 1e-4f &&
+                        kotlin.math.abs(prefs.liquidGlassFrost - Preferences.DEFAULT_GLASS_FROST) <= 1e-4f
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        AppleTintedButton(
+                            text = stringResource(R.string.pref_liquid_glass_reset),
+                            enabled = !isGlassDefault,
+                            onClick = {
+                                updateHome(
+                                    prefs.copy(
+                                        liquidGlassEnabled = true,
+                                        liquidGlassRefraction = Preferences.DEFAULT_GLASS_REFRACTION,
+                                        liquidGlassFrost = Preferences.DEFAULT_GLASS_FROST,
+                                    ),
+                                )
+                            },
+                        )
+                    }
                 }
                 AppleInsetDivider(indented = false)
                 CheckRow(stringResource(R.string.pref_start_fullscreen), editor.fullscreen) { editor.setFullscreenPref(it) }
@@ -1393,6 +1457,117 @@ private fun OptionDropdown(options: List<Pair<String, String>>, selectedId: Stri
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (id, lbl) ->
                 ChoiceMenuItem(id == selectedId, onClick = { onSelect(id); expanded = false }) { fg -> Text(lbl, color = fg) }
+            }
+        }
+    }
+}
+
+/**
+ * Interactive live preview card inside Settings -> General -> Liquid Glass.
+ * Uses the exact same [com.xnotes.ui.theme.liquidGlassSurface] shader & [LocalAppleTokens] as the
+ * Editor's TabBar and Floating Toolbar so toggling Liquid Glass or adjusting Lens refraction /
+ * Glass frost produces instant 120fps visual feedback right in Preferences.
+ */
+@Composable
+private fun LiquidGlassLivePreview(enabled: Boolean) {
+    val tokens = LocalAppleTokens.current
+    val previewBackdrop = com.xnotes.ui.theme.rememberLiquidGlassBackdropState()
+    val cardShape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(92.dp)
+            .clip(cardShape)
+            .border(0.75.dp, tokens.separator, cardShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        com.xnotes.ui.theme.LiquidGlassBackdropSourceBox(
+            state = previewBackdrop,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val bg = if (tokens.isDark) Color(0xFF131824) else Color(0xFFF8FAFF)
+            Box(Modifier.fillMaxSize().background(bg)) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val stripes = listOf(
+                        Color(0xFFDC2658),
+                        Color(0xFF2563EB),
+                        Color(0xFF10B981),
+                        Color(0xFFF59E0B),
+                        Color(0xFF8B5CF6),
+                    )
+                    val stripeW = size.width / 12f
+                    for (i in 0..11) {
+                        val c = stripes[i % stripes.size]
+                        drawRect(
+                            color = c.copy(alpha = if (tokens.isDark) 0.72f else 0.78f),
+                            topLeft = Offset(i * stripeW + stripeW * 0.24f, 0f),
+                            size = androidx.compose.ui.geometry.Size(stripeW * 0.42f, size.height),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Chapter 34 · Squirrel-Cage & Slip-Ring Flux · f(x) = ∫ e⁻ˣ dx",
+                        color = if (tokens.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "Starting Torque · Starting Current · Rotor Resistance · VFD Control",
+                        color = if (tokens.isDark) Color(0xFFE2E8F0) else Color(0xFF1E293B),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "BrokenNote · Live Optical Lens · 120 Hz Liquid Glass Surface",
+                        color = if (tokens.isDark) Color(0xFFCBD5E1) else Color(0xFF334155),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.xnotes.ui.theme.LocalLiquidGlassBackdrop provides previewBackdrop,
+            com.xnotes.ui.theme.LocalInsideLiquidGlassSurface provides false,
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(46.dp)
+                    .liquidGlassSurface(
+                        shape = CircleShape,
+                        elevation = 14.dp,
+                        strong = false,
+                        blurRadius = 18.dp,
+                        explicitBackdrop = previewBackdrop,
+                    )
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.xnotes.ui.theme.LocalInsideLiquidGlassSurface provides true,
+                ) {
+                    Icon(XnotesIcons.palette, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                    Icon(XnotesIcons.eraser, null, tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                    Icon(XnotesIcons.lasso, null, tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                    Icon(XnotesIcons.shape, null, tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = stringResource(
+                            if (enabled) R.string.pref_liquid_glass_preview_label else R.string.pref_liquid_glass_preview_off,
+                        ),
+                        color = tokens.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

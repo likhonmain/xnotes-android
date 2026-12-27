@@ -51,10 +51,25 @@ val BrokenNoteTypography = Typography(
 )
 
 @Composable
-fun XnotesTheme(palette: Palette, corners: CornerStyle = CornerStyle.ROUNDED, content: @Composable () -> Unit) {
+fun XnotesTheme(
+    palette: Palette,
+    corners: CornerStyle = CornerStyle.ROUNDED,
+    liquidGlassEnabled: Boolean = true,
+    liquidGlassRefraction: Float = com.xnotes.settings.Preferences.DEFAULT_GLASS_REFRACTION,
+    liquidGlassFrost: Float = com.xnotes.settings.Preferences.DEFAULT_GLASS_FROST,
+    content: @Composable () -> Unit,
+) {
     val shapes = remember(corners) { uiShapes(corners) }
     val reduceMotion = rememberReduceMotion()
-    val appleTokens = remember(palette, reduceMotion) { AppleGlassTokens.from(palette, reduceMotion) }
+    val appleTokens = remember(palette, reduceMotion, liquidGlassEnabled, liquidGlassRefraction, liquidGlassFrost) {
+        AppleGlassTokens.from(
+            palette = palette,
+            reduceMotion = reduceMotion,
+            liquidGlassEnabled = liquidGlassEnabled,
+            liquidGlassRefraction = liquidGlassRefraction,
+            liquidGlassFrost = liquidGlassFrost,
+        )
+    }
     val colorScheme = remember(palette) { palette.composeColorScheme() }
     CompositionLocalProvider(
         LocalPalette provides palette,

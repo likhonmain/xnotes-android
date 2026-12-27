@@ -1168,7 +1168,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val cfg = configFor(penTool)
         val penNeon = cfg.neon && penTool != Tool.DASHED
         val baseColor = (cfg.colorOverride ?: inkColor).copy(a = 255)
-        val drawColor = if (!penNeon && cfg.opacityEnabled) baseColor.scaleAlpha(cfg.opacity) else baseColor
+        val drawColor = if (cfg.opacityEnabled) baseColor.scaleAlpha(cfg.opacity) else baseColor
         val exactW = (if (!cfg.scale) cfg.baseWidth / viewport.zoom.coerceAtLeast(1e-6) else cfg.baseWidth)
             .coerceIn(DrawStyle.MIN_WIDTH, DrawStyle.MAX_WIDTH)
         return com.xnotes.custom.shapes.ActivePenStyle(

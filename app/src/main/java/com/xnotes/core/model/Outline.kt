@@ -64,8 +64,12 @@ internal object Outline {
     fun paintNeon(r: Renderer, paths: List<ShapePath>, fill: Rgba?, pen: Pen, strength: Double, bounds: Rect) {
         val s = strength.coerceIn(0.0, 1.0)
         val body = pen.color.withAlpha(255)
+        val alpha = (pen.color.a / 255.0).coerceIn(0.0, 1.0)
         val wideR = glowRadius(pen.width, s)
         ShapePainter.fill(r, paths, fill, body)
+        if (alpha <= 0.0) return
+
+        if (pen.color.a < 255) r.saveLayerAlpha(bounds, alpha)
 
         // 1) Wide, faint outer bloom.
         val wideAlpha = Stroke.NEON_BLOOM_WIDE_ALPHA_MIN + Stroke.NEON_BLOOM_WIDE_ALPHA_SPAN * s
@@ -94,6 +98,8 @@ internal object Outline {
         if (coreWidth > 0.0) {
             ShapePainter.stroke(r, paths, pen.copy(color = Rgba(255, 255, 255, 255), width = coreWidth, glowRadius = 0.0))
         }
+
+        if (pen.color.a < 255) r.restore()
     }
 
     /**

@@ -207,13 +207,30 @@ data class AppleGlassTokens(
     val ambientFallback: Color,
     val sheetScrimDim: Float,
     val grabberColor: Color,
-    // Accessibility
+    // Accessibility & Liquid Glass controls
     val reduceMotion: Boolean = false,
+    val liquidGlassEnabled: Boolean = true,
+    val liquidGlassRefraction: Float = com.xnotes.settings.Preferences.DEFAULT_GLASS_REFRACTION,
+    val liquidGlassFrost: Float = com.xnotes.settings.Preferences.DEFAULT_GLASS_FROST,
 ) {
     val isLight: Boolean get() = !isDark
 
     companion object {
-        fun from(palette: Palette, reduceMotion: Boolean = false): AppleGlassTokens {
+        fun from(
+            palette: Palette,
+            reduceMotion: Boolean = false,
+            liquidGlassEnabled: Boolean = true,
+            liquidGlassRefraction: Float = com.xnotes.settings.Preferences.DEFAULT_GLASS_REFRACTION,
+            liquidGlassFrost: Float = com.xnotes.settings.Preferences.DEFAULT_GLASS_FROST,
+        ): AppleGlassTokens {
+            val refraction = liquidGlassRefraction.coerceIn(0f, 1f)
+            val frost = liquidGlassFrost.coerceIn(0f, 1f)
+            // Wide, clearly visible glass wash range: crystal-clear lens at 0% frost,
+            // balanced luminous optical glass at 35% default, creamy Apple frosted glass at 100%.
+            val lightWashAlpha = lerp(0.18f, 0.72f, frost)
+            val lightStrongAlpha = lerp(0.46f, 0.86f, frost)
+            val darkWashAlpha = lerp(0.24f, 0.76f, frost)
+            val darkStrongAlpha = lerp(0.52f, 0.88f, frost)
             val dark = palette.isDark
             val oled = dark && palette.bg.r <= 6 && palette.bg.g <= 6 && palette.bg.b <= 6
             val rawAccent = palette.accent.toComposeColor()
@@ -279,16 +296,17 @@ data class AppleGlassTokens(
                     teal = Color(0xFF008E9B),
                     indigo = Color(0xFF5856D6),
                     coral = Color(0xFFF9572A),
-                    // Authentic translucent Liquid Glass fills (0.62 - 0.74 alpha so blurred PDF/UI refracts clearly!)
-                    glassWashTop = Color(0xB5FFFFFF),   // ~0.71 luminous white top
-                    glassWashMid = Color(0x99F7FAFF),   // ~0.60 airy mid
-                    glassWashBot = Color(0xA8F4F8FF),   // ~0.66 lower sheen
-                    glassStrongTop = Color(0xB8FFFFFF), // ~0.72 rich legible frost visibly refracting blurred PDF/UI
-                    glassStrongBot = Color(0xA6F6FAFF), // ~0.65 bottom
-                    glassSheenTop = Color(0x52FFFFFF),
-                    glassSpecularTop = Color(0xDCFFFFFF), // 0.86 crisp top-left specular border
-                    glassSpecularBot = Color(0x42FFFFFF), // 0.26 subtle bottom-right rim
-                    glassOuterRing = Color(0x160F172A),
+                    // Authentic optical Liquid Glass fills (crystal-clear at low frost, creamy frosted at high frost;
+                    // crisp 100% opaque solid surface with zero bleed-through when Liquid Glass is OFF).
+                    glassWashTop = if (liquidGlassEnabled) Color.White.copy(alpha = (lightWashAlpha + 0.05f).coerceAtMost(0.78f)) else Color(0xFFFFFFFF),
+                    glassWashMid = if (liquidGlassEnabled) Color(0xFFF7FAFF).copy(alpha = lightWashAlpha) else Color(0xFFF8FAFE),
+                    glassWashBot = if (liquidGlassEnabled) Color(0xFFF2F6FF).copy(alpha = (lightWashAlpha + 0.03f).coerceAtMost(0.75f)) else Color(0xFFF3F6FC),
+                    glassStrongTop = if (liquidGlassEnabled) Color.White.copy(alpha = (lightStrongAlpha + 0.04f).coerceAtMost(0.90f)) else Color(0xFFFFFFFF),
+                    glassStrongBot = if (liquidGlassEnabled) Color(0xFFF6FAFF).copy(alpha = lightStrongAlpha) else Color(0xFFF6F8FC),
+                    glassSheenTop = if (liquidGlassEnabled) Color.White.copy(alpha = lerp(0.20f, 0.42f, refraction)) else Color(0x00FFFFFF),
+                    glassSpecularTop = if (liquidGlassEnabled) Color.White.copy(alpha = lerp(0.55f, 0.94f, refraction)) else Color(0x260F172A),
+                    glassSpecularBot = if (liquidGlassEnabled) Color.White.copy(alpha = lerp(0.24f, 0.48f, refraction)) else Color(0x1C0F172A),
+                    glassOuterRing = Color(0x1A0F172A),
                     glassInnerTile = Color(0x9CFFFFFF),
                     glassInnerRim = Color(0xC4FFFFFF),
                     glassHoverFill = Color(0x78FFFFFF),
@@ -297,6 +315,9 @@ data class AppleGlassTokens(
                     sheetScrimDim = 0.16f,
                     grabberColor = Color(0x40334155),
                     reduceMotion = reduceMotion,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    liquidGlassRefraction = refraction,
+                    liquidGlassFrost = frost,
                 )
             } else {
                 AppleGlassTokens(
@@ -329,16 +350,16 @@ data class AppleGlassTokens(
                     teal = Color(0xFF32ADE6),
                     indigo = Color(0xFF5E5CE6),
                     coral = Color(0xFFFF6B42),
-                    // Smoked translucent Liquid Glass fills (0.58 - 0.70 alpha)
-                    glassWashTop = Color(0xB3222530),   // ~0.70 smoked glass top
-                    glassWashMid = Color(0x961C1E26),   // ~0.59 mid
-                    glassWashBot = Color(0xA8181A22),   // ~0.66 bottom
-                    glassStrongTop = Color(0xC2242733), // ~0.76 legible popover glass
-                    glassStrongBot = Color(0xB01A1D26), // ~0.69 bottom
-                    glassSheenTop = Color(0x22FFFFFF),
-                    glassSpecularTop = Color(0x5AFFFFFF),
-                    glassSpecularBot = Color(0x16FFFFFF),
-                    glassOuterRing = Color(0x1EFFFFFF),
+                    // Smoked translucent optical Liquid Glass fills (translucent when ON; crisp 100% solid dark surface when OFF).
+                    glassWashTop = if (liquidGlassEnabled) Color(0xFF202430).copy(alpha = (darkWashAlpha + 0.06f).coerceAtMost(0.82f)) else Color(0xFF1D202A),
+                    glassWashMid = if (liquidGlassEnabled) Color(0xFF181B24).copy(alpha = darkWashAlpha) else Color(0xFF181B24),
+                    glassWashBot = if (liquidGlassEnabled) Color(0xFF141720).copy(alpha = (darkWashAlpha + 0.04f).coerceAtMost(0.80f)) else Color(0xFF141720),
+                    glassStrongTop = if (liquidGlassEnabled) Color(0xFF222633).copy(alpha = (darkStrongAlpha + 0.04f).coerceAtMost(0.92f)) else Color(0xFF202430),
+                    glassStrongBot = if (liquidGlassEnabled) Color(0xFF191C26).copy(alpha = darkStrongAlpha) else Color(0xFF181B24),
+                    glassSheenTop = if (liquidGlassEnabled) Color.White.copy(alpha = lerp(0.10f, 0.24f, refraction)) else Color(0x00FFFFFF),
+                    glassSpecularTop = if (liquidGlassEnabled) Color.White.copy(alpha = lerp(0.28f, 0.56f, refraction)) else Color(0x22FFFFFF),
+                    glassSpecularBot = if (liquidGlassEnabled) Color.White.copy(alpha = lerp(0.12f, 0.30f, refraction)) else Color(0x14FFFFFF),
+                    glassOuterRing = Color(0x22FFFFFF),
                     glassInnerTile = Color(0x78282C38),
                     glassInnerRim = Color(0x32FFFFFF),
                     glassHoverFill = Color(0x28FFFFFF),
@@ -347,6 +368,9 @@ data class AppleGlassTokens(
                     sheetScrimDim = 0.34f,
                     grabberColor = Color(0x54EBEBF5),
                     reduceMotion = reduceMotion,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    liquidGlassRefraction = refraction,
+                    liquidGlassFrost = frost,
                 )
             }
         }
@@ -579,18 +603,18 @@ fun Modifier.applePressClickable(
 // ============================================================================
 
 /**
- * Authentic Apple iPadOS Liquid Glass surface with:
- * 1. 0.25x-downsampled hardware GPU Gaussian backdrop blur (`14-24dp`) + `1.20x` saturation (API 31+).
- * 2. Luminous translucent glass wash (`0.62-0.74` Light / `0.58-0.70` Dark) with cached top sheen.
- * 3. Crisp `1px` diagonal specular border (`rgba(255,255,255,0.86)` top-left -> `0.26` bottom-right).
- * 4. Soft diffused ambient shadow (`rgba(15,23,42,0.08)` + `0.04`).
+ * Authentic optical Liquid Glass surface (Nectarlink AGSL lens + Apple iPadOS specular rim):
+ * 1. Live hardware GPU optical convex lens refraction + crisp frost blur (API 33+ AGSL, API 31-32 blur).
+ * 2. Luminous translucent glass wash calibrated for WCAG readability over dense PDFs & diagrams.
+ * 3. Crisp 3-stop diagonal specular rim catching light from top-left and wrapping softly to bottom-right.
+ * 4. Soft diffused ambient shadow, gracefully falling back to clean solid surfaces when Liquid Glass is OFF.
  */
 fun Modifier.liquidGlassSurface(
     shape: Shape,
     elevation: Dp = 12.dp,
     strong: Boolean = false,
     blurRadius: Dp = if (strong) 20.dp else 16.dp,
-    saturation: Float = 1.20f,
+    saturation: Float = 1.15f,
     explicitBackdrop: LiquidGlassBackdropState? = null,
     positionInRootProvider: (() -> Offset)? = null,
 ): Modifier = composed {
@@ -603,26 +627,45 @@ fun Modifier.liquidGlassSurface(
         }
     }
     val sheenBrush = remember(t.glassSheenTop) {
-        Brush.verticalGradient(0f to t.glassSheenTop, 0.34f to Color.Transparent)
+        Brush.verticalGradient(0f to t.glassSheenTop, 0.36f to Color.Transparent)
     }
-    val specRim = remember(t.glassSpecularTop, t.glassSpecularBot) {
-        Brush.linearGradient(
-            colors = listOf(t.glassSpecularTop, t.glassSpecularBot),
-            start = Offset.Zero,
-            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-        )
+    // Nectarlink-inspired 3-stop directional specular rim: bright top-left highlight, subtle mid, catch-light bottom-right.
+    val specRim = remember(t.glassSpecularTop, t.glassSpecularBot, t.isDark, t.liquidGlassEnabled) {
+        if (t.liquidGlassEnabled) {
+            val midAlpha = if (t.isDark) 0.12f else 0.22f
+            Brush.linearGradient(
+                0f to t.glassSpecularTop,
+                0.45f to Color.White.copy(alpha = midAlpha),
+                1f to t.glassSpecularBot,
+                start = Offset.Zero,
+                end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(t.glassSpecularTop, t.glassSpecularBot),
+                start = Offset.Zero,
+                end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+            )
+        }
     }
-    val shadowSpot = if (t.isDark) Color(0x66000000) else Color(0x160F172A)
-    val shadowAmbient = if (t.isDark) Color(0x42000000) else Color(0x0E0F172A)
+    val shadowSpot = if (t.isDark) Color(0x66000000) else Color(0x1A0F172A)
+    val shadowAmbient = if (t.isDark) Color(0x42000000) else Color(0x100F172A)
     this
         .shadow(elevation = elevation, shape = shape, ambientColor = shadowAmbient, spotColor = shadowSpot)
-        .liquidGlassBackdropLayer(
-            shape = shape,
-            blurRadius = blurRadius,
-            saturation = saturation,
-            fallbackBackdropColor = t.ambientFallback,
-            explicitBackdrop = explicitBackdrop,
-            positionInRootProvider = positionInRootProvider,
+        .then(
+            if (t.liquidGlassEnabled) {
+                Modifier.liquidGlassBackdropLayer(
+                    shape = shape,
+                    blurRadius = blurRadius,
+                    saturation = saturation,
+                    strong = strong,
+                    fallbackBackdropColor = t.ambientFallback,
+                    explicitBackdrop = explicitBackdrop,
+                    positionInRootProvider = positionInRootProvider,
+                )
+            } else {
+                Modifier
+            },
         )
         .clip(shape)
         .background(wash)
@@ -785,11 +828,18 @@ fun LiquidGlassCobaltPill(
                 ambientColor = bloom.copy(alpha = 0.34f),
                 spotColor = bloom.copy(alpha = 0.44f),
             )
-            .liquidGlassBackdropLayer(
-                shape = shape,
-                blurRadius = 14.dp,
-                saturation = 1.22f,
-                fallbackBackdropColor = gradBot,
+            .then(
+                if (t.liquidGlassEnabled) {
+                    Modifier.liquidGlassBackdropLayer(
+                        shape = shape,
+                        blurRadius = 14.dp,
+                        saturation = 1.18f,
+                        strong = false,
+                        fallbackBackdropColor = gradBot,
+                    )
+                } else {
+                    Modifier
+                },
             )
             .clip(shape)
             .background(fillBrush)

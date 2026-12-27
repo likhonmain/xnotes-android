@@ -705,4 +705,33 @@ class SettingsTest {
         // Unset, it stays the factory's and is not written.
         assertEquals(null, Settings.fromJson(Settings().toJson()).textBox)
     }
+
+    @Test fun liquidGlassPreferencesDefaultAndRoundTrip() {
+        val defaults = Preferences.fromJson(JSONObject())
+        assertTrue(defaults.liquidGlassEnabled)
+        assertEquals(Preferences.DEFAULT_GLASS_REFRACTION, defaults.liquidGlassRefraction, 1e-5f)
+        assertEquals(Preferences.DEFAULT_GLASS_FROST, defaults.liquidGlassFrost, 1e-5f)
+        val defaultJson = defaults.toJson()
+        assertFalse(defaultJson.has("liquid_glass_enabled"))
+        assertFalse(defaultJson.has("liquid_glass_refraction"))
+        assertFalse(defaultJson.has("liquid_glass_frost"))
+
+        val custom = Preferences(
+            liquidGlassEnabled = false,
+            liquidGlassRefraction = 0.85f,
+            liquidGlassFrost = 0.20f,
+        )
+        val back = Preferences.fromJson(custom.toJson())
+        assertFalse(back.liquidGlassEnabled)
+        assertEquals(0.85f, back.liquidGlassRefraction, 1e-5f)
+        assertEquals(0.20f, back.liquidGlassFrost, 1e-5f)
+
+        val clamped = Preferences.fromJson(
+            JSONObject()
+                .put("liquid_glass_refraction", 4.5)
+                .put("liquid_glass_frost", -2.0),
+        )
+        assertEquals(1.0f, clamped.liquidGlassRefraction, 1e-5f)
+        assertEquals(0.0f, clamped.liquidGlassFrost, 1e-5f)
+    }
 }

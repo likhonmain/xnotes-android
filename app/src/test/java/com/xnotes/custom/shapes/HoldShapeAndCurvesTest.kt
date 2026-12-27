@@ -461,4 +461,44 @@ class HoldShapeAndCurvesTest {
         }
         assertNull("chaotic scribble must stay ink", ShapeRecognizer.recognizePoints(scribble))
     }
+
+    @Test
+    fun neonWithOpacityPreservesAlphaAcrossStrokeHoldShapeAndInfiniteGlow() {
+        val cfg = com.xnotes.core.tools.ToolConfig(
+            baseWidth = 4.0,
+            rgba = Rgba(0, 210, 255, 255),
+            neon = true,
+            neonStrength = 0.7,
+            opacityEnabled = true,
+            opacity = 0.40,
+        )
+        val stroke = com.xnotes.core.model.Stroke(
+            com.xnotes.core.tools.Tool.PEN,
+            cfg,
+            listOf(
+                com.xnotes.core.stroke.Sample(0.0, 0.0, 0.5, 0.0),
+                com.xnotes.core.stroke.Sample(40.0, 0.0, 0.5, 16.0),
+            ),
+        )
+        // Pen renderColor applies opacity even when neon is on
+        assertEquals(102, stroke.renderColor.a)
+        // Hold-to-Draw preserves pen opacity when neon is on
+        val holdColor = HoldShapeStyle.exactPenHoldColor(stroke)
+        assertEquals(102, holdColor.a)
+        // Infinite canvas GL GlowSpec scales bloom & body/core alpha proportionally
+        val meshed = com.xnotes.core.infinite.ItemMesher.mesh(stroke)
+        assertNotNull(meshed)
+        val glowPart = meshed!!.parts.first { it.pass == com.xnotes.core.infinite.InkPass.GLOW }
+        val glow = glowPart.glow!!
+        assertEquals(102, glow.bodyColor.a)
+        assertEquals(102, glow.coreColor.a)
+        assertTrue(glow.wideAlpha < 0.25)
+
+        // ShapeTessellator also preserves alpha on translucent neon shapes
+        val shape = ShapeItem(ShapeKind.RECTANGLE, Pt(0.0, 0.0), Pt(80.0, 50.0), holdColor, 4.0, neon = true, neonStrength = 0.7)
+        val shapeGlow = com.xnotes.core.infinite.ShapeTessellator.tessellate(shape)
+            .first { it.pass == com.xnotes.core.infinite.InkPass.GLOW }.glow!!
+        assertEquals(102, shapeGlow.bodyColor.a)
+        assertEquals(102, shapeGlow.coreColor.a)
+    }
 }

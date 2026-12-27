@@ -309,16 +309,15 @@ class InteractionController(
     private val toolConfigs: MutableMap<Tool, ToolConfig> =
         Tool.entries.associateWith { ToolDefaults.configFor(it) }.toMutableMap()
 
-    /** Callback fired when high-speed stylus ink, erase, pinch-zoom, pan, or fling starts/ends so GPU backdrop blur pauses cleanly. */
+    /** Callback fired when active stylus drawing/erasing starts/ends so front-buffer wet ink keeps zero overhead. */
     var onBackdropFreezeChanged: ((Boolean) -> Unit)? = null
     private var backdropFrozen = false
 
     private fun updateBackdropFreeze() {
-        val freeze = flinging ||
-            mode == PointerMode.DRAW ||
-            mode == PointerMode.PINCH ||
-            mode == PointerMode.ERASE ||
-            mode == PointerMode.PAN
+        // Freeze backdrop updates ONLY during active inking/erasing (the page isn't scrolling,
+        // and GlWetPad stays at 0ms latency). NEVER freeze during PAN, PINCH, or fling so Liquid Glass
+        // refracts live scrolled PDF/note content at full 120Hz with zero stale ghosting!
+        val freeze = mode == PointerMode.DRAW || mode == PointerMode.ERASE
         if (freeze != backdropFrozen) {
             backdropFrozen = freeze
             onBackdropFreezeChanged?.invoke(freeze)
@@ -4577,7 +4576,7 @@ class InteractionController(
         val cfg = configFor(penTool)
         val penNeon = cfg.neon && penTool != Tool.DASHED
         val baseColor = (cfg.colorOverride ?: inkColor).copy(a = 255)
-        val drawColor = if (!penNeon && cfg.opacityEnabled) baseColor.scaleAlpha(cfg.opacity) else baseColor
+        val drawColor = if (cfg.opacityEnabled) baseColor.scaleAlpha(cfg.opacity) else baseColor
         val exactW = (if (!cfg.scale) cfg.baseWidth / state.zoom.coerceAtLeast(1e-6) else cfg.baseWidth)
             .coerceIn(DrawStyle.MIN_WIDTH, DrawStyle.MAX_WIDTH)
         return com.xnotes.custom.shapes.ActivePenStyle(

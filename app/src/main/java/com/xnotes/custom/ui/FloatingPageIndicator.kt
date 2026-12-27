@@ -99,6 +99,9 @@ fun FloatingPageIndicator(
             .height(38.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.xnotes.ui.theme.LocalInsideLiquidGlassSurface provides true,
+        ) {
         // Left half: crisp `3 / 114` -> opens Go to page FrostedModalSheet
         Row(
             modifier = Modifier
@@ -161,6 +164,7 @@ fun FloatingPageIndicator(
                 style = tabularStyle,
                 maxLines = 1,
             )
+        }
         }
     }
 

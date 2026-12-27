@@ -614,6 +614,13 @@ class Editor(
     /** How the toolbar is drawn, [Preferences.toolbarLook]. */
     var toolbarLook by mutableStateOf(ToolbarLook())
         private set
+    // [FORK:glass] Reactive optical Liquid Glass controls
+    var liquidGlassEnabled by mutableStateOf(true)
+        private set
+    var liquidGlassRefraction by mutableStateOf(Preferences.DEFAULT_GLASS_REFRACTION)
+        private set
+    var liquidGlassFrost by mutableStateOf(Preferences.DEFAULT_GLASS_FROST)
+        private set
     var zoomPercent by mutableStateOf(100)
         private set
 
@@ -3816,6 +3823,9 @@ class Editor(
         useSwatchesFor(dark = resolvedAppearance(p) != "light")
         cornerStyle = p.cornerStyle
         toolbarLook = p.toolbarLook
+        liquidGlassEnabled = p.liquidGlassEnabled
+        liquidGlassRefraction = p.liquidGlassRefraction
+        liquidGlassFrost = p.liquidGlassFrost
         state.palette = palette
         textMeasurer.autoTextColor = { defaultTextColor() }
         // Boxes following the theme take its text colour afresh.
@@ -3979,12 +3989,25 @@ class Editor(
 
     /** Apply preferences only the home screen reads, without the canvas refresh [applyPreferences] does. */
     fun applyHomePreferences(p: Preferences) {
+        val glassChanged = p.liquidGlassEnabled != liquidGlassEnabled ||
+            p.liquidGlassRefraction != liquidGlassRefraction ||
+            p.liquidGlassFrost != liquidGlassFrost
         settings = settings.copy(prefs = p)
         cornerStyle = p.cornerStyle
         toolbarLook = p.toolbarLook
+        liquidGlassEnabled = p.liquidGlassEnabled
+        liquidGlassRefraction = p.liquidGlassRefraction
+        liquidGlassFrost = p.liquidGlassFrost
         // [FORK:tabs] Sync tab bar visibility preference across panes
         tabBarVisible = p.tabBarVisible
-        sibling?.tabBarVisible = p.tabBarVisible
+        sibling?.let {
+            it.tabBarVisible = p.tabBarVisible
+            it.liquidGlassEnabled = p.liquidGlassEnabled
+            it.liquidGlassRefraction = p.liquidGlassRefraction
+            it.liquidGlassFrost = p.liquidGlassFrost
+            if (glassChanged && it.noteOpen) it.view.requestRender()
+        }
+        if (glassChanged && noteOpen) view.requestRender()
         saveSettingsSoon()
         prefsVersion++
     }

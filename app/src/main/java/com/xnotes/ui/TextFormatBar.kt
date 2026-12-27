@@ -115,6 +115,7 @@ fun TextFormatBar(editor: Editor) {
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            CompositionLocalProvider(com.xnotes.ui.theme.LocalInsideLiquidGlassSurface provides floating) {
             // [FORK:markdown] 1-tap Paste as Markdown & Select All right on the bottom text bar
             if (!box) {
                 BarIcon(XnotesIcons.paste, stringResource(R.string.paste_markdown), enabled = editor.clipboardHasText()) {
@@ -170,6 +171,7 @@ fun TextFormatBar(editor: Editor) {
             BarIcon(Icons.AutoMirrored.Filled.FormatIndentIncrease, stringResource(R.string.indent), enabled = !inCell, shortcut = Keys.INDENT) { editor.flowIndent(1) }
             BarIcon(Icons.AutoMirrored.Filled.FormatIndentDecrease, stringResource(R.string.outdent), enabled = (para?.indent ?: 0) > 0, shortcut = Keys.OUTDENT) {
                 editor.flowIndent(-1)
+            }
             }
         }
     }

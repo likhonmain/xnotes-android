@@ -440,14 +440,16 @@ class CanvasView @JvmOverloads constructor(
                 bridge.registerCanvasNode(it)
             }
             node.setPosition(0, 0, width, height)
+            bridge.isRecordingCanvas = true
             val rec = node.beginRecording(width, height)
             try {
                 renderScene(rec, st)
             } finally {
                 node.endRecording()
+                bridge.isRecordingCanvas = false
             }
             canvas.drawRenderNode(node)
-            if (!backdropNotifyPosted) {
+            if (bridge.consumeNeedsPostNotify() && !backdropNotifyPosted) {
                 backdropNotifyPosted = true
                 postOnAnimation(backdropNotifyRunnable)
             }
@@ -879,7 +881,10 @@ class CanvasView @JvmOverloads constructor(
     }
 
     /** Request a vsync-aligned repaint (rides the display refresh while drawing). */
-    fun requestRender() = postInvalidateOnAnimation()
+    fun requestRender() {
+        backdropBridge?.markCanvasPendingFrame()
+        postInvalidateOnAnimation()
+    }
 
     /**
      * Repaint, and run [action] once that frame has been handed to the compositor.

@@ -99,6 +99,10 @@ data class Preferences(
     val anchorAnnotationsToText: Boolean = true,
     // [FORK:tabs] Whether the top horizontal tab bar is shown (hidden by default for zero top space)
     val tabBarVisible: Boolean = false,
+    // [FORK:glass] Live optical Liquid Glass controls (toggle + lens refraction + optical frost)
+    val liquidGlassEnabled: Boolean = true,
+    val liquidGlassRefraction: Float = DEFAULT_GLASS_REFRACTION,
+    val liquidGlassFrost: Float = DEFAULT_GLASS_FROST,
     /** Layouts the explorer header's switcher offers, in switcher order. */
     val switcherLayouts: List<ExplorerLayout> = ExplorerLayout.entries,
     val sidebarRecent: Boolean = true,
@@ -192,10 +196,17 @@ data class Preferences(
             lastCodeLanguage.takeIf { it.isNotEmpty() }?.let { put("last_code_language", it) }
             put("markdown_input", markdownInput)
             put("slash_commands", slashCommands)
-            // [FORK:markdown][FORK:anchor][FORK:tabs] Persist custom fork preferences
+            // [FORK:markdown][FORK:anchor][FORK:tabs][FORK:glass] Persist custom fork preferences
             put("auto_paste_markdown", autoPasteMarkdown)
             put("anchor_annotations_to_text", anchorAnnotationsToText)
             put("tab_bar_visible", tabBarVisible)
+            if (!liquidGlassEnabled) put("liquid_glass_enabled", false)
+            if (kotlin.math.abs(liquidGlassRefraction - DEFAULT_GLASS_REFRACTION) > 1e-4f) {
+                put("liquid_glass_refraction", liquidGlassRefraction.toDouble())
+            }
+            if (kotlin.math.abs(liquidGlassFrost - DEFAULT_GLASS_FROST) > 1e-4f) {
+                put("liquid_glass_frost", liquidGlassFrost.toDouble())
+            }
         }
         .put("switcher_layouts", org.json.JSONArray().apply { switcherLayouts.forEach { put(it.id) } })
         .put("sidebar_recent", sidebarRecent)
@@ -235,6 +246,10 @@ data class Preferences(
         /** Settable range of the min/max zoom limits, in percent (within the hard zoom bounds). */
         const val ZOOM_LIMIT_MIN_PCT = 20
         const val ZOOM_LIMIT_MAX_PCT = 1600
+
+        /** Default Liquid Glass optical lens refraction (0..1) and frost blur (0..1). */
+        const val DEFAULT_GLASS_REFRACTION = 0.65f
+        const val DEFAULT_GLASS_FROST = 0.35f
 
         fun fromJson(o: JSONObject?): Preferences {
             if (o == null) return Preferences()
@@ -320,10 +335,15 @@ data class Preferences(
                 lastCodeLanguage = o.optString("last_code_language").lowercase().trim(),
                 markdownInput = o.optBoolean("markdown_input", true),
                 slashCommands = o.optBoolean("slash_commands", true),
-                // [FORK:markdown][FORK:anchor][FORK:tabs] Load custom fork preferences
+                // [FORK:markdown][FORK:anchor][FORK:tabs][FORK:glass] Load custom fork preferences
                 autoPasteMarkdown = o.optBoolean("auto_paste_markdown", true),
                 anchorAnnotationsToText = o.optBoolean("anchor_annotations_to_text", true),
                 tabBarVisible = o.optBoolean("tab_bar_visible", false),
+                liquidGlassEnabled = o.optBoolean("liquid_glass_enabled", true),
+                liquidGlassRefraction = o.optDouble("liquid_glass_refraction", DEFAULT_GLASS_REFRACTION.toDouble())
+                    .takeIf { it.isFinite() }?.toFloat()?.coerceIn(0f, 1f) ?: DEFAULT_GLASS_REFRACTION,
+                liquidGlassFrost = o.optDouble("liquid_glass_frost", DEFAULT_GLASS_FROST.toDouble())
+                    .takeIf { it.isFinite() }?.toFloat()?.coerceIn(0f, 1f) ?: DEFAULT_GLASS_FROST,
                 switcherLayouts = o.optJSONArray("switcher_layouts")?.let { a ->
                     (0 until a.length()).mapNotNull { ExplorerLayout.fromId(a.optString(it)) }.distinct()
                 } ?: ExplorerLayout.entries,

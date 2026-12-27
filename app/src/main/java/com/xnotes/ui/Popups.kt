@@ -242,8 +242,8 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
         })
         // How it sits on the page.
         MenuCard(buildList<MenuGroup> {
-            // Neon paints at full strength whatever the opacity, so opacity hides under it.
-            if (tool.isStroke && tool != Tool.HIGHLIGHTER && !(hasGlow && glow)) add {
+            // Opacity composes cleanly with Neon too, so keep it visible even while Neon is active.
+            if (tool.isStroke && tool != Tool.HIGHLIGHTER) add {
                 MenuSwitch(stringResource(R.string.caption_opacity), faded) { faded = it; emit() }
                 if (faded) MenuSlider(stringResource(R.string.caption_intensity), opacity, 10f..100f, step = 1f, child = true) { opacity = it; emit() }
             }

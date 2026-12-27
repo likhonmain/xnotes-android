@@ -624,6 +624,12 @@ class Stroke(
     private fun paintNeon(r: Renderer, g: StrokeGeometry, color: Rgba) {
         val s = config.neonStrength.coerceIn(0.0, 1.0)
         val body = color.withAlpha(255)
+        val alpha = (color.a / 255.0).coerceIn(0.0, 1.0)
+        if (alpha <= 0.0) return
+
+        // When opacity is enabled alongside neon, composite the entire 4-layer luminous tube
+        // cleanly at `alpha` so the halo + core stay balanced without self-overlap compounding.
+        if (color.a < 255) r.saveLayerAlpha(paintBounds(), alpha)
 
         // 1) Wide, faint outer bloom.
         paintBloom(r, g, body, neonGlowRadius(), NEON_BLOOM_WIDE_ALPHA_MIN + NEON_BLOOM_WIDE_ALPHA_SPAN * s)
@@ -640,6 +646,8 @@ class Stroke(
         //    disc at a fraction of the width, so it rounds with the body on every pen.
         val core = FloatArray(g.halfWidths.size) { (g.halfWidths[it] * NEON_CORE_FRAC).toFloat() }
         r.fillDiskRibbon(g.centerline, core, Rgba(255, 255, 255, 255))
+
+        if (color.a < 255) r.restore()
     }
 
     /** One bloom pass: the blurred ribbon body plus its two rounded ends, composited once at [alpha]. */
